@@ -630,8 +630,13 @@ html.solid .game-pause { background: #2a2b33; }
 /* two columns with room to spare: the song search stays put, only the library scrolls */
 @media (min-width: 700px) and (min-height: 600px) {
   .col-left { display: flex; flex-direction: column; padding-bottom: 0; }
-  .col-left > .add, .col-left > #jobs, .col-left > .lib-head, .col-left > #local-move, .col-left > #lib-none { flex: none; }
-  #library { flex: 1 1 auto; min-height: 180px; overflow-y: auto; align-content: start; margin: 0 -10px 0 -6px; padding: 4px 10px 40px 6px; }
+  .col-left > #jobs, .col-left > .lib-head, .col-left > #local-move, .col-left > #lib-none { flex: none; }
+  /* the song search and the library share the column half and half; each scrolls inside */
+  .col-left > .add { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .col-left > .add::-webkit-scrollbar { width: 6px; }
+  .col-left > .add::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); border-radius: 3px; }
+  .col-left > .add .yt-results { max-height: none; overflow: visible; }
+  #library { flex: 1 1 0; min-height: 0; overflow-y: auto; align-content: start; margin: 0 -10px 0 -6px; padding: 4px 10px 40px 6px; }
   #library::-webkit-scrollbar { width: 6px; }
   #library::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); border-radius: 3px; }
 }
