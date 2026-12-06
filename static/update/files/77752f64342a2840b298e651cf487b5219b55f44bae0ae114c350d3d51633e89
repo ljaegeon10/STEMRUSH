@@ -99,6 +99,10 @@ python installer/build.py
 python installer/publish.py
 ```
 
+업데이트는 GitHub Pages의 `static/update/`에서 받아요(`installer/update.json`의 주소). 올리는 방법:
+`python installer/publish.py` 다음 `dist/update/`를 `static/update/`로 복사하고 커밋, 푸시하면 끝이에요.
+2026-12-06 이전에 받은 설치 파일은 업데이트 주소가 비어 있어서, 그때 설치한 친구는 새 설치 파일로 한 번 다시 설치해야 해요.
+
 지금 코드로 `dist/update/`(`latest.txt`와 `files/`)를 만들어요. 이 폴더 내용을 `installer/update.json`의 `url` 주소에 올리면
 (`files/` 먼저, `latest.txt` 마지막) 설치된 STEMRUSH가 3분마다 확인해서 알아서 바꿔요.
 
