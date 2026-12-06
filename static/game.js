@@ -60,7 +60,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, glass: 1, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, glass: 1, neon: 1, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
@@ -1006,6 +1006,7 @@ bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
 bindSeg('#set-glass', 'glass');
+bindSeg('#set-neon', 'neon');
 $$('#set-glass button').forEach((b) => b.addEventListener('click', () => LiquidGlass.set(!!S.glass)));
 bindRange('#set-mvblur', 'mvblur', (x) => (x > 0 ? `${x}px` : '선명'));
 $('#set-mvblur').addEventListener('input', () => Tube.look());
@@ -2345,22 +2346,50 @@ class Game {
     const H = this.H, K = this.keys, fxl = S.fx;
     // playfield
     const fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW, jy = this.judgeY;
-    g.fillStyle = 'rgba(14,14,18,0.74)';
+    const neon = !!S.neon && fxl > 0;   // neon setting: the lanes light up like tubes in the theme colour
+    g.fillStyle = neon ? 'rgba(5,5,12,0.84)' : 'rgba(14,14,18,0.74)';
     g.fillRect(fx0, 0, fw, jy);
     const gl = this.groove.level;
-    const edge = gl >= 3 ? this.tc(1) : gl === 2 ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)';
-    g.fillStyle = edge;
-    g.globalAlpha = 0.6 + this.pulse * 0.4;
-    g.fillRect(fx0 - 3, 0, 3, jy); g.fillRect(fx0 + fw, 0, 3, jy);
-    g.globalAlpha = 1;
+    if (neon) {
+      // the floor of the lanes glows up from the judgement line, stronger on the bass
+      const fh = jy * 0.5, fl = g.createLinearGradient(0, jy, 0, jy - fh);
+      fl.addColorStop(0, this.tc(0.18 + this.bassGlow * 0.16)); fl.addColorStop(1, this.tc(0));
+      g.fillStyle = fl; g.fillRect(fx0, jy - fh, fw, fh);
+      const ra = clamp(0.6 + this.pulse * 0.4 + (gl >= 3 ? 0.2 : 0), 0, 1);
+      this.neonV(g, fx0 - 1.5, 0, jy, ra); this.neonV(g, fx0 + fw + 1.5, 0, jy, ra);
+    } else {
+      const edge = gl >= 3 ? this.tc(1) : gl === 2 ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)';
+      g.fillStyle = edge;
+      g.globalAlpha = 0.6 + this.pulse * 0.4;
+      g.fillRect(fx0 - 3, 0, 3, jy); g.fillRect(fx0 + fw, 0, 3, jy);
+      g.globalAlpha = 1;
+    }
     if (fxl && !this.compact) this.drawMelody(g, t);
-    for (let l = 1; l < K; l++) { g.fillStyle = 'rgba(255,255,255,0.055)'; g.fillRect(fx0 + l * lw, 0, 1, jy); }
+    if (neon) {   // dividers: thin tinted lines, brighter near the judgement line
+      const dv = g.createLinearGradient(0, 0, 0, jy);
+      dv.addColorStop(0, this.tc(0.04)); dv.addColorStop(1, this.tc(0.3));
+      g.fillStyle = dv;
+      for (let l = 1; l < K; l++) g.fillRect(fx0 + l * lw - 0.5, 0, 1, jy);
+    } else for (let l = 1; l < K; l++) { g.fillStyle = 'rgba(255,255,255,0.055)'; g.fillRect(fx0 + l * lw, 0, 1, jy); }
 
     // beams + lane flashes
     for (let l = 0; l < K; l++) {
       const a = Math.max(this.beam[l] * 0.9, this.laneFlash[l] * 0.6);
       if (a <= 0.01) continue;
       const x = this.laneX(l);
+      if (neon) {
+        const bh = H * 0.6, lg = g.createLinearGradient(0, jy, 0, jy - bh);
+        lg.addColorStop(0, this.tc(0.5 * a)); lg.addColorStop(0.5, this.tc(0.14 * a)); lg.addColorStop(1, this.tc(0));
+        g.globalCompositeOperation = 'lighter';
+        g.fillStyle = lg;
+        g.fillRect(x + 1, jy - bh, lw - 1, bh);
+        const eg = g.createLinearGradient(0, jy, 0, jy - bh * 0.7);
+        eg.addColorStop(0, `rgba(255,255,255,${0.85 * a})`); eg.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = eg;
+        g.fillRect(x + 1, jy - bh * 0.7, 1.5, bh * 0.7); g.fillRect(x + lw - 1.5, jy - bh * 0.7, 1.5, bh * 0.7);
+        g.globalCompositeOperation = 'source-over';
+        continue;
+      }
       const lg = g.createLinearGradient(0, jy, 0, jy - H * 0.55);
       lg.addColorStop(0, `rgba(255,255,255,${0.3 * a})`);
       lg.addColorStop(1, 'rgba(255,255,255,0)');
@@ -2386,7 +2415,7 @@ class Game {
     // scroll speed is measured against the visible lane (judge line up to the score cap), so the reading time stays put
     const pps = S.speed * (jy - this.topH) * (0.3 / 0.82);
     const yOf = (tt) => jy - (tt - t) * pps;
-    g.fillStyle = 'rgba(255,255,255,0.14)';
+    g.fillStyle = neon ? this.tc(0.26) : 'rgba(255,255,255,0.14)';
     for (const bt of this.chart.bars) {
       const y = yOf(bt);
       if (y > jy) continue;
@@ -2399,7 +2428,17 @@ class Game {
 
     // judge line
     const beatPh = this.beatPhase(t);
-    if (fxl) {
+    if (neon) {
+      const jp = 0.55 + 0.45 * (1 - beatPh), jh = 20;
+      const jg = g.createLinearGradient(0, jy - jh, 0, jy + jh);
+      jg.addColorStop(0, this.tc(0)); jg.addColorStop(0.5, this.tc(0.6 * jp)); jg.addColorStop(1, this.tc(0));
+      g.globalCompositeOperation = 'lighter';
+      g.fillStyle = jg;
+      g.fillRect(fx0 - 8, jy - jh, fw + 16, jh * 2);
+      g.globalCompositeOperation = 'source-over';
+      g.fillStyle = this.tc(1);
+      g.fillRect(fx0, jy - 3, fw, 6);
+    } else if (fxl) {
       const jg = g.createLinearGradient(0, jy - 12, 0, jy + 12);
       jg.addColorStop(0, this.tc(0)); jg.addColorStop(0.5, this.tc(0.5)); jg.addColorStop(1, this.tc(0));
       g.fillStyle = jg;
@@ -2678,10 +2717,27 @@ class Game {
     }
   }
 
+  // a vertical neon tube: a wide soft glow, a coloured body and a white-hot core
+  neonV(g, x, y0, y1, a) {
+    const gw = 14, hg = g.createLinearGradient(x - gw, 0, x + gw, 0);
+    hg.addColorStop(0, this.tc(0)); hg.addColorStop(0.5, this.tc(0.5 * a)); hg.addColorStop(1, this.tc(0));
+    g.globalCompositeOperation = 'lighter';
+    g.fillStyle = hg; g.fillRect(x - gw, y0, gw * 2, y1 - y0);
+    g.globalCompositeOperation = 'source-over';
+    g.fillStyle = this.tc(0.95 * a); g.fillRect(x - 1.5, y0, 3, y1 - y0);
+    g.fillStyle = `rgba(255,255,255,${0.8 * a})`; g.fillRect(x - 0.5, y0, 1, y1 - y0);
+  }
+
   drawCap(g, x, y, lw, h, c, a) {
     const px = x + 3, w = lw - 6, top = y - h / 2;
     const r = Math.min(h / 2, 9);
-    if (S.fx > 0) {
+    if (S.fx > 0 && S.neon && !this.sk) {   // neon: a soft halo in the note's own colour
+      g.globalCompositeOperation = 'lighter';
+      g.fillStyle = c.mid;
+      g.globalAlpha = 0.16 * a; this.rrect(g, px - 9, top - 8, w + 18, h + 16, r + 8); g.fill();
+      g.globalAlpha = 0.3 * a; this.rrect(g, px - 4, top - 4, w + 8, h + 8, r + 4); g.fill();
+      g.globalCompositeOperation = 'source-over';
+    } else if (S.fx > 0) {
       g.globalAlpha = 0.16 * a;
       g.fillStyle = c.mid;
       this.rrect(g, px - 2, top - 2, w + 4, h + 4, r + 2); g.fill();
