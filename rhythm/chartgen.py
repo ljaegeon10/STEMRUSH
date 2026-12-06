@@ -125,6 +125,9 @@ def vocal_bars(an: dict, bar_t: np.ndarray, use_vocals: bool = True) -> list[boo
 def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = "", vocals: bool = True,
              holds: bool = True) -> dict:
     K = int(keys)
+    if an.get("chart_rules") == 1:   # a song kept on the previous rules: its charts stay as they were
+        from . import chartgen_v1
+        return chartgen_v1.generate(an, K, difficulty, seed=seed, vocals=vocals, holds=holds)
     if difficulty == "soeasy":
         return _soeasy(an, K, seed, vocals, holds)
     c = _generate(an, K, difficulty, seed, vocals, holds, 1.0)
