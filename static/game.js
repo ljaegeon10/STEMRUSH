@@ -1524,21 +1524,28 @@ const Tube = {
     if (muted) this.player.mute(); else this.player.unMute();
     this.player.setVolume(Math.round(S.music * 100));
   },
-  /* Play the video once until the video itself moves, then back to 0 and paused. Whatever YouTube
-     plays before the video (an ad, a slow start) is over in the loading screen, and the song and
-     the video start together. A player that will not start on its own (no autoplay) is left as is. */
-  async warm(maxMs = 60000) {
+  /* Before the song: start the video, then load it again at once, so it begins without the ad
+     YouTube puts before it. While it still plays something that is not the video (playing, but the
+     video's clock stays at 0), it is loaded again, up to 3 times. Once the video itself moves it
+     goes back to 0, paused, and the song and the video start together. A player that will not
+     start on its own (no autoplay) is left as is. */
+  async warm(maxMs = 45000) {
     const p = this.player;
     if (!p) return;
-    const t0 = performance.now(), wait = (ms) => new Promise((r) => setTimeout(r, ms));
-    let moving = false, told = false;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const t0 = performance.now();
+    let moving = false, told = false, reloads = 0, stuck = 0;
+    const reload = () => { reloads++; stuck = performance.now(); p.loadVideoById({ videoId: this.vid, startSeconds: 0 }); };
     p.playVideo();
+    await wait(300);
+    reload();
     while (performance.now() - t0 < maxMs) {
       await wait(150);
-      const st = this.state();
+      const st = this.state(), now = performance.now();
       if (st === 1 && this.time() > 0.25) { moving = true; break; }
-      if (performance.now() - t0 > 4000 && st !== 1 && st !== 3) break;   // it never started
-      if (!told && performance.now() - t0 > 2500) { told = true; $('#loading-text').textContent = '유튜브 영상 준비 중…'; }
+      if (now - t0 > 5000 && st !== 1 && st !== 3) break;   // it never started
+      if (st === 1 && now - stuck > 1500 && reloads < 4) reload();   // playing, the video not: an ad
+      if (!told && now - t0 > 2500) { told = true; $('#loading-text').textContent = '유튜브 영상 준비 중…'; }
     }
     p.pauseVideo();
     p.seekTo(0, true);
