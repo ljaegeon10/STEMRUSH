@@ -60,7 +60,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, glass: 1, neon: 1, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
@@ -543,11 +543,13 @@ async function loadLibrary(selectId) {
   } else if (!songs.length) {
     lib.innerHTML = '<div class="empty-lib">아직 곡이 없어요. 위에서 곡을 찾거나 유튜브 링크를 붙여 넣으면 여기에 쌓여요.</div>';
   } else {
-    lib.innerHTML = songs.map((s) => `
+    lib.innerHTML = songs.map((s, i) => `
       <button class="card" data-id="${esc(s.id)}" title="${esc(s.title)}">
+        <span class="card-no">${i + 1}</span>
         <div class="card-art"><img alt="" loading="lazy" draggable="false">${s.stale ? '<span class="card-stale">멜로디 분석 전</span>' : ''}<span class="card-meta">${Math.round(s.bpm || 0)} BPM</span></div>
-        <div class="card-title">${esc(songTitle(s))}</div>
-        <div class="card-sub">${esc(songArtist(s) || fmtTime(s.duration || 0))}</div>
+        <div class="card-text"><div class="card-title">${esc(songTitle(s))}</div>
+        <div class="card-sub">${esc(songArtist(s) || fmtTime(s.duration || 0))}</div></div>
+        <span class="card-len"><b>${Math.round(s.bpm || 0)} BPM</b><span>${s.stale ? '멜로디 분석 전' : fmtTime(s.duration || 0)}</span></span>
       </button>`).join('');
     $$('.card', lib).forEach((c, i) => {
       discImg($('img', c), songs[i]);
@@ -1007,6 +1009,11 @@ bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
 bindSeg('#set-glass', 'glass');
 bindSeg('#set-neon', 'neon');
+// the library as cards (covers) or as a numbered list
+bindSeg('#lib-view', 'libList');
+const libLook = () => $('#library').classList.toggle('list', !!S.libList);
+$$('#lib-view button').forEach((b) => b.addEventListener('click', libLook));
+libLook();
 $$('#set-glass button').forEach((b) => b.addEventListener('click', () => LiquidGlass.set(!!S.glass)));
 bindRange('#set-mvblur', 'mvblur', (x) => (x > 0 ? `${x}px` : '선명'));
 $('#set-mvblur').addEventListener('input', () => Tube.look());
