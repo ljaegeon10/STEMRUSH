@@ -2238,7 +2238,7 @@ class Game {
   // the judgement word: about a third down, but always clear of the combo (short screens: sideways phones)
   judgeTextY() {
     const cs = Math.round(this.laneW * 0.7), top = this.compact ? 84 : this.topH;
-    return Math.max(this.H * 0.31, top + 26 + Math.round(cs * 0.76) + Math.round(this.laneW * 0.36) + 14);
+    return Math.max(this.H * 0.31, top + 26 + Math.round(cs * 0.76) + Math.round(this.laneW * 0.25) + 14);
   }
 
   // design version 2: square glass keys floating under the judgement line, one per lane. Page elements over
@@ -2745,13 +2745,13 @@ class Game {
     const j = this.judgeFx;
     if (j && this.now - j.t < 0.5 && !(sk && this.drawSkinJudge(g, j))) {
       const age = this.now - j.t;
-      const sc = age < 0.06 ? 1.35 - age * 5 : 1;
+      const sc = age < 0.06 ? 1.2 - age * 10 / 3 : 1;
       g.save();
       g.translate(cx, this.judgeTextY());
       g.scale(sc, sc);
       g.globalAlpha = clamp(1 - (age - 0.32) / 0.18, 0, 1);
       g.textAlign = 'center';
-      g.font = `800 ${Math.round(this.laneW * 0.36)}px ${FF}`;
+      g.font = `800 ${Math.round(this.laneW * 0.25)}px ${FF}`;
       if (S.fx > 0) { g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 12; }
       g.fillStyle = j.jd.color;
       g.fillText(j.jd.name, 0, 0);
