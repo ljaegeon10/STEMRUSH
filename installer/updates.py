@@ -25,11 +25,11 @@ HEADER = "STEMRUSH-UPDATE 1"
 
 def app_files(root: Path = ROOT) -> list[tuple[str, Path]]:
     """(path under app/, source file) for everything the game runs from. Songs (data/) never."""
-    files = [("server.py", root / "server.py"), ("window.py", root / "window.py"),
+    files = [("server.py", root / "server.py"),
              ("requirements.txt", root / "requirements.txt"),
              ("constraints.txt", root / "installer" / "constraints.txt"), ("README.md", root / "README.md"),
              ("update.json", root / "installer" / "update.json")]
-    for sub in ("rhythm", "static"):
+    for sub in ("rhythm",):   # the game page itself lives on the web (GitHub Pages)
         for p in sorted((root / sub).rglob("*")):
             if p.is_file() and "__pycache__" not in p.parts and p.suffix != ".pyc":
                 files.append((p.relative_to(root).as_posix(), p))

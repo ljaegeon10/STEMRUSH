@@ -35,7 +35,6 @@
     <div class="wordmark"><span class="wm-disc" aria-hidden="true"></span>STEMRUSH</div>
     <nav class="toolbar glass" aria-label="도구">
       <span id="engine-badge" class="badge">엔진 확인 중</span>
-      <button id="btn-mobile" class="tb" title="휴대폰으로 하기"><svg class="ic"><use href="#i-phone"/></svg><span class="lbl">휴대폰</span></button>
       <button id="btn-calib" class="tb" title="싱크 보정"><svg class="ic"><use href="#i-metro"/></svg><span class="lbl">싱크 보정</span></button>
       <button id="btn-settings" class="tb" title="설정"><svg class="ic"><use href="#i-sliders"/></svg><span class="lbl">설정</span></button>
     </nav>
@@ -155,6 +154,15 @@
 <div id="settings" class="modal hidden">
   <div class="modal-box glass" role="dialog" aria-label="설정">
     <h2>설정</h2>
+    <div class="set-group where hidden" id="where">
+      <div class="set-row"><label>곡 만드는 컴퓨터 <small>유튜브 검색, 스템 분리(GPU), 채보 만들기를 어느 컴퓨터가 할지 골라요</small></label>
+        <div class="seg" id="set-where"><button data-v="local">이 컴퓨터</button><button data-v="server">서버 컴퓨터</button></div></div>
+      <div class="set-row where-server hidden" id="where-server"><label for="set-server">서버 주소 <small>서버 컴퓨터에서 받은 링크나 주소를 붙여 넣어요</small></label>
+        <input id="set-server" type="url" placeholder="https://….trycloudflare.com/k/…" autocomplete="off" spellcheck="false"><button type="button" id="btn-server-go">연결</button></div>
+      <div class="set-row hidden" id="where-share"><label>다른 컴퓨터에 열기 <small>이 컴퓨터를 서버로 써요. 링크를 받은 컴퓨터의 곡도 이 컴퓨터가 만들어요</small></label>
+        <div class="seg" id="set-share"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
+      <div id="share-info" class="share-info hidden"></div>
+    </div>
     <div class="set-group">
       <div class="set-row"><label for="set-speed">스크롤 속도</label><input type="range" id="set-speed" min="1" max="10" step="0.1"><b id="set-speed-v"></b></div>
       <div class="set-row"><label for="set-offset">키 딜레이 <small>판정 오프셋. +로 올리면 늦게 쳐도 맞아요</small></label><input type="range" id="set-offset" min="-300" max="300" step="1"><b id="set-offset-v"></b></div>
@@ -197,15 +205,6 @@
       <div class="touch-help">휴대폰과 태블릿은 레인을 터치해서 쳐요. 여러 손가락으로 동시에 누르거나 옆 레인으로 밀어도 돼요.</div>
     </div>
     <div class="modal-actions"><button class="primary" id="btn-settings-close">완료</button></div>
-  </div>
-</div>
-
-<!-- ======================== MOBILE ======================== -->
-<div id="mobile-modal" class="modal hidden">
-  <div class="modal-box glass mobile-box" role="dialog" aria-label="휴대폰으로 하기">
-    <h2>휴대폰으로 하기</h2>
-    <div id="mobile-body"></div>
-    <div class="modal-actions"><button class="primary" id="btn-mobile-close">완료</button></div>
   </div>
 </div>
 

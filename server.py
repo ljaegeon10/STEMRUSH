@@ -1,14 +1,17 @@
-"""STEMRUSH local server: YouTube link -> stems -> rhythm analysis -> charts, plus the game UI."""
+"""STEMRUSH on this PC: YouTube link -> stems (GPU) -> rhythm analysis -> charts.
+
+The game itself is the web page (WEB_URL, GitHub Pages); it asks this program, at
+http://127.0.0.1:8765, for songs and charts. Nothing here draws a screen."""
 from __future__ import annotations
 
 import argparse
+import os
 import hashlib
 import json
 import math
 import queue
 import re
 import shutil
-import socket
 import sys
 import threading
 import time
@@ -20,37 +23,28 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from PIL import Image
-from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
 
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from rhythm import analyze, chartgen, cover, fetch, osu, separate, skins  # noqa: E402
+from rhythm import analyze, chartgen, cover, fetch, osu, separate, share, skins  # noqa: E402
 
 DATA = ROOT / "data" / "songs"
 DATA.mkdir(parents=True, exist_ok=True)
 SKINS = ROOT / "data" / "skins"
-STATIC = ROOT / "static"
+# the game page; ?pc= tells it which port this program is on
+WEB_URL = os.environ.get("STEMRUSH_WEB", "https://ljaegeon10.github.io/STEMRUSH/")
 ANALYSIS_VERSION = 3
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 IMPORT_RE = re.compile(r"^osu:(\d{1,12})$")
 
 app = FastAPI(title="STEMRUSH")
-app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 
-@app.middleware("http")
-async def fresh_pages(request: Request, call_next):
-    """page files are checked on every load (a cheap 304 when unchanged), so an update that swaps
-    them shows up on the next reload instead of an old cached copy"""
-    resp = await call_next(request)
-    if request.url.path.startswith("/static/"):
-        resp.headers["Cache-Control"] = "no-cache"
-    return resp
 
 
 # The game page can also be opened from the web (https://<name>.github.io): it then asks this program,
@@ -77,7 +71,8 @@ job_queue: "queue.Queue[str]" = queue.Queue()
 chart_cache: dict[tuple, dict] = {}
 analysis_cache: dict[str, dict] = {}
 cover_lock = threading.Lock()
-LAN = {"enabled": False, "port": 8765, "urls": []}
+# other computers using this PC as their server (rhythm/share.py)
+SHARE = share.Share(ROOT / "data" / "bin")
 
 
 # ------------------------------------------------------------------ helpers
@@ -449,8 +444,11 @@ threading.Thread(target=worker, daemon=True).start()
 
 # ------------------------------------------------------------------ routes
 @app.get("/")
-def index():
-    return RedirectResponse("/static/index.html")
+def index(request: Request):
+    """opened by hand: the game is the web page, pointed at this program"""
+    if is_guest(request):
+        return RedirectResponse(share_info()["link"] or WEB_URL)
+    return RedirectResponse(f"{WEB_URL}?pc=127.0.0.1:{request.url.port or 8765}")
 
 
 @app.get("/api/version")
@@ -467,28 +465,83 @@ def version():
 
 @app.get("/api/status")
 def status(request: Request):
-    return {"demucs": separate.demucs_status(), "version": ANALYSIS_VERSION,
-            "lan": LAN | {"local": is_local(request)}}
+    return {"demucs": separate.demucs_status(), "version": ANALYSIS_VERSION, "guest": is_guest(request)}
+
+
+def is_guest(request: Request) -> bool:
+    """came in from another computer, through the share tunnel"""
+    return bool(request.scope.get("stemrush_guest"))
 
 
 def is_local(request: Request) -> bool:
     host = request.client.host if request.client else ""
-    return host in ("127.0.0.1", "::1", "localhost")
+    return not is_guest(request) and host in ("127.0.0.1", "::1", "localhost")
 
 
-@app.get("/api/lan-qr.svg")
-def lan_qr(i: int = 0):
-    if not LAN["enabled"] or not LAN["urls"]:
-        raise HTTPException(404, "LAN mode is off")
-    try:
-        import segno
-    except ImportError:
-        raise HTTPException(404, "segno not installed")  # noqa: B904
-    from io import BytesIO
-    buf = BytesIO()
-    segno.make(LAN["urls"][min(i, len(LAN["urls"]) - 1)], error="m").save(
-        buf, kind="svg", scale=8, border=2, dark="#06060c", light="#ffffff")
-    return Response(buf.getvalue(), media_type="image/svg+xml")
+# ------------------------------------------------------------------ other computers (server mode)
+class GuestGate:
+    """The only door for other computers: the tunnel brings them to a port of their own, and every
+    path there must start with /k/<access code>. Behind it they get the same game API, minus
+    deleting things and turning sharing on or off."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.inner(scope, receive, send)
+        path = SHARE.open_for(scope["path"])
+        if path is None:
+            resp = PlainTextResponse("STEMRUSH: 접속 코드가 맞지 않거나 서버가 닫혀 있어요.", 403,
+                                     headers={"Access-Control-Allow-Origin": "*"})
+            return await resp(scope, receive, send)
+        scope = dict(scope, path=path, raw_path=path.encode(), stemrush_guest=True)
+        await self.inner(scope, receive, send)
+
+
+_guest = {"port": 0}
+
+
+def guest_port() -> int:
+    """a second local port for guests only (started the first time sharing is turned on)"""
+    if not _guest["port"]:
+        import socket
+        with socket.socket() as so:
+            so.bind(("127.0.0.1", 0))
+            port = so.getsockname()[1]
+        server = uvicorn.Server(uvicorn.Config(GuestGate(app), host="127.0.0.1", port=port,
+                                               log_level="warning", lifespan="off"))
+        threading.Thread(target=server.run, daemon=True).start()
+        for _ in range(50):
+            if server.started:
+                break
+            time.sleep(0.1)
+        _guest["port"] = port
+    return _guest["port"]
+
+
+def share_info() -> dict:
+    i = SHARE.info()
+    server = f"{i['url']}/k/{i['code']}" if i["url"] and i["code"] else ""
+    return i | {"server": server, "link": f"{WEB_URL}?pc={server}" if server else ""}
+
+
+@app.get("/api/share")
+def share_get(request: Request):
+    if not is_local(request):
+        raise HTTPException(403, "서버 컴퓨터에서만 볼 수 있어요.")
+    return share_info()
+
+
+@app.post("/api/share")
+async def share_set(request: Request):
+    if not is_local(request):
+        raise HTTPException(403, "서버 컴퓨터에서만 바꿀 수 있어요.")
+    if (await request.json()).get("on"):
+        SHARE.start(guest_port())
+    else:
+        SHARE.stop()
+    return share_info()
 
 
 _yt_cache: dict[str, tuple[float, list]] = {}
@@ -700,17 +753,41 @@ async def import_offset(sid: str, iid: str, req: Request):
 @app.delete("/api/songs/{sid}/imports/{iid}")
 def delete_import(sid: str, iid: str, request: Request):
     if not is_local(request):
-        raise HTTPException(403, "삭제는 PC에서만 할 수 있어요.")
+        raise HTTPException(403, "삭제는 서버 컴퓨터에서만 할 수 있어요.")
     (import_dir(sid) / f"{osu.slug(iid)}.json").unlink(missing_ok=True)
     chart_cache.pop((sid, "osu", iid), None)
     return {"ok": True}
 
 
+guest_audio_lock = threading.Lock()
+
+
+def guest_audio(p: Path) -> Path:
+    """Other computers get the song as Opus (about 1/7 of the FLAC, so it starts in seconds over the
+    tunnel instead of half a minute). Opus keeps its start exact (pre-skip), so sync is unchanged."""
+    out = p.with_name("audio.guest.ogg")
+    with guest_audio_lock:
+        if not out.exists() or out.stat().st_mtime < p.stat().st_mtime:
+            import subprocess
+            part = out.with_name("audio.guest.part.ogg")
+            r = subprocess.run([fetch.FFMPEG, "-v", "error", "-y", "-i", str(p), "-c:a", "libopus", "-b:a", "160k", str(part)],
+                               capture_output=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            if r.returncode != 0 or not part.exists():
+                part.unlink(missing_ok=True)
+                return p
+            part.replace(out)
+    return out
+
+
 @app.get("/api/songs/{sid}/audio")
-def audio(sid: str):
+def audio(sid: str, request: Request):
     p = song_dir(sid) / "audio.flac"
     if not p.exists():
         raise HTTPException(404)
+    if is_guest(request):
+        g = guest_audio(p)
+        if g != p:
+            return FileResponse(g, media_type="audio/ogg")
     return FileResponse(p, media_type="audio/flac")
 
 
@@ -748,7 +825,7 @@ def thumb(sid: str):
 @app.delete("/api/songs/{sid}")
 def delete_song(sid: str, request: Request):
     if not is_local(request):
-        raise HTTPException(403, "곡 삭제는 PC에서만 할 수 있어요.")
+        raise HTTPException(403, "곡 삭제는 서버 컴퓨터에서만 할 수 있어요.")
     d = song_dir(sid)
     if d.exists():
         shutil.rmtree(d, ignore_errors=True)
@@ -802,7 +879,7 @@ def skins_file(sid: str, rel: str):
 @app.delete("/api/skins/{sid}")
 def skins_delete(sid: str, request: Request):
     if not is_local(request):
-        raise HTTPException(403, "스킨 삭제는 PC에서만 할 수 있어요.")
+        raise HTTPException(403, "스킨 삭제는 서버 컴퓨터에서만 할 수 있어요.")
     try:
         skins.delete_skin(SKINS, sid)
     except skins.SkinError:
@@ -814,43 +891,20 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
-    ap.add_argument("--lan", action="store_true", help="같은 Wi-Fi의 휴대폰에서도 접속할 수 있게 열기")
     a = ap.parse_args()
     for stream in (sys.stdout, sys.stderr):  # Windows consoles may not be UTF-8
         try:
             stream.reconfigure(errors="replace")
         except Exception:  # noqa: BLE001
             pass
-    url = f"http://127.0.0.1:{a.port}/"
-    print(f"\n  STEMRUSH  →  {url}")
-    host = "127.0.0.1"
-    if a.lan:
-        host = "0.0.0.0"
-        LAN.update(enabled=True, port=a.port, urls=[f"http://{ip}:{a.port}/" for ip in lan_ips()])
-        for u in LAN["urls"]:
-            print(f"  [phone]   ->  {u}")
-        if not LAN["urls"]:
-            print("  (이 PC의 Wi-Fi/LAN 주소를 찾지 못했어요)")
-    print()
+    url = f"{WEB_URL}?pc=127.0.0.1:{a.port}"
+    print(f"\n  STEMRUSH (이 PC의 계산 담당)  ->  http://127.0.0.1:{a.port}")
+    print(f"  게임 화면  ->  {url}\n")
     if not a.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    uvicorn.run(app, host=host, port=a.port, log_level="warning")
-
-
-def lan_ips() -> list[str]:
-    """Private IPv4 addresses of this PC (no network traffic)."""
-    ips = set()
-    try:
-        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
-            ips.add(info[4][0])
-    except OSError:
-        pass
-
-    def private(ip):
-        p = [int(x) for x in ip.split(".")]
-        return p[0] == 10 or (p[0] == 192 and p[1] == 168) or (p[0] == 172 and 16 <= p[1] <= 31)
-    # 192.168.x first: usually the home Wi-Fi rather than a VPN / virtual adapter
-    return sorted((ip for ip in ips if private(ip)), key=lambda ip: (not ip.startswith("192.168."), ip))
+    import atexit
+    atexit.register(SHARE.stop)
+    uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
 
 
 if __name__ == "__main__":

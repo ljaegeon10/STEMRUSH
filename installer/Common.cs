@@ -15,7 +15,9 @@ namespace Stemrush
     static class Cfg
     {
         public const string AppName = "STEMRUSH";
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
+        // the game page; this PC's program does the work behind it
+        public const string WebUrl = "https://ljaegeon10.github.io/STEMRUSH/";
         public const string PyVer = "3.14.8";
         public const string PyTag = "314";
         // a Python already on the PC is used (in a venv of the game's own) when it's 3.12 to 3.14, 64-bit:

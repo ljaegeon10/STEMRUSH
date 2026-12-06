@@ -671,7 +671,7 @@ namespace Stemrush
         {
             Step(p0, "마지막 확인 중");
             string o = Util.Capture(Util.PyInfo(Root,
-                "-c \"import fastapi, uvicorn, yt_dlp, librosa, soundfile, imageio_ffmpeg, PIL, segno, numba, webview, demucs.pretrained; "
+                "-c \"import fastapi, uvicorn, yt_dlp, librosa, soundfile, imageio_ffmpeg, PIL, numba, demucs.pretrained; "
                 + "import numpy, torch; torch.from_numpy(numpy.ones(4)).sum(); "
                 + "import rhythm.analyze, rhythm.chartgen, rhythm.fetch; print('READY')\""), 300000);
             if (o == null || o.IndexOf("READY") < 0) throw new InstallError("설치는 됐는데 게임이 시작되지 않아요. logs\\install.log를 보내 주세요.");
@@ -686,7 +686,7 @@ namespace Stemrush
             {
                 Util.Shortcut(Util.DesktopLink, exe, "", exe, "유튜브 노래로 채보를 만들어 치는 리듬게임");
                 Util.Shortcut(Path.Combine(Util.MenuDir, "STEMRUSH.lnk"), exe, "", exe, "유튜브 노래로 채보를 만들어 치는 리듬게임");
-                Util.Shortcut(Path.Combine(Util.MenuDir, "STEMRUSH 휴대폰으로도 하기.lnk"), exe, "--lan", exe, "같은 Wi-Fi의 휴대폰에서도 접속할 수 있게 켜기");
+                Util.Shortcut(Path.Combine(Util.MenuDir, "STEMRUSH 지우기.lnk"), exe, "--uninstall", exe, "STEMRUSH를 이 PC에서 지워요");
             }
             catch (Exception e) { Say("바로가기를 만들지 못했어요: " + e.Message); }
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(Cfg.UninstKey))

@@ -1,8 +1,8 @@
-// STEMRUSH.exe: starts the game server in the background, opens the browser and sits in the
-// notification area (tray) until you turn it off. Also the uninstaller (--uninstall).
+// STEMRUSH.exe: starts this PC's part of the game (songs, stems on the GPU, charts) in the background,
+// opens the game page (GitHub Pages) in the browser and sits in the notification area (tray) until you
+// turn it off. Also the uninstaller (--uninstall).
 //
-//   STEMRUSH.exe            start (or, if already running, just open the game)
-//   STEMRUSH.exe --lan      start so phones on the same Wi-Fi can join
+//   STEMRUSH.exe            start (or, if already running, just open the game page)
 //   STEMRUSH.exe --uninstall
 using System;
 using System.Diagnostics;
@@ -34,10 +34,9 @@ namespace Stemrush
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             string root = Path.GetDirectoryName(Application.ExecutablePath);
-            bool lan = false, uninstall = false;
+            bool uninstall = false;
             foreach (string a in args)
             {
-                if (a == "--lan") lan = true;
                 if (a == "--uninstall") uninstall = true;
             }
             if (uninstall) { Uninstaller.Run(root); return; }
@@ -63,11 +62,11 @@ namespace Stemrush
                     catch
                     {
                         string port = Tray.ReadPort(root);
-                        if (port != null) Tray.Open("http://127.0.0.1:" + port + "/");
+                        if (port != null) Tray.Open(Tray.GameUrl(port));
                     }
                     return;
                 }
-                Application.Run(new Tray(root, lan));
+                Application.Run(new Tray(root));
                 GC.KeepAlive(m);
             }
         }
@@ -77,21 +76,19 @@ namespace Stemrush
     {
         readonly string root, logDir;
         readonly NotifyIcon icon;
-        readonly ToolStripMenuItem lanItem;
-        Process server, win;
-        DateTime winStarted;
+        Process server;
         EventWaitHandle showEvent;
         int port;
-        bool lan, quitting, restarting, ready, openWhenReady = true, toldOnce;
+        bool quitting, restarting, ready, openWhenReady = true, toldOnce;
         StreamWriter log;
         readonly System.Windows.Forms.Timer poll = new System.Windows.Forms.Timer();
         readonly System.Windows.Forms.Timer updTimer = new System.Windows.Forms.Timer();
         DateTime startedAt;
         int polling, updating;
 
-        public Tray(string root, bool lan)
+        public Tray(string root)
         {
-            this.root = root; this.lan = lan;
+            this.root = root;
             marshal = MakeMarshal();
             logDir = Path.Combine(root, "logs");
             Directory.CreateDirectory(logDir);
@@ -101,11 +98,7 @@ namespace Stemrush
             var menu = new ContextMenuStrip();
             var open = new ToolStripMenuItem("게임 열기", null, delegate { OpenGame(); });
             open.Font = new Font(open.Font, FontStyle.Bold);
-            lanItem = new ToolStripMenuItem("휴대폰으로도 하기", null, delegate { ToggleLan(); });
-            lanItem.Checked = lan;
             menu.Items.Add(open);
-            menu.Items.Add(new ToolStripMenuItem("브라우저로 열기", null, delegate { if (ready) Open("http://127.0.0.1:" + port + "/"); }));
-            menu.Items.Add(lanItem);
             menu.Items.Add(new ToolStripMenuItem("기록 보기 (문제가 생겼을 때)", null, delegate { ShowLog(); }));
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("STEMRUSH 끄기", null, delegate { Quit(); }));
@@ -228,7 +221,7 @@ namespace Stemrush
         void StartServer()
         {
             if (quitting) return;
-            port = FreePort(lan, port);   // a restart keeps the port, so open pages stay connected
+            port = FreePort(port);   // a restart keeps the port, so open pages stay connected
             try { File.WriteAllText(Path.Combine(logDir, "port.txt"), port.ToString()); } catch { }
             string logPath = Path.Combine(logDir, "server.log");
             try
@@ -238,7 +231,7 @@ namespace Stemrush
                 log.AutoFlush = true;
             }
             catch { log = null; }
-            var psi = Util.PyInfo(root, "-X utf8 \"" + Path.Combine(root, "app", "server.py") + "\" --no-browser --port " + port + (lan ? " --lan" : ""));
+            var psi = Util.PyInfo(root, "-X utf8 \"" + Path.Combine(root, "app", "server.py") + "\" --no-browser --port " + port);
             server = new Process();
             server.StartInfo = psi;
             server.EnableRaisingEvents = true;
@@ -299,13 +292,13 @@ namespace Stemrush
                 poll.Stop();
                 restarting = false;
                 if (!updTimer.Enabled) updTimer.Start();
-                icon.Text = lan ? "STEMRUSH (휴대폰 접속 켜짐)" : "STEMRUSH";
+                icon.Text = "STEMRUSH (켜짐)";
                 if (openWhenReady) OpenGame();
                 openWhenReady = true;
                 if (!toldOnce)
                 {
                     toldOnce = true;
-                    Balloon("STEMRUSH가 켜졌어요", "게임 창을 닫으면 꺼져요. 휴대폰 접속을 켜 두면 창을 닫아도 작업 표시줄 아이콘으로 남아 있어요.");
+                    Balloon("STEMRUSH가 켜졌어요", "브라우저에서 게임을 열었어요. 곡 분석은 이 PC가 해요. 끌 때는 작업 표시줄의 STEMRUSH 아이콘을 오른쪽 클릭하세요.");
                 }
                 return;
             }
@@ -339,64 +332,13 @@ namespace Stemrush
             Quit();
         }
 
-        /* the game in its own window (app/window.py: pywebview on Edge WebView2); the browser only if
-           that window can't start on this PC */
+        /* the game is the web page; ?pc= tells it which port this program is on */
+        public static string GameUrl(string port) { return Cfg.WebUrl + "?pc=127.0.0.1:" + port; }
+
         void OpenGame()
         {
-            if (!ready) { Balloon("아직 켜는 중이에요", "조금만 기다리면 게임 창이 열려요."); return; }
-            string url = "http://127.0.0.1:" + port + "/";
-            if (win != null && !win.HasExited)
-            {
-                Front(win);
-                return;
-            }
-            try
-            {
-                var psi = Util.PyInfo(root, "-X utf8 \"" + Path.Combine(root, "app", "window.py") + "\" " + url);
-                var p = new Process();
-                p.StartInfo = psi;
-                p.EnableRaisingEvents = true;
-                var wlog = new StreamWriter(Path.Combine(logDir, "window.log"), false, new UTF8Encoding(false));
-                wlog.AutoFlush = true;
-                DataReceivedEventHandler w = delegate (object s, DataReceivedEventArgs e) { if (e.Data != null) try { lock (wlog) wlog.WriteLine(e.Data); } catch { } };
-                p.OutputDataReceived += w;
-                p.ErrorDataReceived += w;
-                p.Exited += delegate { try { lock (wlog) wlog.Dispose(); } catch { } Ui(delegate { WindowClosed(p, url); }); };
-                p.Start();
-                p.BeginOutputReadLine();
-                p.BeginErrorReadLine();
-                win = p;
-                winStarted = DateTime.Now;
-            }
-            catch { Open(url); }
-        }
-
-        void WindowClosed(Process p, string url)
-        {
-            if (p != win || quitting) return;
-            win = null;
-            int code = -1;
-            try { code = p.ExitCode; } catch { }
-            if (code != 0 && (DateTime.Now - winStarted).TotalSeconds < 45)   // window.py gives up after 30 s
-            {   // the window didn't come up (no WebView2, a broken package): play in the browser
-                Balloon("게임 창을 열지 못했어요", "브라우저로 열었어요. 기록: " + Path.Combine(logDir, "window.log"));
-                Open(url);
-                return;
-            }
-            if (restarting) return;
-            int pt = port;
-            ThreadPool.QueueUserWorkItem(delegate
-            {
-                bool busy = ServerBusy(pt);
-                Ui(delegate
-                {
-                    if (quitting || win != null) return;
-                    if (lan || busy)
-                        Balloon("STEMRUSH는 계속 켜져 있어요", busy ? "곡을 만드는 중이라 뒤에서 마저 만들게요. 끌 때는 작업 표시줄 아이콘을 오른쪽 클릭하세요."
-                            : "휴대폰 접속이 켜져 있어서 작업 표시줄 아이콘으로 남아 있어요. 끌 때는 아이콘을 오른쪽 클릭하세요.");
-                    else Quit();
-                });
-            });
+            if (!ready) { Balloon("아직 켜는 중이에요", "조금만 기다리면 게임이 열려요."); return; }
+            Open(GameUrl(port.ToString()));
         }
 
         [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool SetForegroundWindow(IntPtr h);
@@ -421,21 +363,6 @@ namespace Stemrush
             return "STEMRUSH-show-" + root.ToLowerInvariant().GetHashCode().ToString("x");
         }
 
-        void ToggleLan()
-        {
-            if (restarting) { Balloon("잠깐만요", "게임을 다시 켜는 중이에요. 켜진 뒤에 다시 눌러 주세요."); return; }
-            if (!lan && MessageBox.Show("같은 Wi-Fi에 있는 휴대폰에서도 들어올 수 있게 다시 켤게요.\n\n"
-                + "Windows 방화벽 창이 뜨면 '개인 네트워크'를 허용해 주세요.\n같은 Wi-Fi의 누구나 접속할 수 있으니 집 Wi-Fi에서만 켜세요.\n\n"
-                + "게임 화면 오른쪽 위 '휴대폰' 버튼을 누르면 주소와 QR 코드가 나와요.", "STEMRUSH", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return;
-            lan = !lan;
-            lanItem.Checked = lan;
-            restarting = true;
-            openWhenReady = lan;
-            StopServer();
-            icon.Text = "STEMRUSH 다시 켜는 중";
-            StartServer();
-        }
-
         void ShowLog()
         {
             try { Process.Start("notepad.exe", "\"" + Path.Combine(logDir, "server.log") + "\""); } catch { }
@@ -457,9 +384,6 @@ namespace Stemrush
         {
             if (quitting) return;
             quitting = true;
-            Process w = win;
-            win = null;
-            if (w != null) try { if (!w.HasExited) Util.KillTree(w.Id); } catch { }
             try { if (showEvent != null) showEvent.Set(); } catch { }
             StopServer();
             try { File.Delete(Path.Combine(logDir, "port.txt")); } catch { }
@@ -479,15 +403,15 @@ namespace Stemrush
         static Control MakeMarshal() { var c = new Control(); c.CreateControl(); IntPtr h = c.Handle; return c; }
         void Ui(MethodInvoker f) { try { marshal.BeginInvoke(f); } catch { } }
 
-        static int FreePort(bool lan, int prefer)
+        static int FreePort(int prefer)
         {
-            if (prefer > 0 && PortFree(lan, prefer)) return prefer;
+            if (prefer > 0 && PortFree(prefer)) return prefer;
             for (int p = Cfg.Port; p < Cfg.Port + 40; p++)
-                if (PortFree(lan, p)) return p;
+                if (PortFree(p)) return p;
             return Cfg.Port;
         }
 
-        static bool PortFree(bool lan, int p)
+        static bool PortFree(int p)
         {
             try
             {   // taken by anything, on any address (a second copy of the game, the source version on 0.0.0.0)
@@ -497,7 +421,7 @@ namespace Stemrush
             catch { }
             try
             {
-                var l = new TcpListener(lan ? IPAddress.Any : IPAddress.Loopback, p);
+                var l = new TcpListener(IPAddress.Loopback, p);
                 l.Start(); l.Stop();
                 return true;
             }
