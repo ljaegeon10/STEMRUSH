@@ -823,6 +823,7 @@ const YtSearch = {
         <div class="yt-thumb"><img src="${esc(it.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">${it.duration ? `<span>${fmtTime(it.duration)}</span>` : ''}</div>
         <div class="yt-ttl"><div class="yt-title" title="${esc(it.title)}">${esc(it.title)}</div><div class="yt-ch">${esc(it.channel)}</div></div>
         ${it.have ? '<button type="button" class="yt-go" data-act="open">보관함에서 열기</button>'
+          : it.made ? '<button type="button" class="primary yt-go" data-act="make" title="다른 사람이 이미 만든 곡이라 기다리지 않고 바로 들어와요">바로 불러오기</button>'
           : it.too_long ? '<button type="button" class="yt-go" disabled>12분 넘는 영상</button>'
           : '<button type="button" class="primary yt-go" data-act="make">채보 만들기</button>'}
       </div>`).join('');
@@ -836,7 +837,7 @@ const YtSearch = {
           if (matchMedia('(max-width: 699px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (b.dataset.act === 'make') {
           b.disabled = true;
-          b.textContent = '만드는 중';
+          b.textContent = it.made ? '불러오는 중' : '만드는 중';
           trackJob(api.post(API + '/api/analyze', { url: it.url }), it.title);
         }
       });
@@ -3115,18 +3116,22 @@ class Game {
   drawCompactHud(g, t) {
     const W = this.W, H = this.H, song = this.chart.song || this.song, m = this.chart.meta;
     const rate = this.judged ? (100 * this.sum / this.judged) : 100;
+    // portrait: the turning cover sits on the right edge, the score just left of it
+    const portrait = !(W > H && this.fieldX >= 110);
+    const R = 19, dcx = W - 18 - R, dcy = 31, sx = portrait ? dcx - R - 14 : W - 14;
+    if (portrait) this.drawDisc(g, dcx, dcy, R, t, true);
     g.textAlign = 'right';
     g.font = `700 23px ${FF}`;
     g.fillStyle = '#fff';
     const score = Math.round(this.displayScore).toLocaleString();
-    g.fillText(score, W - 14, 32);
+    g.fillText(score, sx, 32);
     const sw = Math.max(g.measureText('0,000,000').width, g.measureText(score).width);
     g.font = `600 11px ${FF}`;
     g.fillStyle = 'rgba(255,255,255,0.6)';
-    g.fillText(`${rate.toFixed(2)}%`, W - 14, 48);
+    g.fillText(`${rate.toFixed(2)}%`, sx, 48);
     const dtag = `${this.keys}K ${this.dName} Lv.${m.level}`;
     const side = this.fieldX;
-    if (W > H && side >= 110) {
+    if (!portrait) {
       // landscape phone: cover + info stacked in the left margin, clear of the lanes
       const R = Math.round(clamp(side * 0.2, 20, 34)), x0 = 14, mw = side - 26;
       this.drawDisc(g, x0 + R + 4, 64 + R, R, t, true);
@@ -3144,10 +3149,8 @@ class Game {
       if (this.auto) { g.fillStyle = '#fff'; g.fillText('오토 플레이', x0, y + 16); }
       return;
     }
-    // portrait phone: one header row next to the pause button
-    const R = 19, dcx = 66 + R, dcy = 31;
-    this.drawDisc(g, dcx, dcy, R, t, true);
-    const tx = dcx + R + 12, maxW = W - 14 - sw - 12 - tx;
+    // portrait phone: one header row, title next to the pause button
+    const tx = 66, maxW = sx - sw - 12 - tx;
     g.textAlign = 'left';
     g.fillStyle = '#fff';
     g.font = `800 14px ${FF}`;

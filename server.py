@@ -317,6 +317,34 @@ def copy_song(src: Path, d: Path) -> bool:
     return True
 
 
+YT_ID_RE = re.compile(r"(?:youtu\.be/|[?&]v=|/shorts/|/embed/|/live/)([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])")
+
+
+def made_copy(sid: str) -> Path | None:
+    """a ready copy of this song that anyone on this computer already made: this computer's library,
+    then every account's, then the guest area"""
+    if not ID_RE.match(sid or ""):
+        return None
+    places = [DATA / sid]
+    if USERS_DIR.exists():
+        places += [u / "songs" / sid for u in USERS_DIR.iterdir()]
+    places.append(GUEST_DATA / sid)
+    return next((p for p in places if is_ready(p)), None)
+
+
+def bring_made(sid: str, d: Path) -> bool:
+    """someone already made this song: copy it into d instead of making it again"""
+    src = made_copy(sid)
+    return bool(src) and src.resolve() != d.resolve() and copy_song(src, d)
+
+
+def ready_job(title: str, sid: str, d: Path, guest: str, msg: str) -> dict:
+    """a job that is done from the start (the song was already there)"""
+    job = new_job("noop", title=title, guest=guest, dir=str(d))
+    job.update(status="done", song_id=sid, progress=1.0, message=msg, stages={k: 1.0 for k, _ in STAGES})
+    return job
+
+
 def new_job(kind: str, **kw) -> dict:
     jid = uuid.uuid4().hex[:12]
     job = {"id": jid, "kind": kind, "status": "queued", "stage": None, "progress": 0.0,
@@ -360,8 +388,8 @@ def _run_job(job: dict):
         d = job_dir(job, sid)
         job["dir"] = str(d)
         set_stage(job, "probe", 1.0)
-        if job.get("user") and copy_song(DATA / sid, d):
-            set_stage(job, "download", 1.0, "이 컴퓨터에 이미 있는 곡이라 바로 가져왔어요")
+        if bring_made(sid, d):
+            set_stage(job, "download", 1.0, "다른 사람이 이미 만든 곡이라 바로 불러왔어요")
         if is_ready(d):
             for k, _ in STAGES:
                 set_stage(job, k, 1.0)
@@ -1091,7 +1119,11 @@ async def yt_search(request: Request, q: str = ""):
         while len(_yt_cache) > 60:
             _yt_cache.pop(next(iter(_yt_cache)))
     mine = not is_guest(request) or USER.get()
-    return {"query": q, "items": [it | {"have": bool(mine) and is_ready(lib() / it["id"])} for it in items]}
+    out = []
+    for it in items:
+        have = bool(mine) and is_ready(lib() / it["id"])
+        out.append(it | {"have": have, "made": not have and made_copy(it["id"]) is not None})
+    return {"query": q, "items": out}
 
 
 @app.post("/api/analyze")
@@ -1100,7 +1132,17 @@ async def analyze_url(req: Request):
     url = (body.get("url") or "").strip()
     if not re.match(r"^https?://", url):
         raise HTTPException(400, "유튜브 링크(https://…)를 넣어 주세요.")
-    job = new_job("youtube", url=url, guest=guest_room(req))
+    guest = guest_room(req)
+    m = YT_ID_RE.search(url)
+    if m:   # made already (here or by someone else): no download, no separating, right now
+        sid = m.group(1)
+        d = job_dir({"guest": guest, "user": USER.get()}, sid)
+        mine = is_ready(d)
+        if mine or bring_made(sid, d):
+            title = read_json(d / "meta.json").get("title") or sid
+            msg = "이미 분석된 곡이에요!" if mine else "다른 사람이 이미 만든 곡이라 바로 불러왔어요"
+            return {"job_id": ready_job(title, sid, d, guest, msg)["id"]}
+    job = new_job("youtube", url=url, guest=guest)
     return {"job_id": job["id"]}
 
 
@@ -1116,14 +1158,13 @@ async def upload(req: Request, name: str = "audio"):
     sid = f"up_{h}"
     if USER.get():
         d = lib() / sid
-        copy_song(DATA / sid, d)
     else:
         d = DATA / sid if not guest or is_ready(DATA / sid) else GUEST_DATA / sid
     title = Path(name).stem[:120] or "Uploaded"
     if is_ready(d):
-        job = new_job("noop", title=title, guest=guest, dir=str(d))
-        job.update(status="done", song_id=sid, progress=1.0, message="이미 분석된 곡이에요!")
-        return {"job_id": job["id"]}
+        return {"job_id": ready_job(title, sid, d, guest, "이미 분석된 곡이에요!")["id"]}
+    if bring_made(sid, d):
+        return {"job_id": ready_job(title, sid, d, guest, "다른 사람이 이미 만든 곡이라 바로 불러왔어요")["id"]}
     if is_stale(d):
         job = new_job("reanalyze", song_id_hint=sid, title=title, guest=guest, dir=str(d))
         return {"job_id": job["id"]}
