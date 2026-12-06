@@ -58,8 +58,42 @@ def _band(freqs: np.ndarray, lo: float, hi: float) -> np.ndarray:
 # ----------------------------------------------------------------- drums
 HOP_D = 128                     # finer hop for transient timing (~5.8 ms)
 FPS_D = SR / HOP_D
-DRUM_BIAS = 0.015               # flux peaks land ~15 ms before the attack (measured)
-BASS_BIAS = 0.004               # measured on synthetic bass attacks
+DRUM_BIAS = 0.0125              # flux peaks land ~12.5 ms before the attack (measured on synthetic drums)
+ATTACK_BIAS = 0.002             # _attacks lands ~2 ms early (measured on synthetic stems)
+KICK_SNAP = 0.035               # a bass attack this close to a kick is the same hit: separated bass
+                                # smears its attack, the kick is the sharper reference (real songs)
+
+
+def _attacks(y: np.ndarray, t0: np.ndarray) -> np.ndarray:
+    """Pin each note's attack: the steepest rise of a short-window energy envelope (11.6 ms frames,
+    1.45 ms hop) near the detected onset. Onset detection works on long windows (93 ms), whose peaks
+    land anywhere from ~50 ms early to ~30 ms late, so the search looks both ways, up to halfway to the
+    neighbouring notes. A note with no clear rise there (a slur) keeps its detected time.
+    Returns (times, whether a rise was found)."""
+    import librosa
+    FH = 32
+    e = librosa.feature.rms(y=y, frame_length=256, hop_length=FH, center=True)[0]
+    d = np.diff(np.log(e + 1e-5), prepend=np.log(e[0] + 1e-5))
+    d = np.convolve(d, np.ones(5) / 5, mode="same")
+    out = np.array(t0, dtype=float)
+    found = np.zeros(len(t0), bool)
+    for i, t in enumerate(t0):
+        a, z = t - 0.06, t + 0.08
+        if i:
+            a = max(a, (t0[i - 1] + t) / 2)
+        if i + 1 < len(t0):
+            z = min(z, (t0[i + 1] + t) / 2)
+        ia, iz = max(0, int(a * SR / FH)), min(d.size, int(z * SR / FH))
+        if iz - ia > 3 and d[ia:iz].max() > 0.02:
+            out[i] = (ia + int(np.argmax(d[ia:iz]))) * FH / SR + ATTACK_BIAS
+            found[i] = True
+    return out, found
+
+
+def _false_start(att: np.ndarray, found: np.ndarray, i: int) -> bool:
+    """An onset with no attack of its own right before one that has it: the sound changing as the
+    previous note lets go, ~40 ms ahead of the real next note. The real one is the note."""
+    return not found[i] and i + 1 < len(att) and found[i + 1] and att[i + 1] - att[i] < 0.08
 
 
 def _refine(env: np.ndarray, f: int) -> float:
@@ -151,25 +185,16 @@ def analyze_bass(y: np.ndarray, kick_times: np.ndarray):
     pk = _peaks(env, wait=14, delta=0.08, floor=0.15)
     n = min(env.size, rms_n.size, midi.size)
     pk = pk[pk < n]
-    # fine energy envelope (2.9 ms hop) to pin the attack of each bass note
-    FH = 64
-    fine = librosa.feature.rms(y=y, frame_length=512, hop_length=FH)[0]
-    dlog = np.diff(np.log(fine + 1e-5), prepend=np.log(fine[0] + 1e-5))
-    dlog = np.convolve(dlog, np.ones(3) / 3, mode="same")
+    pk = pk[rms_n[np.minimum(n - 1, pk + 6)] >= 0.08]
+    att, found = _attacks(y, pk / FPS_D)
     notes = []
     for i, f in enumerate(pk):
-        if rms_n[min(n - 1, f + 6)] < 0.08:
+        if _false_start(att, found, i):
             continue
-        t0 = f / FPS_D
-        a_, z_ = int((t0 - 0.07) * SR / FH), int((t0 + 0.03) * SR / FH)
-        a_, z_ = max(0, a_), min(dlog.size, z_)
-        if z_ - a_ > 3 and dlog[a_:z_].max() > 0.02:
-            t = (a_ + int(np.argmax(dlog[a_:z_]))) * FH / SR + BASS_BIAS
-        else:
-            t = t0
-        if kick_times.size:  # snap onto a nearby kick: drum transients are sharper timing references
+        t = float(att[i])
+        if kick_times.size:  # on the kick: drum transients are the sharper timing reference
             j = int(np.argmin(np.abs(kick_times - t)))
-            if abs(kick_times[j] - t) < 0.035:
+            if abs(kick_times[j] - t) < KICK_SNAP:
                 t = float(kick_times[j])
         a, z = f + 4, min(n, f + 18)
         voiced = rms_n[a:z] > 0.12
@@ -213,10 +238,6 @@ def analyze_melodic(y: np.ndarray, mix: np.ndarray):
     rms = librosa.feature.rms(y=y, frame_length=1024, hop_length=HOP_D)[0]
     rms_mix = librosa.feature.rms(y=mix, frame_length=1024, hop_length=HOP_D)[0]
     rms_n = rms / (np.percentile(rms, 95) + 1e-9)
-    FH = 64
-    fine = librosa.feature.rms(y=y, frame_length=512, hop_length=FH)[0]
-    dlog = np.diff(np.log(fine + 1e-5), prepend=np.log(fine[0] + 1e-5))
-    dlog = np.convolve(dlog, np.ones(3) / 3, mode="same")
     CH = 512
     C = np.abs(librosa.cqt(y, sr=SR, hop_length=CH, fmin=librosa.note_to_hz("C2"),
                            n_bins=72, bins_per_octave=12))
@@ -228,14 +249,14 @@ def analyze_melodic(y: np.ndarray, mix: np.ndarray):
     pk = _peaks(env, wait=10, delta=0.08, floor=0.14)
     n = min(env.size, rms_n.size, rms_mix.size)
     pk = pk[pk < n]
+    g_ = np.minimum(n - 1, pk + 6)
+    pk = pk[(rms_n[g_] >= 0.12) & (rms[g_] >= 0.12 * rms_mix[g_])]   # too quiet, or just bleed
+    att, found = _attacks(y, pk / FPS_D)
     notes = []
     for i, f in enumerate(pk):
-        g = min(n - 1, f + 6)
-        if rms_n[g] < 0.12 or rms[g] < 0.12 * rms_mix[g]:
-            continue  # too quiet, or just bleed from other instruments
-        t0 = f / FPS_D
-        a_, z_ = max(0, int((t0 - 0.05) * SR / FH)), min(dlog.size, int((t0 + 0.025) * SR / FH))
-        t = (a_ + int(np.argmax(dlog[a_:z_]))) * FH / SR if z_ - a_ > 3 and dlog[a_:z_].max() > 0.02 else t0
+        if _false_start(att, found, i):
+            continue
+        t = float(att[i])
         ca = int(t * SR / CH) + 1
         cz = min(C.shape[1], ca + 4)
         if cz <= ca:
@@ -436,6 +457,7 @@ def analyze(song_dir: Path, method: str, progress=None) -> dict:
     r4 = lambda x: round(float(x), 4)  # noqa: E731
     out = {
         "version": 3,
+        "timing": 2,   # notes pinned to their attacks (chartgen.TIMING)
         "duration": r4(duration),
         "method": method,
         "bpm": round(bpm, 2),

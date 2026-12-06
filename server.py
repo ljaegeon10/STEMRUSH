@@ -242,7 +242,67 @@ def load_analysis(song_id: str) -> dict:
     analysis_cache[key] = an
     while len(analysis_cache) > 48:
         analysis_cache.pop(next(iter(analysis_cache)))
+    retime_later(p.parent, an)
     return an
+
+
+# ------------------------------------------------------------------ older analyses: notes onto the attacks
+_retime_lock = threading.Lock()
+_retime_seen: set[str] = set()
+
+
+def stems_for(d: Path) -> Path | None:
+    """the folder with this song's separated stems: its own, or the same song in another library"""
+    need = ("audio.flac", "drums.flac", "bass.flac")
+    for o in [d, DATA / d.name, *USERS_DIR.glob(f"*/songs/{d.name}")]:
+        if all((o / f).exists() for f in need):
+            return o
+    return None
+
+
+def retime_later(d: Path, an: dict):
+    """A song analysed before notes were pinned to their attacks (analysis "timing" < 2): analyse
+    it again from its stems in the background (no separation; a minute or so) and keep everything
+    else in the file. The next chart of it lands on the sound. Without stems anywhere it stays as is."""
+    if an.get("timing", 1) >= chartgen.TIMING or an.get("version") != ANALYSIS_VERSION or str(d) in _retime_seen:
+        return
+    _retime_seen.add(str(d))
+
+    def work():
+        with _retime_lock:
+            try:
+                if any(j.get("dir") == str(d) and j["status"] in ("queued", "running") for j in list(jobs.values())):
+                    _retime_seen.discard(str(d))   # being made again anyway
+                    return
+                src = stems_for(d)
+                p = d / "analysis.json"
+                old = read_json(p)
+                if src is None or old.get("timing", 1) >= chartgen.TIMING:
+                    return
+                new = None
+                if src != d:   # another library may have redone it already
+                    try:
+                        o = read_json(src / "analysis.json")
+                        if o.get("timing", 1) >= chartgen.TIMING and o.get("version") == ANALYSIS_VERSION:
+                            new = o
+                    except Exception:  # noqa: BLE001
+                        pass
+                t0 = time.time()
+                if new is None:
+                    new = analyze.analyze(src, old.get("method", ""))
+                write_json(p, {**old, **new, "version": ANALYSIS_VERSION, "timing": chartgen.TIMING})
+                forget_song(d)
+                mp = d / "meta.json"
+                if mp.exists():
+                    meta = read_json(mp)
+                    meta["bpm"] = new["bpm"]
+                    meta["levels6"] = {df: chartgen.generate(new, 6, df, seed=d.name)["meta"]["level"]
+                                       for df in chartgen.DIFF_ORDER}
+                    write_json(mp, meta)
+                print(f"[timing] {d.name}: notes now on the attacks ({time.time() - t0:.0f}s)", flush=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"[timing] {d.name}: {e}", flush=True)
+    threading.Thread(target=work, daemon=True, name="retime").start()
 
 
 def forget_song(d: Path):
@@ -502,6 +562,7 @@ def separate_and_analyze(job: dict, d: Path, sid: str, meta: dict):
     set_stage(job, "analyze", 0.05, "비트 · 드럼 · 베이스 · 멜로디 라인을 분석하는 중…")
     an = analyze.analyze(d, sep["method"], progress=lambda p: set_stage(job, "analyze", p))
     an["version"] = ANALYSIS_VERSION
+    an["timing"] = chartgen.TIMING
     write_json(d / "analysis.json", an)
     job["dir"] = str(d)
     forget_song(d)

@@ -52,6 +52,12 @@ VOC_LN_P = {"easy": 0.75, "normal": 0.65, "hard": 0.55, "extreme": 0.5}   # held
 # the climax of a line is held, so the player holds it too
 HIGH_PN, HIGH_SEC = 0.55, 0.45
 SNAP_VOC = 0.035                                                           # snap a syllable to the grid within this
+SNAP_INS = 0.03                                                            # ... an instrument / drum hit
+# analyses with "timing" 2 pin every note to its attack (within ~2 ms): a note goes where the sound
+# is. A steady grid (one straight line fitted to the whole song) only absorbs measuring noise; a
+# tracked grid (drifting tempo, 11.6 ms steps) none, the measured time is better than it.
+TIMING = 2
+SNAP_STEADY = 0.005
 # what goes around the voice
 FILL = {"easy": 0.1, "normal": 0.2, "hard": 0.5, "extreme": 0.75}        # extra notes in sung bars, x the budget
 FLOOR = {"easy": 0.8, "normal": 0.7, "hard": 0.8, "extreme": 0.9}         # a sung bar has at least this x the budget
@@ -130,6 +136,10 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
     metric = np.where(ssub == 0, np.where((sbeat - phase) % 4 == 0, METRIC["bar"], METRIC["beat"]),
                       np.where(ssub == 2, METRIC["8th"], METRIC["16th"]))
     E = energy[np.minimum(sbeat, energy.size - 1)]
+    if an.get("timing", 1) >= TIMING:
+        snap_v = snap_i = SNAP_STEADY if an.get("steady") else 0.0
+    else:   # older analyses: their onsets are less exact than the grid
+        snap_v, snap_i = SNAP_VOC, SNAP_INS
 
     def snap(t: float) -> int:
         i = int(np.searchsorted(st, t))
@@ -243,8 +253,8 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
     score = comps[-1] + 0.2 * comps[-2]
     score *= metric ** P["mpow"]
     score *= 0.55 + 0.45 * E
-    for j in impact_slots:
-        if 0 <= j < NS:
+    for j in impact_slots:   # a section change, if something sounds there (not the silence before a song)
+        if 0 <= j < NS and (kick[j] + snare[j] + hat[j] + bass_s[j] + ins_s[j] + voc_s[j] > 0 or crash[j]):
             score[j] = max(score[j], 0.9)
     allowed = (ssub % 2 == 0)
     if P["s16"] is not None:
@@ -307,7 +317,7 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
         bpn = None if np.isnan(bass_p[j]) else float(np.clip((bass_p[j] - pmin) / (pmax - pmin), 0, 1))
         if v_sel[j]:
             src, pn = "v", float(voc_pn[j])
-            if abs(voc_t[j] - t) > SNAP_VOC:
+            if abs(voc_t[j] - t) > snap_v:
                 t = float(voc_t[j])  # sung off the grid (syncopation, rubato): follow the singer
         else:
             srcs = {"k": kick[j] * DRUM_W[difficulty], "s": snare[j] * 0.95 * DRUM_W[difficulty],
@@ -320,7 +330,7 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
             else:
                 pn = bpn if src == "b" else None
                 when = exact[j]
-            if not np.isnan(when) and abs(when - t) > 0.03:
+            if not np.isnan(when) and abs(when - t) > snap_i:
                 t = float(when)  # grid disagrees with the audio here: trust the audio
         ev = {"slot": int(j), "t": t, "src": src, "size": 1, "end": None, "pn": pn, "kind": "",
               "E": float(E[j])}
