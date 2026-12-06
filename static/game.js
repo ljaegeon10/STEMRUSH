@@ -60,7 +60,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
@@ -1102,6 +1102,8 @@ bindSeg('#set-auto', 'auto');
 bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
+bindRange('#set-mvblur', 'mvblur', (x) => (x > 0 ? `${x}px` : '선명'));
+$('#set-mvblur').addEventListener('input', () => Tube.look());
 /* skins: pick one, add a .qs file, remove one */
 // built-in looks of the STEMRUSH gear; their ids start with @, which an imported skin's id never does
 const GEARS = { '@v2': '버전 2 (유리 키)' };
@@ -1284,7 +1286,7 @@ document.addEventListener('click', (e) => {
 let vocalsAtOpen = S.vocals;
 $('#btn-settings').addEventListener('click', () => {
   SkinUI.fill();
-  ['speed', 'offset', 'voffset', 'music', 'hit', 'dim'].forEach((k) => { $('#set-' + k).value = S[k]; $('#set-' + k).dispatchEvent(new Event('input')); });
+  ['speed', 'offset', 'voffset', 'music', 'hit', 'dim', 'mvblur'].forEach((k) => { $('#set-' + k).value = S[k]; $('#set-' + k).dispatchEvent(new Event('input')); });
   vocalsAtOpen = S.vocals;
   KeyBind.fill();
   Where.fill();
@@ -1454,7 +1456,18 @@ const Tube = {
   seek(t) { this.player?.seekTo?.(Math.max(0, t), true); },
   time() { return this.player?.getCurrentTime?.() || 0; },
   state() { return this.player?.getPlayerState?.() ?? -1; },
-  show(on) { $('#mv').classList.toggle('on', !!on); },
+  show(on) {
+    this.look();
+    $('#mv').classList.toggle('on', !!on);
+    $('#game').classList.toggle('mv', !!on);
+  },
+  // how blurred the video is (S.mvblur, in screen px): the more blur, the smaller it plays (up to 1/4)
+  look() {
+    const b = Math.max(0, +S.mvblur || 0), r = b > 0 ? clamp(b / 4, 1, 4) : 1, el = $('#mv');
+    el.style.setProperty('--mvr', r.toFixed(2));
+    el.style.setProperty('--mvb', (b / r).toFixed(2) + 'px');
+    el.classList.toggle('sharp', b === 0);
+  },
 };
 
 /* ------------------------------------------------------------------ clock

@@ -1,0 +1,14 @@
+# core
+fastapi
+uvicorn
+yt-dlp[default]
+deno
+librosa
+soundfile
+imageio-ffmpeg
+pillow
+# demucs runtime deps (demucs itself is installed with --no-deps, torch/torchaudio come from your Python)
+einops
+julius
+pyyaml
+tqdm

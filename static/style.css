@@ -280,10 +280,20 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 /* ---------------- game */
 #game { background: #000; }
 /* music video behind the field: YouTube's player, cropped to fill, blurred and dimmed */
-#mv { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .8s ease; }
+/* Blurred, the video is played small (1/--mvr of the screen, so YouTube also sends a smaller stream) and
+   stretched up: it looks the same, and the browser blurs a fraction of the pixels every frame.
+   The beat zoom moves the whole layer (#mv), so the blurred picture isn't redrawn for it. */
+#mv { position: absolute; inset: 0; overflow: hidden; pointer-events: none; opacity: 0; transition: opacity .8s ease;
+  transform: scale(var(--mvz, 1)); will-change: transform, opacity; }
 #mv.on { opacity: 1; }
-#mv iframe { position: absolute; left: 50%; top: 50%; border: 0; width: max(100vw, 177.78vh); height: max(56.25vw, 100vh);
-  transform: translate(-50%, -50%) scale(calc(1.14 * var(--mvz, 1))); filter: blur(16px) saturate(1.15) brightness(.78); }
+#mv iframe { position: absolute; left: 50%; top: 50%; border: 0;
+  width: calc(max(100vw, 177.78vh) / var(--mvr, 1)); height: calc(max(56.25vw, 100vh) / var(--mvr, 1));
+  transform: translate(-50%, -50%) scale(calc(1.14 * var(--mvr, 1)));
+  filter: blur(var(--mvb, 4px)) saturate(1.15) brightness(.78); }
+#mv.sharp iframe { filter: saturate(1.1) brightness(.85); }
+/* over a moving video the glass keys would re-blur it every frame: plain frosted color instead */
+#game.mv .gkey { -webkit-backdrop-filter: none; backdrop-filter: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .24), rgba(255, 255, 255, .1) 60%, rgba(255, 255, 255, .15)); }
 .yt-tap { position: absolute; left: 50%; top: 58%; transform: translate(-50%, -50%); z-index: 5; padding: 14px 22px; border-radius: 999px; font-weight: 700; }
 /* glass keys under the judgement line: they blur and brighten whatever the canvas draws behind them */
 .gear-keys { position: absolute; inset: 0; pointer-events: none; }
