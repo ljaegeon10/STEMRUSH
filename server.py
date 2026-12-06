@@ -43,7 +43,7 @@ GUEST_KEEP = 6 * 3600
 WEB_URL = os.environ.get("STEMRUSH_WEB", "https://ljaegeon10.github.io/STEMRUSH/")
 ANALYSIS_VERSION = 3
 # the oldest game page (static/game.js PAGE_VERSION) that works with this program; older open pages reload
-PAGE_VERSION = 5
+PAGE_VERSION = 6
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 IMPORT_RE = re.compile(r"^osu:(\d{1,12})$")
 
@@ -59,16 +59,19 @@ class AnswerErrors:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        started = False
+        started, status, t0 = False, 0, time.time()
 
         async def snd(m):
-            nonlocal started
+            nonlocal started, status
             if m["type"] == "http.response.start":
-                started = True
+                started, status = True, m["status"]
             await send(m)
         try:
             await self.app(scope, receive, snd)
+            if status >= 500 or (status >= 400 and status not in (404, 409)):
+                req_log(scope, status, t0)
         except Exception as e:
+            req_log(scope, status or 500, t0, e)
             if started:
                 raise
             import traceback
@@ -76,6 +79,23 @@ class AnswerErrors:
             from starlette.responses import JSONResponse
             await JSONResponse({"detail": f"STEMRUSH 프로그램에서 오류가 났어요 ({type(e).__name__}: {str(e)[:160]})"},
                                status_code=500)(scope, receive, send)
+
+
+def req_log(scope, status: int, t0: float, err: Exception | None = None):
+    """failed requests, for finding out later why a page said "NetworkError" (data/logs/requests.log)"""
+    try:
+        d = ROOT / "data" / "logs"
+        d.mkdir(parents=True, exist_ok=True)
+        f = d / "requests.log"
+        if f.exists() and f.stat().st_size > 2 * 1024 * 1024:
+            f.replace(d / "requests.old.log")
+        who = "guest" if scope.get("stemrush_guest") else "local"
+        line = (f"{time.strftime('%Y-%m-%d %H:%M:%S')} {who} {scope.get('method')} {scope.get('path')} {status} "
+                f"{time.time() - t0:.1f}s" + (f" {type(err).__name__}: {str(err)[:200]}" if err else ""))
+        with f.open("a", encoding="utf-8") as fh:
+            print(line, file=fh)
+    except OSError:
+        pass
 
 
 app.add_middleware(AnswerErrors)   # innermost of ours: CORS and gzip wrap its answers too

@@ -14,7 +14,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    ?pc=... in a link picks one and is kept. Opened from the program itself (/static/), it is that program. */
 const PUBLIC_SERVER = 'https://jaegeon-desktop.tail90161f.ts.net:8443';
 // raised when the page and the program must change together; the program says which page it needs
-const PAGE_VERSION = 5;
+const PAGE_VERSION = 6;
 const PLACE = (() => {
   const u = new URL(location.href), q = (u.searchParams.get('pc') || '').trim().replace(/\/+$/, '');
   if (q) {
@@ -835,6 +835,12 @@ async function trackJob(promise, title) {
     setTimeout(() => el.remove(), 8000);
     return;
   }
+  const done = async (j) => {
+    toast(j.kind === 'osu' ? (j.message || '채보를 가져왔어요') : `"${j.title}" 채보가 준비됐어요`);
+    await loadLibrary(j.song_id);
+    if (j.kind === 'osu' && j.imported && j.imported.length) linkImported(j.song_id, j.imported);
+    setTimeout(() => el.remove(), 3500);
+  };
   const tick = async () => {
     let j;
     try { j = await api.get(API + '/api/jobs/' + jobId); } catch (e) { setTimeout(tick, 1500); return; }
@@ -851,17 +857,24 @@ async function trackJob(promise, title) {
       $('.job-pct', el).textContent = '100%';
       $('.job-bar i', el).style.width = '100%';
       if (ON_SERVER) {
-        $('.job-msg', el).textContent = '이 컴퓨터에 저장하는 중';
-        try { if (j.kind === 'osu') await Local.takeImports(jobId, j.song_id); else await Local.takeHome(jobId); } catch (e) {
-          el.classList.add('error');
-          $('.job-msg', el).textContent = e.message;
-          return;
-        }
+        // the server keeps the finished song for a few hours, so a dropped download can just be tried again
+        const take = async () => {
+          el.classList.remove('error');
+          const old = $('.job-retry', el); if (old) old.remove();
+          $('.job-msg', el).textContent = '이 컴퓨터에 저장하는 중';
+          try { if (j.kind === 'osu') await Local.takeImports(jobId, j.song_id); else await Local.takeHome(jobId); return true; } catch (e) {
+            el.classList.add('error');
+            $('.job-msg', el).textContent = e.message;
+            const x = document.createElement('button');
+            x.className = 'job-retry'; x.textContent = '다시 받기'; x.style.marginTop = '10px';
+            x.onclick = async () => { x.disabled = true; if (await take()) done(j); };
+            el.appendChild(x);
+            return false;
+          }
+        };
+        if (!(await take())) return;
       }
-      toast(j.kind === 'osu' ? (j.message || '채보를 가져왔어요') : `"${j.title}" 채보가 준비됐어요`);
-      await loadLibrary(j.song_id);
-      if (j.kind === 'osu' && j.imported && j.imported.length) linkImported(j.song_id, j.imported);
-      setTimeout(() => el.remove(), 3500);
+      done(j);
     } else if (j.status === 'error') {
       el.classList.add('error');
       const x = document.createElement('button');
