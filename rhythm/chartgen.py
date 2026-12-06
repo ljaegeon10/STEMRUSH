@@ -96,7 +96,8 @@ def vocal_bars(an: dict, bar_t: np.ndarray, use_vocals: bool = True) -> list[boo
     return out
 
 
-def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = "", vocals: bool = True) -> dict:
+def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = "", vocals: bool = True,
+             holds: bool = True) -> dict:
     K = int(keys)
     P = DIFFS[difficulty]
     rng = random.Random(f"{seed}|{K}|{difficulty}")
@@ -333,6 +334,8 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
             ej = snap(ins_end[j])
             if ej - j >= 2:
                 ev["end"] = float(st[ej])
+        if not holds:   # phones: taps only
+            ev["end"] = None
         # chords
         size = 1
         # crash chords only where the song really hits: a section change, or a crash on beat 1

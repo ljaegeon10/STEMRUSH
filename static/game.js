@@ -100,6 +100,8 @@ const STEM_SRC = { guitar: 'g', piano: 'p', other: 'o', vocals: 'v' };
 const STEM_KO = { guitar: '기타', piano: '피아노', other: '신스와 그 밖의 악기', vocals: '보컬' };
 const LEGEND = ['k', 's', 'h', 'b', 'g', 'p', 'o', 'v', 'x'];
 let TOUCH = matchMedia('(pointer: coarse)').matches;
+// a phone (not a tablet): touch screen whose short side is under 600 CSS px. Phones play taps only
+const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
 addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') TOUCH = true; }, true);
 
 // "Song (Official MV) [가사/해석]" -> "Song"
@@ -551,7 +553,7 @@ async function loadLibrary(selectId) {
       discImg($('img', c), songs[i]);
       c.addEventListener('click', () => {
         selectSong(c.dataset.id);
-        if (matchMedia('(max-width: 1100px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (matchMedia('(max-width: 699px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     });
   }
@@ -831,7 +833,7 @@ const YtSearch = {
       b.addEventListener('click', () => {
         if (b.dataset.act === 'open') {
           selectSong(it.id);
-          if (matchMedia('(max-width: 1100px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+          if (matchMedia('(max-width: 699px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (b.dataset.act === 'make') {
           b.disabled = true;
           b.textContent = '만드는 중';
@@ -960,7 +962,7 @@ const OsuSearch = {
     const title = `${st.title_unicode || st.title} (${st.creator})`;
     trackJob(api.post(`${API}/api/songs/${this.song.id}/osu/import`, { set_id: st.set_id, title, stars, beatmap_ids: ids }), title);
     this.close();
-    if (matchMedia('(max-width: 1100px)').matches) $('#jobs').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (matchMedia('(max-width: 699px)').matches) $('#jobs').scrollIntoView({ behavior: 'smooth', block: 'center' });
   },
 };
 $('#osu-form').addEventListener('submit', (e) => { e.preventDefault(); OsuSearch.search($('#osu-q').value.trim()); });
@@ -1579,7 +1581,7 @@ class Game {
         ? Tube.prepare(vid, !useYt).then(() => true, (e) => { tubeErr = e.message; return false; })
         : Promise.resolve(false);
       const [chart, buf, tubeOk, skin] = await Promise.all([
-        api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}`),
+        api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}${PHONE ? '&holds=0' : ''}`),
         useYt ? Promise.resolve(null) : AudioSys.load(song.id),
         tube,
         S.skin && !GEARS[S.skin] ? Skins.forKeys(S.skin, keys).catch((e) => { toast(`스킨을 못 불러와서 기본 기어로 쳐요: ${e.message}`, 3500); return null; }) : null,
@@ -1621,14 +1623,14 @@ class Game {
   /* ---------------- setup */
   build() {
     const K = this.keys;
-    this.notes = this.chart.notes.map((n, i) => ({ id: i, t: n.t, lane: n.l, end: n.e, src: n.k, state: 0, res: null }));
+    this.notes = this.chart.notes.map((n, i) => ({ id: i, t: n.t, lane: n.l, end: PHONE ? null : n.e, src: n.k, state: 0, res: null }));
     this.lanes = Array.from({ length: K }, () => []);
     for (const n of this.notes) this.lanes[n.lane].push(n);
     this.ptr = new Array(K).fill(0);
     this.laneHold = new Array(K).fill(0);
     this.ptrLane.clear();
     this.drawStart = 0;
-    this.total = this.chart.meta.judgements || 1;
+    this.total = (PHONE ? this.notes.length : this.chart.meta.judgements) || 1;
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
     this.sum = 0; this.judged = 0;
     this.combo = 0; this.maxCombo = 0;
@@ -2205,8 +2207,9 @@ class Game {
     this.cv.width = Math.round(W * dpr);
     this.cv.height = Math.round(H * dpr);
     const K = this.keys || 6;
-    // phones (either orientation) get a wide, thumb-sized field and a compact HUD
-    this.compact = W < 760 || H < 520;
+    // phones held upright get a wide, thumb-sized field and a compact HUD; sideways phones and
+    // tablets get the computer's layout
+    this.compact = W < 760 && H > W;
     if (this.compact) {
       const fw = W > H ? Math.min(W * 0.62, 640) : W - 12;
       this.laneW = Math.floor(fw / K);
@@ -2230,6 +2233,12 @@ class Game {
     this.disc = null;
     this.drawBackground();
     this.layoutKeys();
+  }
+
+  // the judgement word: about a third down, but always clear of the combo (short screens: sideways phones)
+  judgeTextY() {
+    const cs = Math.round(this.laneW * 0.7), top = this.compact ? 84 : this.topH;
+    return Math.max(this.H * 0.31, top + 26 + Math.round(cs * 0.76) + Math.round(this.laneW * 0.36) + 14);
   }
 
   // design version 2: square glass keys floating under the judgement line, one per lane. Page elements over
@@ -2738,7 +2747,7 @@ class Game {
       const age = this.now - j.t;
       const sc = age < 0.06 ? 1.35 - age * 5 : 1;
       g.save();
-      g.translate(cx, H * 0.31);
+      g.translate(cx, this.judgeTextY());
       g.scale(sc, sc);
       g.globalAlpha = clamp(1 - (age - 0.32) / 0.18, 0, 1);
       g.textAlign = 'center';
@@ -2787,7 +2796,7 @@ class Game {
       g.globalAlpha = a;
       g.font = `800 ${Math.round(28 + (1 - a) * 20)}px ${FF}`;
       g.fillStyle = this.tc(1);
-      g.fillText(`GROOVE ×${this.groove.level}`, cx, H * 0.4);   // under the combo and judgement
+      g.fillText(`GROOVE ×${this.groove.level}`, cx, Math.max(H * 0.4, this.judgeTextY() + 26));   // under the combo and judgement
       g.restore();
     }
 

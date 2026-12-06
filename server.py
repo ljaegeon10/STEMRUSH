@@ -1238,17 +1238,17 @@ def levels(sid: str, keys: int = 6, vocals: int = 1):
     return out
 
 
-def get_chart(sid: str, keys: int, diff: str, vocals: bool = True) -> dict:
+def get_chart(sid: str, keys: int, diff: str, vocals: bool = True, holds: bool = True) -> dict:
     m = IMPORT_RE.match(diff)
     if m:
         key = (ck(sid), "osu", m.group(1))
         if key not in chart_cache:
             chart_cache[key] = build_import_chart(sid, m.group(1))
         return chart_cache[key]
-    key = (ck(sid), keys, diff, vocals)
+    key = (ck(sid), keys, diff, vocals) + (() if holds else ("taps",))
     if key not in chart_cache:
         an = load_analysis(sid)
-        chart_cache[key] = chartgen.generate(an, keys, diff, seed=sid, vocals=vocals)
+        chart_cache[key] = chartgen.generate(an, keys, diff, seed=sid, vocals=vocals, holds=holds)
         if len(chart_cache) > 64:
             chart_cache.pop(next(iter(chart_cache)))
     return chart_cache[key]
@@ -1281,10 +1281,10 @@ async def posted_analysis(req: Request) -> tuple[str, dict]:
     return h, _gen_an[h]
 
 
-def gen_chart(h: str, an: dict, seed: str, keys: int, diff: str, vocals: bool) -> dict:
-    key = ("gen", h, seed, keys, diff, vocals)
+def gen_chart(h: str, an: dict, seed: str, keys: int, diff: str, vocals: bool, holds: bool = True) -> dict:
+    key = ("gen", h, seed, keys, diff, vocals, holds)
     if key not in chart_cache:
-        chart_cache[key] = chartgen.generate(an, keys, diff, seed=seed, vocals=vocals)
+        chart_cache[key] = chartgen.generate(an, keys, diff, seed=seed, vocals=vocals, holds=holds)
         while len(chart_cache) > 64:
             chart_cache.pop(next(iter(chart_cache)))
     return chart_cache[key]
@@ -1496,18 +1496,19 @@ async def gen_levels(req: Request, seed: str, keys: int = 6, vocals: int = 1):
 
 
 @app.post("/api/gen/chart")
-async def gen_chart_ep(req: Request, seed: str, keys: int = 6, difficulty: str = "normal", vocals: int = 1):
+async def gen_chart_ep(req: Request, seed: str, keys: int = 6, difficulty: str = "normal", vocals: int = 1,
+                       holds: int = 1):
     if keys not in (4, 5, 6, 7) or difficulty not in chartgen.DIFFS or not ID_RE.match(seed):
         raise HTTPException(400, "bad chart request")
     h, an = await posted_analysis(req)
-    return await run_in_threadpool(gen_chart, h, an, seed, keys, difficulty, bool(vocals))
+    return await run_in_threadpool(gen_chart, h, an, seed, keys, difficulty, bool(vocals), bool(holds))
 
 
 @app.get("/api/songs/{sid}/chart")
-def chart(sid: str, keys: int = 6, difficulty: str = "normal", vocals: int = 1):
+def chart(sid: str, keys: int = 6, difficulty: str = "normal", vocals: int = 1, holds: int = 1):
     if keys not in (4, 5, 6, 7) or (difficulty not in chartgen.DIFFS and not IMPORT_RE.match(difficulty)):
         raise HTTPException(400, "bad chart request")
-    c = get_chart(sid, keys, difficulty, bool(vocals))
+    c = get_chart(sid, keys, difficulty, bool(vocals), bool(holds))
     meta = read_json(song_dir(sid) / "meta.json")
     return JSONResponse(c | {"song": meta})
 
