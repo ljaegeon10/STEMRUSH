@@ -655,6 +655,41 @@ function importsBlock(s, imps) {
   return `<div class="d-label">다른 사람 채보 <button class="btn-find" id="btn-find">${icon('search')}찾기</button></div><div class="imp-list">${body}</div>`;
 }
 
+/* Who has cleared the chosen difficulty: everyone's best on the server computer, best score first.
+   A clear is a song played to the end with C (75%) or better, not auto; sent when the result comes up. */
+const Board = {
+  cache: new Map(),   // board key -> { at, list }
+  shown: '',
+  key: (sid, keys, diff) => `${sid}|${keys}|${diff}`,
+  async show(sid, keys, diff) {
+    const k = this.key(sid, keys, diff), box = $('#d-board');
+    this.shown = k;
+    if (!box) return;
+    const c = this.cache.get(k);
+    if (c) this.fill(box, c.list, diff);
+    if (c && Date.now() - c.at < 30000) return;
+    let list;
+    try { list = await api.get(`${API}/api/scores/${encodeURIComponent(sid)}?keys=${keys}&diff=${encodeURIComponent(diff)}`, 8000); } catch (_) { return; }
+    if (!Array.isArray(list)) return;
+    this.cache.set(k, { at: Date.now(), list });
+    if (this.shown === k && $('#d-board')) this.fill($('#d-board'), list, diff);
+  },
+  fill(box, list, diff) {
+    const head = `<div class="d-label">이 난이도를 깬 사람 <small>${list.length ? `${list.length}명, 점수 높은 순` : 'C 랭크(75%) 이상으로 끝까지 치면 이름이 올라가요'}</small></div>`;
+    if (!list.length) { box.innerHTML = `${head}<div class="board-empty">아직 아무도 못 깼어요. 첫 번째가 돼 보세요.</div>`; return; }
+    box.innerHTML = head + `<ol class="board">${list.map((r, i) => `<li class="${r.me ? 'me' : ''}">
+      <span class="b-no">${i + 1}</span><span class="b-name">${esc(r.name)}${r.me ? ' <small>나</small>' : ''}</span>
+      <span class="b-rank r-${r.rank === 'S+' ? 'sp' : r.rank.toLowerCase()}">${r.rank}</span>
+      <span class="b-score">${r.score.toLocaleString()}<small>${r.rate.toFixed(2)}%${r.ap ? ' · AP' : r.fc ? ' · FC' : ''}</small></span></li>`).join('')}</ol>`;
+  },
+  async submit(sid, keys, diff, res) {
+    try {
+      const r = await api.post(`${API}/api/scores/${encodeURIComponent(sid)}`, { keys, diff, ...res });
+      if (r && Array.isArray(r.board)) this.cache.set(this.key(sid, keys, diff), { at: Date.now(), list: r.board });
+    } catch (_) { /* offline, or an older server program: the board just isn't there */ }
+  },
+};
+
 function renderDetail() {
   const s = selected;
   const d = $('#detail');
@@ -706,12 +741,14 @@ function renderDetail() {
       ${importsBlock(s, imps)}
       ${S.calibrated ? '' : '<div class="calib-hint"><span>처음이라면 싱크 보정부터 해 보세요</span><button id="btn-hint-calib">보정하기</button></div>'}
       <div class="d-best">${best ? `최고 기록 <b>${best.score.toLocaleString()}</b> (${best.rate.toFixed(2)}%, ${best.rank}${best.fc ? ', 풀 콤보' : ''})` : '아직 기록이 없어요'}</div>
+      <div class="d-board" id="d-board"></div>
     </div>
     <div class="d-actions">
       <button class="primary" id="btn-play">${icon('play')}플레이</button>
       <button class="btn-del" id="btn-del" title="곡 삭제" aria-label="곡 삭제">${icon('trash')}</button>
     </div>`;
   d.scrollTop = keep;
+  Board.show(s.id, pick ? pick.keys : S.keys, pick ? `osu:${pick.id}` : S.diff);
   $$('#keyseg button', d).forEach((b) => b.addEventListener('click', () => { S.keys = +b.dataset.k; saveSettings(); selectSong(s.id); }));
   $$('.diff', d).forEach((b) => b.addEventListener('click', () => { S.diff = b.dataset.d; saveSettings(); renderDetail(); }));
   $$('.var', d).forEach((b) => b.addEventListener('click', () => {
@@ -1636,13 +1673,17 @@ class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.running && !this.paused && !this.finished) this.pause(); });
     // touch / pen / mouse: every lane is a touch pad over its whole height
     this.ptrLane = new Map();
+    this.ptrPos = new Map();   // pointer -> where it last was, to tell a real finger from a lost one
     for (const [ev, kind] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'up'], ['lostpointercapture', 'up']]) {
       this.cv.addEventListener(ev, (e) => this.onPointer(e, kind), { passive: false });
     }
     // a finger lifted anywhere lets go of its lane, wherever the lift was sent
     for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, (e) => this.ptrUp(e.pointerId, e.timeStamp), true);
-    // no finger left on the glass: nothing can still be held by touch
-    for (const ev of ['touchend', 'touchcancel']) addEventListener(ev, (e) => { if (!e.touches.length) this.ptrAllUp(e.timeStamp); }, true);
+    // no finger left on the glass: nothing can still be held by touch; more fingers held than there
+    // are on the glass: the ones far from every real finger were lifted without a word
+    for (const ev of ['touchstart', 'touchend', 'touchcancel']) {
+      addEventListener(ev, (e) => { if (!e.touches.length) this.ptrAllUp(e.timeStamp); else this.ptrHeal(e.touches, e.timeStamp); }, true);
+    }
     this.cv.addEventListener('contextmenu', (e) => e.preventDefault());
     $('#btn-pause').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.running && !this.finished) (this.paused ? this.resume() : this.pause()); });
     $$('#pause-overlay [data-act]').forEach((b) => b.addEventListener('click', () => this.action(b.dataset.act)));
@@ -1903,11 +1944,14 @@ class Game {
       this.ptrUp(e.pointerId, e.timeStamp);   // this id's last lift was lost: let go of that lane first
       const l = this.laneAt(e.clientX);
       this.ptrLane.set(e.pointerId, l);
+      this.ptrPos.set(e.pointerId, { x: e.clientX, y: e.clientY, touch: e.pointerType === 'touch' });
       this.laneDown(l, e.timeStamp);
     } else if (kind === 'move') {
       const old = this.ptrLane.get(e.pointerId);
       if (old === undefined || this.paused) return;
       const l = this.laneAt(e.clientX);
+      const pp = this.ptrPos.get(e.pointerId);
+      if (pp) { pp.x = e.clientX; pp.y = e.clientY; }
       if (l === old) return;
       // sliding a finger onto the next lane taps it (rolls / trills on glass)
       this.ptrLane.set(e.pointerId, l);
@@ -1920,7 +1964,21 @@ class Game {
     const l = this.ptrLane.get(id);
     if (l === undefined) return;
     this.ptrLane.delete(id);
+    this.ptrPos.delete(id);
     this.laneUp(l, ts);
+  }
+  ptrHeal(touches, ts) {
+    if (!this.ptrLane) return;
+    const ids = [...this.ptrLane.keys()].filter((id) => (this.ptrPos.get(id) || {}).touch);
+    let extra = ids.length - touches.length;
+    if (extra <= 0) return;
+    const gone = ids.map((id) => {
+      const p = this.ptrPos.get(id);
+      let d = Infinity;
+      for (const t of touches) d = Math.min(d, (t.clientX - p.x) ** 2 + (t.clientY - p.y) ** 2);
+      return [d, id];
+    }).sort((a, b) => b[0] - a[0]);
+    for (const [, id] of gone) { if (extra-- <= 0) break; this.ptrUp(id, ts); }
   }
   ptrAllUp(ts) {
     if (!this.ptrLane) return;
@@ -3487,6 +3545,7 @@ class Game {
     const prev = BEST[key];
     let newBest = false;
     if (!this.auto && (!prev || score > prev.score)) { BEST[key] = { score, rate, rank, fc }; saveBest(); newBest = true; }
+    if (!this.auto && rank !== 'D') Board.submit(this.song.id, this.keys, this.diff, { score, rate, rank, fc, ap, combo: this.maxCombo });
 
     $('#res-rank').textContent = rank;
     $('#res-rank').style.animation = 'none'; void $('#res-rank').offsetWidth; $('#res-rank').style.animation = '';

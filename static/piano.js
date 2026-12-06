@@ -822,9 +822,20 @@
   addEventListener('keyup', (e) => Pn.onKey(e, false), true);
   addEventListener('resize', () => { if (Pn.open_) Pn.layout(); });
   const ptr = new Map();
-  cv.addEventListener('pointerdown', (e) => { const i = Pn.keyAt(e.clientX, e.clientY); if (i < 0) return; cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, i); Pn.press(i, null, e.timeStamp, 'key'); });
+  cv.addEventListener('pointerdown', (e) => {
+    const i = Pn.keyAt(e.clientX, e.clientY); if (i < 0) return;
+    if (ptr.has(e.pointerId)) up(e);   // this id's last lift was lost
+    try { cv.setPointerCapture(e.pointerId); } catch (_) { /* not everywhere */ }
+    ptr.set(e.pointerId, i); Pn.press(i, null, e.timeStamp, 'key');
+  });
   const up = (e) => { const i = ptr.get(e.pointerId); if (i != null) { ptr.delete(e.pointerId); Pn.release(i, null, 'key'); } };
-  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+  cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up); cv.addEventListener('lostpointercapture', up);
+  // a lift sent somewhere else, or lost: no key stays down
+  addEventListener('pointerup', up, true); addEventListener('pointercancel', up, true);
+  ['touchend', 'touchcancel'].forEach((ev) => addEventListener(ev, (e) => {
+    if (e.touches.length) return;
+    for (const [id, i] of [...ptr]) { ptr.delete(id); Pn.release(i, null, 'key'); }
+  }, true));
   root.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b) return;
     const a = b.dataset.a;
