@@ -1748,6 +1748,15 @@ def guest_audio(p: Path, fmt: str = "opus") -> Path:
     return out
 
 
+@app.get("/api/songs/{sid}/analysis")
+def analysis_json(sid: str):
+    """the song's analysis (beats, melody lines) for the piano mode, which builds its notes itself"""
+    p = song_dir(sid) / "analysis.json"
+    if not p.exists():
+        raise HTTPException(404, "이 곡의 분석 정보가 없어요")
+    return FileResponse(p, media_type="application/json")
+
+
 @app.get("/api/songs/{sid}/audio")
 def audio(sid: str, request: Request):
     p = song_dir(sid) / "audio.flac"
