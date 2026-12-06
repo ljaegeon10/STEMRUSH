@@ -42,6 +42,8 @@ GUEST_KEEP = 6 * 3600
 # the game page; ?pc= tells it which port this program is on
 WEB_URL = os.environ.get("STEMRUSH_WEB", "https://ljaegeon10.github.io/STEMRUSH/")
 ANALYSIS_VERSION = 3
+# the oldest game page (static/game.js PAGE_VERSION) that works with this program; older open pages reload
+PAGE_VERSION = 5
 ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 IMPORT_RE = re.compile(r"^osu:(\d{1,12})$")
 
@@ -327,8 +329,14 @@ def separate_and_analyze(job: dict, d: Path, sid: str, meta: dict):
 # ------------------------------------------------------------------ charts made by people (osu!mania)
 def run_osu_import(job: dict):
     sid = job["song_id_hint"]
-    d = DATA / sid
-    an = load_analysis(sid)
+    if job.get("dir"):   # another computer's song: its audio and analysis came with the job
+        d = Path(job["dir"])
+        if job.get("stash") and not (d / "audio.flac").exists():
+            fetch.to_flac(Path(job["stash"]), d / "audio.flac")
+        an = read_json(d / "analysis.json")
+    else:
+        d = DATA / sid
+        an = load_analysis(sid)
     set_stage(job, "download", 0.02, "osu!mania 채보를 받는 중…")
     data = osu.download(job["set_id"], progress=lambda p: set_stage(job, "download", p))
     set_stage(job, "download", 1.0)
@@ -442,6 +450,12 @@ def build_import_chart(sid: str, iid: str) -> dict:
     an = load_analysis(sid)
     K = int(rec["keys"])
     base = get_chart(sid, K, "normal", True)  # beats, bars, energy, stem fx of the song
+    return import_chart_from(rec, base, an)
+
+
+def import_chart_from(rec: dict, base: dict, an: dict) -> dict:
+    iid = str(rec.get("id"))
+    K = int(rec["keys"])
     off = float(rec.get("user_offset", 0)) / 1000.0
     notes = [{"t": round(n["t"] + off, 4), "l": n["l"], "e": None if n["e"] is None else round(n["e"] + off, 4),
               "k": n["k"]} for n in rec["notes"]]
@@ -509,7 +523,7 @@ def version():
         v = {"seq": int(lines[0]), "version": lines[1] if len(lines) > 1 else ""}
     except (OSError, ValueError, IndexError):
         v = {"seq": 0, "version": "dev"}
-    return v | {"busy": sum(1 for j in list(jobs.values()) if j["status"] in ("queued", "running"))}
+    return v | {"busy": sum(1 for j in list(jobs.values()) if j["status"] in ("queued", "running")), "page": PAGE_VERSION}
 
 
 @app.get("/api/status")
@@ -755,8 +769,9 @@ def job_file(jid: str, name: str, request: Request):
         p = d / "audio.flac"
         if not p.exists():
             raise HTTPException(404)
-        g = guest_audio(p)
-        return FileResponse(g, media_type="audio/ogg" if g != p else "audio/flac")
+        fmt = request.query_params.get("fmt", "opus")
+        g = guest_audio(p, fmt)
+        return FileResponse(g, media_type=GUEST_FORMATS.get(fmt, GUEST_FORMATS["opus"])[2] if g != p else "audio/flac")
     if name == "cover" and not ensure_cover(d):
         raise HTTPException(404)
     p = d / GUEST_FILES[name]
@@ -773,6 +788,8 @@ def job_files_done(jid: str, request: Request):
     if d and d.parent == GUEST_DATA and job["status"] in ("done", "error"):
         shutil.rmtree(d, ignore_errors=True)
         analysis_cache.pop(d.name, None)
+    if job.get("stash_dir") and Path(job["stash_dir"]).parent == GUEST_DATA:
+        shutil.rmtree(job["stash_dir"], ignore_errors=True)
     return {"ok": True}
 
 
@@ -879,6 +896,195 @@ def gen_chart(h: str, an: dict, seed: str, keys: int, diff: str, vocals: bool) -
     return chart_cache[key]
 
 
+async def posted_json(req: Request, limit: int = 60 * 1024 * 1024) -> dict:
+    body = await req.body()
+    if req.headers.get("x-stemrush-gzip") == "1":
+        import gzip
+        try:
+            body = gzip.decompress(body)
+        except OSError:
+            raise HTTPException(400, "bad body")  # noqa: B904
+    if len(body) > limit:
+        raise HTTPException(400, "too big")
+    try:
+        obj = json.loads(body)
+    except ValueError:
+        raise HTTPException(400, "bad json")  # noqa: B904
+    if not isinstance(obj, dict):
+        raise HTTPException(400, "bad json")
+    return obj
+
+
+def analysis_of(obj: dict) -> tuple[str, dict]:
+    an = obj.get("analysis")
+    if not isinstance(an, dict) or "duration" not in an:
+        raise HTTPException(400, "bad analysis")
+    if an.get("version") != ANALYSIS_VERSION:
+        raise HTTPException(409, "예전 방식으로 만든 곡이에요. 지우고 다시 만들어 주세요.")
+    h = hashlib.sha1(json.dumps(an, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
+    if h not in _gen_an:
+        _gen_an[h] = an
+        while len(_gen_an) > 16:
+            _gen_an.pop(next(iter(_gen_an)))
+    return h, _gen_an[h]
+
+
+def gen_tier_stats(h: str, an: dict, seed: str, keys: int, vocals: bool) -> dict:
+    out = {}
+    for diff in chartgen.DIFF_ORDER:
+        c = gen_chart(h, an, seed, keys, diff, vocals)
+        out[diff] = {"level": c["meta"]["level"], "notes": c["meta"]["notes"], "nps": chart_nps(c["notes"])}
+    return out
+
+
+def import_summary(r: dict, duration: float) -> dict:
+    notes = r.get("notes") or []
+    out = {k: v for k, v in r.items() if k != "notes"}
+    out["notes"] = len(notes)
+    out["longs"] = sum(1 for n in notes if n.get("e") is not None)
+    out["level"] = chartgen._level(notes, duration)[0] if notes else 1
+    out["nps"] = round(chart_nps(notes), 2)
+    return out
+
+
+@app.post("/api/gen/imports")
+async def gen_imports(req: Request, seed: str, vocals: int = 1):
+    """the osu! charts another computer keeps for a song, linked to the song's own difficulties"""
+    if not ID_RE.match(seed):
+        raise HTTPException(400, "seed")
+    obj = await posted_json(req)
+    h, an = analysis_of(obj)
+
+    def work():
+        out, stats = [], {}
+        for r in obj.get("recs") or []:
+            if not isinstance(r, dict) or r.get("keys") not in (4, 5, 6, 7):
+                continue
+            x = import_summary(r, an["duration"])
+            if r.get("notes"):
+                K = int(r["keys"])
+                if K not in stats:
+                    stats[K] = gen_tier_stats(h, an, seed, K, bool(vocals))
+                x["tier"], x["tier_rel"] = match_tier(stats[K], x["nps"], x["level"])
+            out.append(x)
+        out.sort(key=lambda r: (r["keys"], r["level"], r.get("created", 0)))
+        return out
+    return await run_in_threadpool(work)
+
+
+@app.post("/api/gen/import_chart")
+async def gen_import_chart(req: Request, seed: str):
+    """a kept osu! chart, ready to play: its notes over the song's own beats, bars and effects"""
+    if not ID_RE.match(seed):
+        raise HTTPException(400, "seed")
+    obj = await posted_json(req)
+    h, an = analysis_of(obj)
+    rec = obj.get("rec")
+    if not isinstance(rec, dict) or rec.get("keys") not in (4, 5, 6, 7) or not rec.get("notes"):
+        raise HTTPException(400, "bad chart")
+
+    def work():
+        K = int(rec["keys"])
+        base = gen_chart(h, an, seed, K, "normal", True)
+        return import_chart_from(rec, base, an)
+    return await run_in_threadpool(work)
+
+
+@app.post("/api/gen/osu/search")
+async def gen_osu_search(req: Request, seed: str, q: str = "", keys: int = 6, vocals: int = 1):
+    if not ID_RE.match(seed):
+        raise HTTPException(400, "seed")
+    obj = await posted_json(req)
+    h, an = analysis_of(obj)
+    meta = obj.get("meta") if isinstance(obj.get("meta"), dict) else {}
+    have = set(obj.get("have") or [])
+    q = (q.strip() or default_query(meta))[:120]
+
+    def work():
+        try:
+            sets = osu.search(q)
+        except osu.OsuError as e:
+            raise HTTPException(502, str(e))  # noqa: B904
+        stats = gen_tier_stats(h, an, seed, keys if keys in (4, 5, 6, 7) else 6, bool(vocals))
+        return rank_osu_sets(sets, an, stats, have, q)
+    return await run_in_threadpool(work)
+
+
+@app.post("/api/gen/stash")
+async def gen_stash(req: Request):
+    """another computer's audio for one job (an osu! import syncs against it); gone with the job"""
+    data = await req.body()
+    if not 1000 < len(data) < 200 * 1024 * 1024:
+        raise HTTPException(400, "음원 파일이 비었거나 너무 커요.")
+    d = GUEST_DATA / ("stash_" + uuid.uuid4().hex[:16])
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "audio.bin").write_bytes(data)
+    return {"stash": d.name}
+
+
+@app.post("/api/gen/osu/import")
+async def gen_osu_import(req: Request):
+    guest = guest_room(req)
+    obj = await posted_json(req)
+    h, an = analysis_of(obj)
+    seed = str(obj.get("seed") or "")
+    stash = str(obj.get("stash") or "")
+    if not ID_RE.match(seed) or not re.match(r"^stash_[0-9a-f]{16}$", stash) or not (GUEST_DATA / stash / "audio.bin").exists():
+        raise HTTPException(400, "음원을 먼저 보내 주세요.")
+    try:
+        set_id = int(obj.get("set_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "set_id")  # noqa: B904
+    d = GUEST_DATA / ("osu_" + uuid.uuid4().hex[:16])
+    d.mkdir(parents=True, exist_ok=True)
+    write_json(d / "analysis.json", an)
+    job = new_job("osu", song_id_hint=seed, set_id=set_id, title=str(obj.get("title") or f"osu! #{set_id}")[:120],
+                  stars=obj.get("stars") or {}, beatmap_ids=obj.get("beatmap_ids") or [], guest=guest,
+                  dir=str(d), stash=str(GUEST_DATA / stash / "audio.bin"), stash_dir=str(GUEST_DATA / stash),
+                  stage_names=OSU_STAGES, weights=OSU_WEIGHTS, stages={k: 0.0 for k, _ in OSU_STAGES})
+    return {"job_id": job["id"]}
+
+
+@app.get("/api/jobs/{jid}/imports")
+def job_imports(jid: str, request: Request):
+    """the osu! charts an import job made, whole, for the computer that keeps the song"""
+    job = my_job(jid, request)
+    if job["status"] != "done" or not job.get("dir"):
+        raise HTTPException(404)
+    d = Path(job["dir"]) / "imports"
+    return [read_json(d / f"{iid}.json") for iid in job.get("imported") or [] if (d / f"{iid}.json").exists()]
+
+
+@app.post("/api/gen/skin")
+async def gen_skin(req: Request):
+    """a Quaver skin unpacked for another computer to keep: its pictures and settings, nothing stays here"""
+    data = await req.body()
+    if not data:
+        raise HTTPException(400, "파일이 비어 있어요.")
+    if len(data) > 200 * 1024 * 1024:
+        raise HTTPException(400, "스킨 파일이 너무 커요 (200MB 이하).")
+
+    def work():
+        import base64
+        tmp = GUEST_DATA / ("skin_" + uuid.uuid4().hex[:16])
+        tmp.mkdir(parents=True, exist_ok=True)
+        try:
+            summ = skins.import_qs(data, tmp)
+            meta = skins.load_meta(tmp, summ["id"])
+            files = {}
+            for rel in meta.get("files") or []:
+                fp = skins.file_path(tmp, summ["id"], rel)
+                if fp:
+                    files[rel] = base64.b64encode(fp.read_bytes()).decode()
+            return {"summary": summ, "meta": meta, "files": files}
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    try:
+        return await run_in_threadpool(work)
+    except skins.SkinError as e:
+        raise HTTPException(400, str(e))  # noqa: B904
+
+
 @app.post("/api/gen/levels")
 async def gen_levels(req: Request, seed: str, keys: int = 6, vocals: int = 1):
     if keys not in (4, 5, 6, 7) or not ID_RE.match(seed):
@@ -924,10 +1130,14 @@ def osu_search(sid: str, q: str = "", keys: int = 6, vocals: int = 1):
         sets = osu.search(q)
     except osu.OsuError as e:
         raise HTTPException(502, str(e))  # noqa: B904
-    dur, bpm = an["duration"], an["bpm"]
     have = {r.get("set_id") for r in list_imports(sid)}
     # note counts barely change with the key mode, so one set of our levels serves every map
     stats = tier_stats(sid, keys if keys in (4, 5, 6, 7) else 6, bool(vocals))
+    return rank_osu_sets(sets, an, stats, have, q)
+
+
+def rank_osu_sets(sets: list, an: dict, stats: dict, have: set, q: str) -> dict:
+    dur, bpm = an["duration"], an["bpm"]
     for st in sets:
         best = 0
         for b in st["beatmaps"]:
@@ -992,15 +1202,22 @@ def delete_import(sid: str, iid: str, request: Request):
 guest_audio_lock = threading.Lock()
 
 
-def guest_audio(p: Path) -> Path:
-    """Other computers get the song as Opus (about 1/7 of the FLAC, so it starts in seconds over the
-    tunnel instead of half a minute). Opus keeps its start exact (pre-skip), so sync is unchanged."""
-    out = p.with_name("audio.guest.ogg")
+GUEST_FORMATS = {"opus": ("ogg", ["-c:a", "libopus", "-b:a", "160k"], "audio/ogg"),
+                 # Safari (iPhone, Mac) can't always open Opus: AAC there. The encoder delay is in the
+                 # file's edit list, which browsers honour, so the start stays exact.
+                 "m4a": ("m4a", ["-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart"], "audio/mp4")}
+
+
+def guest_audio(p: Path, fmt: str = "opus") -> Path:
+    """Other computers get the song compressed (about 1/7 of the FLAC, so it starts in seconds over the
+    tunnel instead of half a minute)."""
+    ext, args, _ = GUEST_FORMATS.get(fmt, GUEST_FORMATS["opus"])
+    out = p.with_name(f"audio.guest.{ext}")
     with guest_audio_lock:
         if not out.exists() or out.stat().st_mtime < p.stat().st_mtime:
             import subprocess
-            part = out.with_name("audio.guest.part.ogg")
-            r = subprocess.run([fetch.FFMPEG, "-v", "error", "-y", "-i", str(p), "-c:a", "libopus", "-b:a", "160k", str(part)],
+            part = out.with_name(f"audio.guest.part.{ext}")
+            r = subprocess.run([fetch.FFMPEG, "-v", "error", "-y", "-i", str(p), *args, str(part)],
                                capture_output=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if r.returncode != 0 or not part.exists():
                 part.unlink(missing_ok=True)

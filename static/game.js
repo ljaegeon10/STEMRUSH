@@ -13,6 +13,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    Nothing chosen yet: this computer if its program is running, else the server computer.
    ?pc=... in a link picks one and is kept. Opened from the program itself (/static/), it is that program. */
 const PUBLIC_SERVER = 'https://jaegeon-desktop.tail90161f.ts.net:8443';
+// raised when the page and the program must change together; the program says which page it needs
+const PAGE_VERSION = 5;
 const PLACE = (() => {
   const u = new URL(location.href), q = (u.searchParams.get('pc') || '').trim().replace(/\/+$/, '');
   if (q) {
@@ -337,7 +339,9 @@ const Local = {
       return how === 'json' ? r.json() : how === 'text' ? r.text() : r.blob();
     };
     const meta = await get('meta', 'json');
-    const [analysis, audio, cover, thumb] = await Promise.all([get('analysis', 'text'), get('audio', 'blob'),
+    // Opus where the browser opens it (smaller), else AAC (Safari on iPhone and Mac)
+    const fmt = /probably|maybe/.test(new Audio().canPlayType('audio/ogg; codecs="opus"')) ? 'opus' : 'm4a';
+    const [analysis, audio, cover, thumb] = await Promise.all([get('analysis', 'text'), get('audio?fmt=' + fmt, 'blob'),
       meta.has_cover ? get('cover', 'blob', true) : null, meta.has_thumb ? get('thumb', 'blob', true) : null]);
     Object.assign(meta, { has_cover: !!(cover || thumb), has_thumb: !!thumb, created: Date.now() / 1000, stale: false, imports: 0 });
     await this.run('files', 'readwrite', (st) => {
@@ -351,6 +355,62 @@ const Local = {
     fetch(base, { method: 'DELETE', headers }).catch(() => {});
     return meta;
   },
+  // osu! charts this computer took for a song (whole, notes and all)
+  async imports(id) { return (await this.file(id, 'imports')) || []; },
+  async saveImports(id, recs) {
+    await this.run('files', 'readwrite', (st) => st.put(recs, `${id}/imports`));
+    const m = await this.meta(id);
+    if (m) { m.imports = recs.length; await this.run('songs', 'readwrite', (st) => st.put(m)); }
+    const s0 = songs.find((x) => x.id === id);
+    if (s0) s0.imports = recs.length;
+  },
+  async takeImports(jid, id) {
+    const headers = { 'X-Stemrush-Client': CLIENT_ID }, base = `${API}/api/jobs/${encodeURIComponent(jid)}`;
+    const r = await fetch(`${base}/imports`, { headers });
+    if (!r.ok) throw new Error(`가져온 채보를 이 컴퓨터로 옮기지 못했어요 (${r.status})`);
+    const got = await r.json(), have = await this.imports(id);
+    const ids = new Set(got.map((x) => String(x.id)));
+    await this.saveImports(id, [...have.filter((x) => !ids.has(String(x.id))), ...got]);
+    fetch(`${base}/files`, { method: 'DELETE', headers }).catch(() => {});
+  },
+  // a request whose body is our analysis plus more, gzipped
+  async post(path, id, extra = {}) {
+    const text = await this.file(id, 'analysis');
+    if (!text) throw new Error('이 곡의 분석 정보가 없어요. 지우고 다시 만들어 주세요');
+    const { body, gz } = await gzipText(`{"analysis":${text},${JSON.stringify(extra).slice(1)}`.replace(/,}$/, '}'));
+    return req(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(gz ? { 'X-Stemrush-Gzip': '1' } : {}) }, body });
+  },
+  // skins: unpacked by the server computer, kept here
+  skinKey: (id, rest) => `skin:${id}/${rest}`,
+  async skins() { return (await this.file('skin:', 'list')) || []; },
+  async addSkin(file) {
+    const r = await req(API + '/api/gen/skin', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+    const id = r.summary.id, type = (f) => (/\.png$/i.test(f) ? 'image/png' : /\.jpe?g$/i.test(f) ? 'image/jpeg' : 'text/plain');
+    const blobs = Object.entries(r.files).map(([rel, b64]) => {
+      const bin = atob(b64), u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      return [rel, new Blob([u8], { type: type(rel) })];
+    });
+    await this.removeSkin(id, false);
+    const list = (await this.skins()).filter((m) => m.id !== id).concat([r.summary]);
+    await this.run('files', 'readwrite', (st) => {
+      for (const [rel, b] of blobs) st.put(b, this.skinKey(id, 'f/' + rel));
+      st.put(r.meta, this.skinKey(id, 'meta'));
+      st.put(list, 'skin:/list');
+    });
+    return r.summary;
+  },
+  async removeSkin(id, fromList = true) {
+    await this.run('files', 'readwrite', (st) => st.delete(IDBKeyRange.bound(`skin:${id}/`, `skin:${id}/￿`)));
+    for (const k of Object.keys(this.urls)) if (k.startsWith(`skin:${id}/`)) { URL.revokeObjectURL(this.urls[k]); delete this.urls[k]; }
+    if (fromList) { const list = (await this.skins()).filter((m) => m.id !== id); await this.run('files', 'readwrite', (st) => st.put(list, 'skin:/list')); }
+    return { ok: true };
+  },
+  async skinUrl(id, rel) {
+    const k = this.skinKey(id, 'f/' + rel);
+    if (!this.urls[k]) { const b = await this.run('files', 'readonly', (st) => st.get(k)); if (b) this.urls[k] = URL.createObjectURL(b); }
+    return this.urls[k] || '';
+  },
   // charts: the server makes them from our copy of the analysis
   async gen(kind, id, q) {
     const text = await this.file(id, 'analysis');
@@ -363,16 +423,52 @@ const Local = {
   async route(url, opts) {
     const u = new URL(url, location.href), path = u.pathname.replace(/^.*?\/api\//, '/api/'), m = (opts.method || 'GET').toUpperCase();
     if (path === '/api/songs' && m === 'GET') return this.list();
+    if (path === '/api/skins') return m === 'GET' ? this.skins() : this.addSkin(opts.body);
+    const sk = path.match(/^\/api\/skins\/([^/]+)$/);
+    if (sk) return m === 'DELETE' ? this.removeSkin(decodeURIComponent(sk[1])) : this.file(`skin:${decodeURIComponent(sk[1])}`, 'meta');
     const r = path.match(/^\/api\/songs\/([^/]+)(\/.*)?$/);
     if (!r) return this.PASS;
-    const id = decodeURIComponent(r[1]), rest = r[2] || '';
+    const id = decodeURIComponent(r[1]), rest = r[2] || '', q = u.searchParams;
     if (!rest && m === 'DELETE') return this.remove(id);
-    if (rest === '/levels') return this.gen('levels', id, u.searchParams);
-    if (rest === '/chart' && !isImport(u.searchParams.get('difficulty') || '')) {
-      const [c, song] = await Promise.all([this.gen('chart', id, u.searchParams), this.meta(id)]);
-      return { ...c, song };
+    if (rest === '/levels') return this.gen('levels', id, q);
+    if (rest === '/chart') {
+      const diff = q.get('difficulty') || 'normal';
+      let c;
+      if (isImport(diff)) {
+        const rec = (await this.imports(id)).find((x) => `osu:${x.id}` === diff);
+        if (!rec) throw new Error('가져온 채보가 없어요');
+        c = await this.post(`/api/gen/import_chart?seed=${encodeURIComponent(id)}`, id, { rec });
+      } else c = await this.gen('chart', id, q);
+      return { ...c, song: await this.meta(id) };
     }
-    if (rest === '/imports' && m === 'GET') return [];
+    if (rest === '/imports' && m === 'GET') {
+      const recs = await this.imports(id);
+      return recs.length ? this.post(`/api/gen/imports?seed=${encodeURIComponent(id)}&vocals=${q.get('vocals') || 1}`, id, { recs }) : [];
+    }
+    const im = rest.match(/^\/imports\/([^/]+)(\/offset)?$/);
+    if (im) {
+      const iid = decodeURIComponent(im[1]), recs = await this.imports(id), rec = recs.find((x) => String(x.id) === iid);
+      if (!rec) throw new Error('가져온 채보가 없어요');
+      if (im[2]) {
+        rec.user_offset = Math.round(Math.max(-300, Math.min(300, Number(JSON.parse(opts.body || '{}').ms) || 0)));
+        await this.saveImports(id, recs);
+        return { user_offset: rec.user_offset };
+      }
+      await this.saveImports(id, recs.filter((x) => x !== rec));
+      return { ok: true };
+    }
+    if (rest === '/osu/search') {
+      const meta = await this.meta(id), have = [...new Set((await this.imports(id)).map((x) => x.set_id))];
+      const qs = new URLSearchParams({ seed: id, q: q.get('q') || '', keys: q.get('keys') || '6', vocals: q.get('vocals') || '1' });
+      const res = await this.post(`/api/gen/osu/search?${qs}`, id, { meta, have });
+      return res;
+    }
+    if (rest === '/osu/import' && m === 'POST') {
+      const audio = await this.file(id, 'audio');
+      if (!audio) throw new Error('이 컴퓨터에 음원이 없어요. 곡을 지우고 다시 만들어 주세요');
+      const { stash } = await req(API + '/api/gen/stash', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: audio });
+      return this.post('/api/gen/osu/import', id, { ...JSON.parse(opts.body || '{}'), seed: id, stash });
+    }
     if (rest === '/cover' && m === 'POST') return this.setCover(id, opts.body);
     if (rest === '/reanalyze') {
       const meta = await this.meta(id);
@@ -423,12 +519,14 @@ function show(screen) {
    notices the new version and reloads, but only while it sits on the song list with nothing open,
    typed or being made, never in the middle of a song. */
 const Version = {
-  seq: null, pending: false,
+  seq: null, pending: false, must: false,
   async check() {
     let v;
     try { v = await api.get(API + '/api/version'); } catch (_) { return; }
     if (this.seq == null) this.seq = v.seq;
     else if (v.seq !== this.seq) this.pending = true;
+    // the program that makes the songs needs a newer page than this one: reload (it won't work as it is)
+    if ((v.page || 0) > PAGE_VERSION) this.must = this.pending = true;
     this.maybeReload();
   },
   idle() {
@@ -438,7 +536,13 @@ const Version = {
       && !$('#jobs').children.length && $('#yt-results').classList.contains('hidden');
   },
   maybeReload() {
-    if (!this.pending || !this.idle()) return;
+    if (!this.pending) return;
+    if (this.must) {
+      const tries = JSON.parse(sessionStorage.getItem('stemrush.reloads') || '[]').filter((t) => Date.now() - t < 600000);
+      if (tries.length >= 2) { toast('새 버전이 나왔어요. Ctrl+F5(휴대폰은 당겨서 새로고침)를 눌러 주세요', 8000); this.pending = false; return; }
+      if (!$('#home').classList.contains('active')) return;   // not in the middle of a song
+      sessionStorage.setItem('stemrush.reloads', JSON.stringify([...tries, Date.now()]));
+    } else if (!this.idle()) return;
     sessionStorage.setItem('stemrush.updated', '1');
     location.reload();
   },
@@ -733,9 +837,9 @@ async function trackJob(promise, title) {
     if (j.status === 'done') {
       $('.job-pct', el).textContent = '100%';
       $('.job-bar i', el).style.width = '100%';
-      if (ON_SERVER && j.kind !== 'osu') {
+      if (ON_SERVER) {
         $('.job-msg', el).textContent = '이 컴퓨터에 저장하는 중';
-        try { await Local.takeHome(jobId); } catch (e) {
+        try { if (j.kind === 'osu') await Local.takeImports(jobId, j.song_id); else await Local.takeHome(jobId); } catch (e) {
           el.classList.add('error');
           $('.job-msg', el).textContent = e.message;
           return;
@@ -985,7 +1089,8 @@ const SkinUI = {
     if (!m) return;
     const modes = m.modes || [];
     const other = modes.includes(7) ? '5K와 6K는 7K 그림을 나눠 써요.' : '다른 키 수는 4K 그림을 나눠 써요.';
-    box.innerHTML = `${m.preview ? `<img alt="" src="${API}/api/skins/${encodeURIComponent(m.id)}/f/${esc(m.preview)}">` : ''}
+    if (ON_SERVER && m.preview) Local.skinUrl(m.id, m.preview).then((u) => { const im = $('#skin-info img'); if (im && u) im.src = u; });
+    box.innerHTML = `${m.preview ? `<img alt="" src="${ON_SERVER ? '' : `${API}/api/skins/${encodeURIComponent(m.id)}/f/${esc(m.preview)}`}">` : ''}
       <div><b>${esc(m.name)}</b>${m.author ? `${esc(m.author)} 제작. ` : ''}${modes.map((k) => `${k}K`).join(', ')} 그림이 들어 있어요. ${other}</div>`;
   },
   async add(file) {
@@ -1218,7 +1323,9 @@ const AudioSys = {
     const ab = ON_SERVER
       ? await (await Local.file(id, 'audio') || Promise.reject(new Error('이 컴퓨터에 음원이 없어요. 곡을 지우고 다시 만들어 주세요'))).arrayBuffer()
       : await (await fetch(`${API}/api/songs/${id}/audio`)).arrayBuffer();
-    const buf = await this.ctx.decodeAudioData(ab);
+    const buf = await this.ctx.decodeAudioData(ab).catch(() => {
+      throw new Error(ON_SERVER ? '이 브라우저가 저장된 음원을 열지 못했어요. 곡을 지우고 다시 만들어 주세요' : '음원을 열지 못했어요');
+    });
     this.buffers.set(id, buf);
     while (this.buffers.size > 3) this.buffers.delete(this.buffers.keys().next().value);
     return buf;
@@ -1378,10 +1485,10 @@ const Skins = {
     const N = modes.includes(K) ? K : K <= 4 ? (modes.includes(4) ? 4 : 7) : (modes.includes(7) ? 7 : 4);
     const dir = `${N}k`, ini = m.ini[dir] || {}, cols = laneCols(K, N);
     const base = `${API}/api/skins/${encodeURIComponent(id)}/f/`;
-    const load = (p) => (p && files.has(p) ? new Promise((res) => {
+    const load = (p) => (p && files.has(p) ? new Promise(async (res) => {
       const im = new Image(); im.crossOrigin = 'anonymous';
       im.onload = () => res(im); im.onerror = () => res(null);
-      im.src = base + p;
+      im.src = ON_SERVER ? await Local.skinUrl(id, p) : base + p;
     }) : Promise.resolve(null));
     // a picture or a sprite sheet ("name@ROWSxCOLS.png")
     const sheet = async (prefix) => {
