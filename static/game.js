@@ -2754,19 +2754,20 @@ class Game {
       const age = this.now - this.comboT;
       const bump = 1 + Math.max(0, 0.18 - age) * 1.6;
       g.save();
-      g.translate(cx, H * 0.3);
+      const cs = Math.round(this.laneW * 0.7);
+      g.translate(cx, H * 0.22);
       g.scale(bump, bump);
       g.textAlign = 'center';
-      g.font = `700 ${Math.round(this.laneW * 0.95)}px ${FF}`;
+      g.font = `700 ${cs}px ${FF}`;
       g.fillStyle = this.groove.level >= 3 ? this.tc(1) : '#ffffff';
       g.globalAlpha = 0.95;
       if (S.fx > 0) { g.shadowColor = this.groove.level >= 2 ? this.tc(0.8) : 'rgba(0,0,0,0.35)'; g.shadowBlur = 16; }
       g.fillText(String(this.combo), 0, 0);
       g.shadowBlur = 0;
-      g.font = `700 14px ${FF}`;
+      g.font = `700 12px ${FF}`;
       g.fillStyle = 'rgba(255,255,255,0.55)';
       if ('letterSpacing' in g) g.letterSpacing = '3px';
-      g.fillText('COMBO', 0, -Math.round(this.laneW * 0.72) - 8);
+      g.fillText('COMBO', 0, -Math.round(cs * 0.76) - 6);
       if ('letterSpacing' in g) g.letterSpacing = '0px';
       g.restore();
     }
@@ -2777,11 +2778,11 @@ class Game {
       const age = this.now - j.t;
       const sc = age < 0.06 ? 1.35 - age * 5 : 1;
       g.save();
-      g.translate(cx, H * 0.43);
+      g.translate(cx, H * 0.31);
       g.scale(sc, sc);
       g.globalAlpha = clamp(1 - (age - 0.32) / 0.18, 0, 1);
       g.textAlign = 'center';
-      g.font = `800 ${Math.round(this.laneW * 0.46)}px ${FF}`;
+      g.font = `800 ${Math.round(this.laneW * 0.36)}px ${FF}`;
       if (S.fx > 0) { g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 12; }
       g.fillStyle = j.jd.color;
       g.fillText(j.jd.name, 0, 0);
@@ -2789,7 +2790,7 @@ class Game {
       if (j.jd !== MISS && j.jd.id !== 'perfect' && !j.tail) {
         g.font = `700 12px ${FF}`;
         g.fillStyle = j.d < 0 ? '#64d2ff' : '#ff9f0a';
-        g.fillText(`${j.d < 0 ? 'FAST' : 'SLOW'} ${Math.round(Math.abs(j.d) * 1000)}ms`, 0, 20);
+        g.fillText(`${j.d < 0 ? 'FAST' : 'SLOW'} ${Math.round(Math.abs(j.d) * 1000)}ms`, 0, 17);
       }
       g.restore();
     }
@@ -2826,7 +2827,7 @@ class Game {
       g.globalAlpha = a;
       g.font = `800 ${Math.round(28 + (1 - a) * 20)}px ${FF}`;
       g.fillStyle = this.tc(1);
-      g.fillText(`GROOVE ×${this.groove.level}`, cx, H * 0.2);
+      g.fillText(`GROOVE ×${this.groove.level}`, cx, H * 0.4);   // under the combo and judgement
       g.restore();
     }
 
