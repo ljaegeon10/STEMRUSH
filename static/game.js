@@ -2497,6 +2497,7 @@ class Game {
       for (let l = 1; l < K; l++) { g.fillStyle = 'rgba(255,255,255,0.04)'; g.fillRect(fx0 + l * lw, jy + 2, 1, H - jy - 2); }
     }
     if (TOUCH && this.gearV !== 2) this.drawPads(g);
+    else if (this.gearV !== 2) this.drawDeck(g);
     for (let l = 0; l < K; l++) {
       const on = !!(this.pressed[l] || (this.auto && this.beam[l] > 0.6));
       if (on !== this.keyOn[l] && this.keyEls[l]) { this.keyOn[l] = on; this.keyEls[l].classList.toggle('on', on); }
@@ -2598,6 +2599,25 @@ class Game {
       }
     }
   }
+  // keyboard: a low key under each lane with its key on it; it lights in the song's colour when pressed
+  drawDeck(g) {
+    const K = this.keys, lw = this.laneW, jy = this.judgeY, H = this.H, map = KEYMAPS[K] || [];
+    const top = jy + 16, h = Math.min(38, Math.round((H - jy) * 0.3));
+    if (h < 20) return;
+    g.textAlign = 'center';
+    g.font = `700 ${Math.round(clamp(h * 0.38, 11, 14))}px ${FF}`;
+    for (let l = 0; l < K; l++) {
+      const on = !!(this.pressed[l] || (this.auto && this.beam[l] > 0.6));
+      const x = this.laneX(l) + 5, w = lw - 10, y = top + (on ? 2 : 0), r = Math.min(10, h / 2);
+      this.rrect(g, x, y, w, h, r);
+      g.fillStyle = on ? this.tc(0.32) : 'rgba(255,255,255,0.05)'; g.fill();
+      g.lineWidth = 1;
+      g.strokeStyle = on ? this.tc(0.95) : 'rgba(255,255,255,0.13)'; g.stroke();
+      g.fillStyle = on ? '#fff' : 'rgba(255,255,255,0.45)';
+      if (map[l]) g.fillText(keyLabel(map[l]), x + w / 2, y + h / 2 + 4.5);
+    }
+  }
+
   // touch screens: a pad under each lane where the thumb goes; it sinks and lights up when pressed
   drawPads(g) {
     const K = this.keys, lw = this.laneW, jy = this.judgeY, H = this.H;
