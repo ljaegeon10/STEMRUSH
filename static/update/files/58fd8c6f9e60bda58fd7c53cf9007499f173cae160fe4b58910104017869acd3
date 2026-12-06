@@ -942,6 +942,90 @@ def auth_logout(request: Request):
     return {"ok": True}
 
 
+class Scores:
+    """Everyone's best clear of each song / key mode / difficulty (a clear = played to the end with C or
+    better, not auto),
+    in scores.json: {"<song>|<keys>|<difficulty>": {"<account key, or 'host'>": {...}}}. The song id is
+    the same in every library (a YouTube id), so friends who made the same song share one board."""
+    FILE = DATA_ROOT / "scores.json"
+    lock = threading.Lock()
+    data: dict | None = None
+    RANKS = ("S+", "S", "A", "B", "C", "D")
+
+    @classmethod
+    def load(cls) -> dict:
+        if cls.data is None:
+            try:
+                cls.data = read_json(cls.FILE) if cls.FILE.exists() else {}
+            except Exception:  # noqa: BLE001
+                cls.data = {}
+        return cls.data
+
+    @staticmethod
+    def board_key(sid: str, keys: int, diff: str) -> str:
+        if not ID_RE.match(sid) or keys not in (4, 5, 6, 7) \
+                or (diff not in chartgen.DIFFS and not IMPORT_RE.match(diff)):
+            raise HTTPException(400, "bad board")
+        return f"{sid}|{keys}|{diff}"
+
+    @staticmethod
+    def who() -> str:
+        return USER.get() or "host"
+
+    @staticmethod
+    def name_of(who: str, saved: str) -> str:
+        if who == "host":
+            return "서버 주인"
+        u = Accounts.users.get(who)
+        return u["name"] if u else saved
+
+    @classmethod
+    def board(cls, key: str, limit: int = 50) -> list:
+        me = cls.who()
+        with cls.lock:
+            rows = [(w, dict(r)) for w, r in cls.load().get(key, {}).items()]
+        rows.sort(key=lambda wr: (-wr[1]["score"], wr[1]["at"]))
+        return [r | {"name": cls.name_of(w, r.get("name", "?")), "me": w == me} for w, r in rows[:limit]]
+
+    @classmethod
+    def add(cls, key: str, b: dict) -> bool:
+        try:
+            r = {"score": int(b["score"]), "rate": round(float(b["rate"]), 2), "rank": str(b["rank"]),
+                 "fc": bool(b.get("fc")), "ap": bool(b.get("ap")), "combo": int(b.get("combo", 0)),
+                 "at": time.time()}
+        except (KeyError, TypeError, ValueError):
+            raise HTTPException(400, "bad score") from None
+        if not (0 <= r["score"] <= 1_000_000 and 0 <= r["rate"] <= 100 and r["rank"] in cls.RANKS):
+            raise HTTPException(400, "bad score")
+        if r["rank"] == "D":   # played to the end, but not cleared
+            return False
+        who = cls.who()
+        if who != "host":
+            u = Accounts.users.get(who)
+            r["name"] = u["name"] if u else "?"
+        with cls.lock:
+            board = cls.load().setdefault(key, {})
+            old = board.get(who)
+            if old and old["score"] >= r["score"]:
+                return False
+            board[who] = r
+            write_json(cls.FILE, cls.data)
+        return True
+
+
+@app.get("/api/scores/{sid}")
+def scores_get(sid: str, keys: int = 6, diff: str = "normal"):
+    return Scores.board(Scores.board_key(sid, keys, diff))
+
+
+@app.post("/api/scores/{sid}")
+async def scores_post(sid: str, request: Request):
+    b = await request.json()
+    key = Scores.board_key(sid, int(b.get("keys", 0)), str(b.get("diff", "")))
+    best = await run_in_threadpool(Scores.add, key, b)
+    return {"best": best, "board": Scores.board(key)}
+
+
 @app.get("/api/auth/me")
 def auth_me(request: Request):
     u = Accounts.user_of(request.headers.get("x-stemrush-token", ""))
