@@ -48,6 +48,37 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 IMPORT_RE = re.compile(r"^osu:(\d{1,12})$")
 
 app = FastAPI(title="STEMRUSH")
+
+
+class AnswerErrors:
+    """a crash inside a request still answers (JSON 500) inside the CORS layer, so a page on another
+    computer reads the real reason instead of the browser's bare "NetworkError" / "Failed to fetch" """
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        started = False
+
+        async def snd(m):
+            nonlocal started
+            if m["type"] == "http.response.start":
+                started = True
+            await send(m)
+        try:
+            await self.app(scope, receive, snd)
+        except Exception as e:
+            if started:
+                raise
+            import traceback
+            traceback.print_exc()
+            from starlette.responses import JSONResponse
+            await JSONResponse({"detail": f"STEMRUSH 프로그램에서 오류가 났어요 ({type(e).__name__}: {str(e)[:160]})"},
+                               status_code=500)(scope, receive, send)
+
+
+app.add_middleware(AnswerErrors)   # innermost of ours: CORS and gzip wrap its answers too
 from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
 app.add_middleware(GZipMiddleware, minimum_size=2048)   # analysis and charts are big JSON; the tunnel is slow
 

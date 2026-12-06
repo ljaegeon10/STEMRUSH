@@ -276,6 +276,17 @@ async function gzipText(text) {
   const st = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
   return { body: await new Response(st).blob(), gz: true };
 }
+// fetch, once more if the connection dropped (the server computer is often far away, through a tunnel);
+// still nothing: say so in words, not the browser's "NetworkError" / "Failed to fetch"
+async function net(url, opts = {}, again = true) {
+  try { return await fetch(url, opts); } catch (e) {
+    if (e.name === 'AbortError' || e.name === 'TimeoutError') throw e;
+    if (again) { await new Promise((r) => setTimeout(r, 1200)); return net(url, opts, false); }
+    throw new Error(ON_SERVER
+      ? '서버 컴퓨터와 연결이 끊겼어요. 서버 컴퓨터의 STEMRUSH가 켜져 있는지 보고 다시 해 주세요'
+      : 'STEMRUSH 프로그램과 연결이 끊겼어요. 프로그램이 켜져 있는지 보고 다시 해 주세요');
+  }
+}
 const Local = {
   PASS: Symbol('pass'),
   db: null,
@@ -334,7 +345,7 @@ const Local = {
   async takeHome(jid) {
     const base = `${API}/api/jobs/${encodeURIComponent(jid)}/files`, headers = { 'X-Stemrush-Client': CLIENT_ID };
     const get = async (name, how, optional) => {
-      const r = await fetch(`${base}/${name}`, { headers });
+      const r = await net(`${base}/${name}`, { headers });
       if (!r.ok) { if (optional) return null; throw new Error(`곡을 이 컴퓨터로 가져오지 못했어요 (${name} ${r.status})`); }
       return how === 'json' ? r.json() : how === 'text' ? r.text() : r.blob();
     };
@@ -366,7 +377,7 @@ const Local = {
   },
   async takeImports(jid, id) {
     const headers = { 'X-Stemrush-Client': CLIENT_ID }, base = `${API}/api/jobs/${encodeURIComponent(jid)}`;
-    const r = await fetch(`${base}/imports`, { headers });
+    const r = await net(`${base}/imports`, { headers });
     if (!r.ok) throw new Error(`가져온 채보를 이 컴퓨터로 옮기지 못했어요 (${r.status})`);
     const got = await r.json(), have = await this.imports(id);
     const ids = new Set(got.map((x) => String(x.id)));
@@ -486,7 +497,9 @@ async function req(url, opts = {}) {
     if (mine !== Local.PASS) return mine;
     opts = { ...opts, headers: { ...(opts.headers || {}), 'X-Stemrush-Client': CLIENT_ID } };
   }
-  const r = await fetch(url, opts);
+  // a new song or upload is not sent twice (it could start two jobs)
+  const once = /\/api\/(analyze|upload)(\?|$)/.test(url) && (opts.method || 'GET').toUpperCase() === 'POST';
+  const r = await net(url, opts, !once);
   if (!r.ok) {
     let msg = r.statusText;
     try { msg = (await r.json()).detail || msg; } catch (_) { /* empty */ }
