@@ -260,8 +260,17 @@
   const KEYS8 = ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon'];
   // one hand, like at a piano: the whole home row A..' as eleven keys side by side
   const KEYS11 = ['KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'KeyH', 'KeyJ', 'KeyK', 'KeyL', 'Semicolon', 'Quote'];
-  const LAYOUTS = { two: { keys: KEYS8, label: '양손 8키', split: 4 }, one: { keys: KEYS11, label: '한손 11키', split: 0 },
-    midi: { keys: [], label: '디지털 피아노', split: 0 } };
+  const LAYOUTS = { solfa: { keys: [], label: '계이름 건반', split: 0 }, two: { keys: KEYS8, label: '양손 8키', split: 4 },
+    one: { keys: KEYS11, label: '한손 11키', split: 0 }, midi: { keys: [], label: '디지털 피아노', split: 0 } };
+  // 계이름 건반: a 49-key piano; the computer keys are note names (A 도, S 레 ... the row above the
+  // sharps), and a note name matches that note in any octave
+  const SOLFA = { KeyA: 0, KeyW: 1, KeyS: 2, KeyE: 3, KeyD: 4, KeyF: 5, KeyT: 6, KeyG: 7, KeyY: 8, KeyH: 9, KeyU: 10, KeyJ: 11,
+    KeyK: 12, KeyO: 13, KeyL: 14, KeyP: 15, Semicolon: 16, Quote: 17 };
+  const SOLFA_LO = 36, SOLFA_HI = 84;   // 49 keys, 도2 ~ 도6
+  const PC_KEY = Object.fromEntries(Object.entries(SOLFA).filter(([, o]) => o < 12).map(([code, o]) => [o, code]));
+  const pcLetter = (p) => KEY_LETTER[PC_KEY[((p % 12) + 12) % 12]] || '';
+  const KEY_LETTER = { KeyA: 'A', KeyW: 'W', KeyS: 'S', KeyE: 'E', KeyD: 'D', KeyF: 'F', KeyT: 'T', KeyG: 'G', KeyY: 'Y', KeyH: 'H',
+    KeyU: 'U', KeyJ: 'J', KeyK: 'K', KeyO: 'O', KeyL: 'L', KeyP: 'P', Semicolon: ';', Quote: "'" };
   // the keyboards a digital piano comes in: lowest and highest key (MIDI numbers; 60 = 도4, middle C)
   const RANGES = { 49: [36, 84], 61: [36, 96], 88: [21, 108] };
   const NOTE_KO = ['도', '도#', '레', '레#', '미', '파', '파#', '솔', '솔#', '라', '라#', '시'];
@@ -272,7 +281,8 @@
   const P = Object.assign({ diff: 'easy', src: 'game', hands: 'two', range: 49, wait: 0, speed: 1, tone: 0.55, stems: {} },
     JSON.parse(localStorage.getItem('stemrush.piano2') || '{}'));
   if (!DIFF_LABEL[P.diff]) P.diff = 'easy';
-  if (!LAYOUTS[P.hands]) P.hands = 'two';
+  if (!LAYOUTS[P.hands]) P.hands = 'solfa';
+  if (!P.v) { P.v = 2; if (P.hands === 'two') P.hands = 'solfa'; }   // the note-name keys are the default now
   if (!RANGES[P.range]) P.range = 49;
   const saveP = () => localStorage.setItem('stemrush.piano2', JSON.stringify(P));
   const BESTP = JSON.parse(localStorage.getItem('stemrush.piano2.best') || '{}');
@@ -428,7 +438,7 @@
       this.stem = stem; this.tracked = tracked;
       const notes = C.buildMelody(an, stem, P.diff);
       if (!tracked && this.corr) for (const n of notes) if (this.corr.has(n.t)) n.p = this.corr.get(n.t);
-      if (P.hands === 'midi') return this.prepareMidi(notes, stem, tracked);
+      if (P.hands === 'midi' || P.hands === 'solfa') return this.prepareMidi(notes, stem, tracked);
       this.codes = LAYOUTS[P.hands].keys;
       const K = this.codes.length;
       const L = C.layoutKeys(notes, K, P.diff === 'easy');
@@ -454,18 +464,43 @@
     /* the digital piano: real pitches. The whole tune moves by octaves (all together, so no interval
        changes) to where most of it is on the keyboard; a note still off the keyboard is left out. */
     prepareMidi(all, stem, tracked) {
-      const [lo, hi] = RANGES[P.range];
+      const solfa = P.hands === 'solfa';
+      const [lo, hi] = solfa ? [SOLFA_LO, SOLFA_HI] : RANGES[P.range];
       let shift = 0, most = -1;
       for (const o of [0, -12, 12, -24, 24, -36, 36]) {
         const c = all.filter((n) => n.p + o >= lo && n.p + o <= hi).length;
         if (c > most) { most = c; shift = o; }
       }
-      const notes = all.filter((n) => n.p + shift >= lo && n.p + shift <= hi);
-      notes.forEach((n, i) => { n.p0 = n.p; n.p += shift; n.i = i; n.w = 0; n.k = 0; });
+      // 계이름 건반: a note off the 49 keys keeps its name (도 stays 도) and moves by an octave onto them
+      let folded = 0;
+      if (solfa) {
+        for (const n of all) {
+          let p = n.p + shift;
+          while (p < lo) p += 12;
+          while (p > hi) p -= 12;
+          if (p !== n.p + shift) folded++;
+          n.fold = p - (n.p + shift);
+        }
+      }
+      const notes = all.filter((n) => solfa || (n.p + shift >= lo && n.p + shift <= hi));
+      notes.forEach((n, i) => { n.p0 = n.p; n.p += shift + (n.fold || 0); n.i = i; n.w = 0; n.k = 0; });
       this.notes = notes; this.shifts = []; this.start0 = 0; this.codes = [];
       this.pitches = [...new Set(notes.map((n) => n.p))].sort((a, b) => a - b);
       this.syncBar(); this.layout(); this.reset(); this.loop();
       const s = C.stats(notes), best = BESTP[this.bestKey()], out = all.length - notes.length;
+      if (solfa) {
+        this.card(`<h2>${esc(typeof cleanTitle === 'function' ? cleanTitle(this.song.title || '') : this.song.title || '')}</h2>
+          <p>${STEM_KO[stem] || stem} 멜로디 ${s.count}음을 49건반(도2 ~ 도6) 피아노에 원래 높이 그대로 깔았어요.</p>
+          <p>컴퓨터 키는 계이름이에요. <kbd>A</kbd> 도 <kbd>S</kbd> 레 <kbd>D</kbd> 미 <kbd>F</kbd> 파 <kbd>G</kbd> 솔 <kbd>H</kbd> 라 <kbd>J</kbd> 시,
+          윗줄 <kbd>W</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>Y</kbd> <kbd>U</kbd> 는 반음(#)이에요. 옥타브는 신경 쓰지 않아도 돼요. <kbd>A</kbd>는 어느 높이의 도든 맞아요.</p>
+          ${shift ? `<p>건반에 들어오게 멜로디 전체를 ${Math.abs(shift / 12)}옥타브 ${shift > 0 ? '올렸어요' : '내렸어요'}.</p>` : ''}
+          ${folded ? `<p>49건반을 넘는 ${folded}음은 계이름은 그대로 두고 옥타브만 옮겼어요.</p>` : ''}
+          ${this.midi && this.midi.size ? '<p>🎹 디지털 피아노는 화면에 보이는 높이 그대로 치면 돼요.</p>' : ''}
+          ${!tracked && stem === 'vocals' ? '<p class="warn">이 곡은 보컬 정밀 분석이 없어서 음이 덜 정확할 수 있어요.</p>' : ''}
+          ${best ? `<p>최고 기록 ${best.acc.toFixed(1)}%</p>` : ''}
+          <div class="row"><button class="primary" data-a="start">시작 <kbd>Space</kbd></button><button data-a="close">닫기</button></div>`);
+        return;
+      }
       const midiOn = this.midi && this.midi.size;
       const lowN = this.pitches.length ? noteName(this.pitches[0]) : '', highN = this.pitches.length ? noteName(this.pitches[this.pitches.length - 1]) : '';
       this.card(`<h2>${esc(typeof cleanTitle === 'function' ? cleanTitle(this.song.title || '') : this.song.title || '')}</h2>
@@ -478,7 +513,7 @@
         <div class="row"><button class="primary" data-a="start">시작 <kbd>Space</kbd></button><button data-a="close">닫기</button></div>`);
     },
 
-    bestKey() { return `${this.song.id}|${this.stem}|${this.srcUsed}|${P.hands}${P.hands === 'midi' ? P.range : ''}|${P.diff}`; },
+    bestKey() { return `${this.song.id}|${this.stem}|${this.srcUsed}|${P.hands}${P.hands === 'midi' ? P.range : P.hands === 'solfa' ? '49' : ''}|${P.diff}`; },
 
     reset() {
       for (const n of this.notes) { n.hit = null; n.miss = false; }
@@ -577,26 +612,29 @@
 
     // i: key index (computer keys / screen), or null with a MIDI pitch m
     press(i, m, perf, how) {
-      const id = how === 'midi' ? 'm' + m : 'k' + i;
+      const id = how === 'midi' ? 'm' + m : how === 'solfa' ? 's' + m : 'k' + i;
       if (this.held.has(id)) return;
       this.held.add(id); if (i != null) this.flash.set(i, performance.now());
-      const n = this.judgePress(i, m, perf);
+      const n = this.judgePress(i, m, perf, how);
       const snd = n ? n.p : m != null ? m : this.pitchOfKey(i, this.now(perf));
       this.sounding.set(id, snd);
       Tone.on(snd);
     },
     release(i, m, how) {
-      const id = how === 'midi' ? 'm' + m : 'k' + i;
+      const id = how === 'midi' ? 'm' + m : how === 'solfa' ? 's' + m : 'k' + i;
       this.held.delete(id);
       const snd = this.sounding.get(id); this.sounding.delete(id);
       if (snd != null) Tone.off(snd);
     },
-    matches(n, i, m) { return m != null ? n.p === m : this.col(n) === i; },
-    judgePress(i, m, perf) {
+    matches(n, i, m, how) {
+      if (how === 'solfa') return ((n.p - m) % 12 + 12) % 12 === 0;   // the same name, any octave
+      return m != null ? n.p === m : this.col(n) === i;
+    },
+    judgePress(i, m, perf, how) {
       if (!this.notes.length || this.ended) return null;
       if (this.waitingFor) {
         const n = this.waitingFor;
-        if (this.matches(n, i, m)) { this.waitingFor = null; this.grade(n, 0); this.play(n.t); return n; }
+        if (this.matches(n, i, m, how)) { this.waitingFor = null; this.grade(n, 0); this.play(n.t); return n; }
         this.stat.wrong++; this.stat.combo = 0;
         this.judge = { text: `${this.keyName(n)} 를 쳐요`, color: '#ff9f0a', at: performance.now() };
         return null;
@@ -608,7 +646,7 @@
         if (n.t - t > 0.4) break;
         if (n.hit || n.miss) continue;
         const d = Math.abs(n.t - t);
-        if (d <= LATE && this.matches(n, i, m) && (!best || d < Math.abs(best.t - t))) best = n;
+        if (d <= LATE && this.matches(n, i, m, how) && (!best || d < Math.abs(best.t - t))) best = n;
         if (d <= WRONG_NEAR && (!near || d < Math.abs(near.t - t))) near = n;
       }
       if (best) { this.grade(best, t - best.t); return best; }
@@ -659,6 +697,13 @@
       if (!this.open_) return;
       if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       e.stopPropagation();
+      if (P.hands === 'solfa' && SOLFA[e.code] != null && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        const m = 60 + SOLFA[e.code];
+        if (down && !e.repeat) this.press(null, m, e.timeStamp, 'solfa');
+        if (!down) this.release(null, m, 'solfa');
+        return;
+      }
       const i = this.codes.indexOf(e.code);
       const cardUp = !!$p('#pn-mid').innerHTML;
       if (i >= 0 && !(cardUp && !this.waitingFor && !this.playing && down && e.code === 'Enter')) {
@@ -701,8 +746,9 @@
       const W = innerWidth, H = innerHeight;
       cv.width = W * dpr; cv.height = H * dpr;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (P.hands === 'midi') {   // a piano keyboard: white keys side by side, black keys between them
-        const [lo, hi] = RANGES[P.range];
+      if (P.hands === 'midi' || P.hands === 'solfa') {   // a piano keyboard: white keys side by side, black keys between them
+        const solfa = P.hands === 'solfa';
+        const [lo, hi] = solfa ? [SOLFA_LO, SOLFA_HI] : RANGES[P.range];
         let whites = 0;
         for (let p = lo; p <= hi; p++) if (!isBlack(p)) whites++;
         const ww = Math.min(44, (W - 24) / whites), x0 = (W - ww * whites) / 2;
@@ -713,7 +759,7 @@
           else { keys.set(p, { x: x0 + wi * ww, w: ww, black: false }); wi++; }
         }
         const kb = Math.min(150, Math.max(80, H * 0.16));
-        this.L = { W, H, piano: true, keys, kb, hitY: H - kb, fl: x0, fr: x0 + ww * whites };
+        this.L = { W, H, piano: true, solfa, keys, kb, hitY: H - kb, fl: x0, fr: x0 + ww * whites };
         return;
       }
       const split = LAYOUTS[P.hands].split, gap = split ? 26 : 0;
@@ -870,7 +916,10 @@
     },
 
     // the key a note is played on, in words: its computer key, or its note name on a piano
-    keyName(n) { return P.hands === 'midi' ? noteName(n.p) : LABEL[this.codes[this.col(n)]] || ''; },
+    keyName(n) {
+      if (P.hands === 'solfa') return `${NOTE_KO[n.p % 12]} (${pcLetter(n.p)})`;
+      return P.hands === 'midi' ? noteName(n.p) : LABEL[this.codes[this.col(n)]] || '';
+    },
 
     /* the digital piano: the keyboard's white and black keys at the bottom, notes falling onto them */
     drawPiano() {
@@ -912,12 +961,21 @@
       g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(fl, hitY - 1, fr - fl, 2);
       // the keyboard: lit where held (a digital piano or the screen), tinted where the next note is
       const held = new Set([...this.held].filter((id) => id[0] === 'm').map((id) => +id.slice(1)));
+      for (const [id, p] of this.sounding) if (id[0] === 's') held.add(p);   // a note-name key lights what it played
       const target = next && next.t - t < 0.9 ? next.p : null;
       for (const [p, k] of keys) {
         if (k.black) continue;
         g.fillStyle = held.has(p) ? `rgba(${tint},0.85)` : p === target ? `rgba(${tint},0.45)` : inSong.has(p) ? 'rgba(246,246,250,0.96)' : 'rgba(196,196,204,0.6)';
         roundRect(g, k.x + 0.5, hitY + 1, k.w - 1, kb - 2, 3); g.fill();
-        if (p % 12 === 0 && k.w >= 12) {
+        if (L.solfa && k.w >= 10) {   // its note name (도 with its octave), and the computer key for that name
+          g.fillStyle = p % 12 === 0 ? 'rgba(0,0,0,0.85)' : 'rgba(0,0,0,0.68)';
+          g.font = `800 ${Math.round(Math.min(18, k.w * (p % 12 === 0 ? 0.3 : 0.36)))}px ${FONT}`;
+          g.fillText(p % 12 === 0 ? noteName(p) : NOTE_KO[p % 12], k.x + k.w / 2, hitY + kb - 34);
+          if (k.w >= 18) {
+            g.fillStyle = 'rgba(0,0,0,0.4)'; g.font = `700 ${Math.round(Math.min(13, k.w * 0.3))}px ${FONT}`;
+            g.fillText(pcLetter(p), k.x + k.w / 2, hitY + kb - 14);
+          }
+        } else if (p % 12 === 0 && k.w >= 12) {
           g.fillStyle = 'rgba(0,0,0,0.5)'; g.font = `700 ${Math.round(Math.min(12, k.w * 0.45))}px ${FONT}`;
           g.fillText(noteName(p), k.x + k.w / 2, hitY + kb - 12);
         }
@@ -926,6 +984,10 @@
         if (!k.black) continue;
         g.fillStyle = held.has(p) ? `rgba(${tint},1)` : p === target ? `rgba(${tint},0.7)` : inSong.has(p) ? '#3a3a46' : '#18181e';
         roundRect(g, k.x, hitY + 1, k.w, kb * 0.62, 2.5); g.fill();
+        if (L.solfa && k.w >= 14) {
+          g.fillStyle = 'rgba(255,255,255,0.72)'; g.font = `700 ${Math.round(Math.min(12, k.w * 0.42))}px ${FONT}`;
+          g.fillText(pcLetter(p), k.x + k.w / 2, hitY + kb * 0.62 - 10);
+        }
       }
       this.fx = this.fx.filter((f) => now - f.at < 350);
       for (const f of this.fx) {
