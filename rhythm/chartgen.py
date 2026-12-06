@@ -30,7 +30,10 @@ DIFFS = {
     "hard":    dict(npb=2.35, max_nps=9.0, s16=0.0, w_hat=0.50, mpow=0.8, thr=0.15, chord=2, ln_beats=0.75, ln_p=0.55, gap=2, run_min=4, adj=True, jack=True, jt=False),
     "extreme": dict(npb=3.30, max_nps=14.0, s16=0.0, w_hat=0.75, mpow=0.5, thr=0.10, chord=3, ln_beats=0.5, ln_p=0.5, gap=2, run_min=4, adj=True, jack=True, jt=True),
 }
-DIFF_ORDER = ["easy", "normal", "hard", "extreme"]
+DIFFS["soeasy"] = DIFFS["easy"]   # its own generator (_soeasy); the entry only makes the name known
+DIFF_ORDER = ["soeasy", "easy", "normal", "hard", "extreme"]
+# the four a chart someone else made (osu!mania) can be matched to; So Easy is never one of them
+TIER_ORDER = ["easy", "normal", "hard", "extreme"]
 # melody (lead instrument) weight vs. drums/bass, and how much a busy melody raises density
 MEL_W = {"easy": 0.75, "normal": 0.9, "hard": 1.0, "extreme": 1.0}
 MEL_BOOST = {"easy": 0.15, "normal": 0.3, "hard": 0.35, "extreme": 0.4}
@@ -102,6 +105,8 @@ def vocal_bars(an: dict, bar_t: np.ndarray, use_vocals: bool = True) -> list[boo
 def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = "", vocals: bool = True,
              holds: bool = True) -> dict:
     K = int(keys)
+    if difficulty == "soeasy":
+        return _soeasy(an, K, seed, vocals, holds)
     P = DIFFS[difficulty]
     rng = random.Random(f"{seed}|{K}|{difficulty}")
     beats = np.asarray(an["beats"], dtype=float)
@@ -620,6 +625,60 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
                       if i == 0 or ld != shown_leads[i - 1]],
         },
     }
+
+
+def _soeasy(an: dict, K: int, seed: str, vocals: bool, holds: bool) -> dict:
+    """So Easy, for someone's very first song: only the bass's root notes, as taps. One at the start
+    of every bar the bass plays in, and one mid-bar where the chord changes. The root of each half bar
+    is the pitch class the bass dwells on most there, and the same root always lands in the same lane,
+    so the chart follows the song's chords. (The rest of the chart, beats, bars and effects, is Easy's.)"""
+    base = generate(an, K, "easy", seed=seed, vocals=vocals, holds=holds)
+    beats = np.asarray(an["beats"], dtype=float)
+    phase, dur, nb = int(an["downbeat_phase"]), float(an["duration"]), len(an["beats"])
+    bass = sorted((b for b in an["bass"] if b.get("pitch") is not None and b["s"] >= 0.12), key=lambda b: b["t"])
+    bt = np.array([b["t"] for b in bass]) if bass else np.zeros(0)
+
+    def root_of(a: float, z: float):
+        """the half bar's root: pitch class weighted by strength (an onset on the beat counts double)"""
+        i, j = int(np.searchsorted(bt, a - 0.06)), int(np.searchsorted(bt, z - 0.06))
+        if i >= j:
+            return None, None
+        w = np.zeros(12)
+        for b in bass[i:j]:
+            w[int(round(b["pitch"])) % 12] += b["s"] * (2.0 if abs(b["t"] - a) < 0.06 else 1.0)
+        first = bass[i]["t"] if abs(bass[i]["t"] - a) < 0.06 else None
+        return int(np.argmax(w)), first
+
+    notes, prev = [], None
+    for b in range(phase, nb - 1, 2):            # beats 1 and 3 of each bar
+        a = float(beats[b]); z = float(beats[min(b + 2, nb - 1)])
+        if a < 0.3 or a > dur - 0.3:
+            continue
+        pc, onset = root_of(a, z)
+        bar_start = (b - phase) % 4 == 0
+        if pc is None:
+            prev = None
+            continue
+        if not bar_start and pc == prev:
+            continue                              # same chord through the bar: one note is enough
+        t = onset if onset is not None and abs(onset - a) <= 0.04 else a
+        notes.append({"t": round(t, 4), "l": pc * K // 12, "e": None, "k": "b"})
+        prev = pc
+    # a song with hardly any bass (acoustic, a cappella): the downbeats of Easy's own notes instead
+    if len(notes) < 12:
+        downs = {round(float(beats[b]), 2) for b in range(phase, nb, 4)}
+        seen, notes = set(), []
+        for n in base["notes"]:
+            key = round(n["t"], 2)
+            if key in downs and key not in seen:
+                seen.add(key)
+                notes.append({"t": n["t"], "l": n["l"], "e": None, "k": n["k"]})
+    level, nps_avg, nps_peak = _level(notes, dur)
+    meta = dict(base["meta"], difficulty="soeasy", level=level, notes=len(notes), taps=len(notes), longs=0,
+                judgements=len(notes), nps_avg=round(nps_avg, 2), nps_peak=round(nps_peak, 2), patterns={},
+                sources={"vocals": 0, "melody": 0, "bass": sum(1 for n in notes if n["k"] == "b"),
+                         "drums": sum(1 for n in notes if n["k"] in ("k", "s", "h", "c"))})
+    return dict(base, meta=meta, notes=notes, callouts=[])
 
 
 def _tidy(notes: list, beats, cap: int) -> list:

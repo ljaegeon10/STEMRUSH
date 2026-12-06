@@ -150,8 +150,8 @@ function discImg(img, song) {
   img.onerror = () => { img.onerror = null; img.src = coverFallback(song).toDataURL(); };
   img.src = coverUrl(song);
 }
-const DIFF_NAMES = { easy: 'Easy', normal: 'Normal', hard: 'Hard', extreme: 'Extreme' };
-const DIFF_COLORS = { easy: '#30d158', normal: '#64d2ff', hard: '#ff9f0a', extreme: '#ff375f' };
+const DIFF_NAMES = { soeasy: 'So Easy', easy: 'Easy', normal: 'Normal', hard: 'Hard', extreme: 'Extreme' };
+const DIFF_COLORS = { soeasy: '#ffd60a', easy: '#30d158', normal: '#64d2ff', hard: '#ff9f0a', extreme: '#ff375f' };
 // charts made by people (osu!mania) are 'osu:<beatmap id>'; their name comes with the chart
 const isImport = (d) => String(d).startsWith('osu:');
 const diffName = (d, meta) => (isImport(d) ? (meta && meta.diff_name) || 'osu!mania' : DIFF_NAMES[d] || String(d));
@@ -680,15 +680,15 @@ function renderDetail() {
       <div class="seg" id="keyseg">${[4, 5, 6, 7].map((k) => `<button data-k="${k}" class="${k === S.keys ? 'on' : ''}">${k}K</button>`).join('')}</div>
       <div class="d-keys">${KEYMAPS[S.keys].map((c) => `<kbd>${esc(keyName(c))}</kbd>`).join('')}</div>
       <div class="d-label">난이도 <small>음원을 분석해서 만든 채보</small></div>
-      <div class="diffs">${['easy', 'normal', 'hard', 'extreme'].map((df) => {
+      <div class="diffs">${['soeasy', 'easy', 'normal', 'hard', 'extreme'].map((df) => {
         const pk = pickedImport(s.id, imps, df), n = linkedImports(imps, df).length;
         const badge = pk ? '<i class="dlink on" title="다른 사람 채보로 쳐요">osu</i>'
           : n ? `<i class="dlink" title="비슷한 다른 사람 채보 ${n}개">+${n}</i>` : '';
         return `
         <button class="diff ${df === S.diff ? 'on' : ''}" data-d="${df}">${badge}
           <span class="dn">${DIFF_NAMES[df]}</span>
-          <span class="dl">${pk ? pk.level : levels ? levels[df].level : '–'}</span>
-          <span class="dc">${pk ? pk.notes + '노트' : levels ? levels[df].notes + '노트' : '&nbsp;'}</span>
+          <span class="dl">${pk ? pk.level : levels && levels[df] ? levels[df].level : '–'}</span>
+          <span class="dc">${pk ? pk.notes + '노트' : levels && levels[df] ? levels[df].notes + '노트' : '&nbsp;'}</span>
         </button>`;
       }).join('')}</div>
       ${linked.length ? `<div class="d-label">${DIFF_NAMES[S.diff]}에서 칠 채보 <small>레벨과 노트 수가 비슷한 채보를 이 난이도에 묶었어요</small></div>
@@ -1636,9 +1636,13 @@ class Game {
     document.addEventListener('visibilitychange', () => { if (document.hidden && this.running && !this.paused && !this.finished) this.pause(); });
     // touch / pen / mouse: every lane is a touch pad over its whole height
     this.ptrLane = new Map();
-    for (const [ev, kind] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'up']]) {
+    for (const [ev, kind] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'up'], ['lostpointercapture', 'up']]) {
       this.cv.addEventListener(ev, (e) => this.onPointer(e, kind), { passive: false });
     }
+    // a finger lifted anywhere lets go of its lane, wherever the lift was sent
+    for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, (e) => this.ptrUp(e.pointerId, e.timeStamp), true);
+    // no finger left on the glass: nothing can still be held by touch
+    for (const ev of ['touchend', 'touchcancel']) addEventListener(ev, (e) => { if (!e.touches.length) this.ptrAllUp(e.timeStamp); }, true);
     this.cv.addEventListener('contextmenu', (e) => e.preventDefault());
     $('#btn-pause').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.running && !this.finished) (this.paused ? this.resume() : this.pause()); });
     $$('#pause-overlay [data-act]').forEach((b) => b.addEventListener('click', () => this.action(b.dataset.act)));
@@ -1896,6 +1900,7 @@ class Game {
       if (this.paused) return;
       if (this.notesDone() && !this.finished && this.now > this.lastNoteEnd + 1) { this.finish(); return; }
       try { this.cv.setPointerCapture(e.pointerId); } catch (_) { /* empty */ }
+      this.ptrUp(e.pointerId, e.timeStamp);   // this id's last lift was lost: let go of that lane first
       const l = this.laneAt(e.clientX);
       this.ptrLane.set(e.pointerId, l);
       this.laneDown(l, e.timeStamp);
@@ -1908,12 +1913,18 @@ class Game {
       this.ptrLane.set(e.pointerId, l);
       this.laneUp(old, e.timeStamp);
       this.laneDown(l, e.timeStamp);
-    } else {
-      const l = this.ptrLane.get(e.pointerId);
-      if (l === undefined) return;
-      this.ptrLane.delete(e.pointerId);
-      this.laneUp(l, e.timeStamp);
-    }
+    } else this.ptrUp(e.pointerId, e.timeStamp);
+  }
+  ptrUp(id, ts) {
+    if (!this.ptrLane) return;
+    const l = this.ptrLane.get(id);
+    if (l === undefined) return;
+    this.ptrLane.delete(id);
+    this.laneUp(l, ts);
+  }
+  ptrAllUp(ts) {
+    if (!this.ptrLane) return;
+    for (const id of [...this.ptrLane.keys()]) this.ptrUp(id, ts);
   }
   laneDown(lane, ts) {
     this.laneHold[lane]++;

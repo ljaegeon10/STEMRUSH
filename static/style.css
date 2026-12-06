@@ -196,12 +196,12 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .d-keys { margin: 8px 2px 0; font-size: 12px; color: var(--label-3); }
 .d-keys kbd { margin: 0 3px 0 0; opacity: 1; }
 
-.diffs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.diffs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
 .diff { flex-direction: column; gap: 0; padding: 12px 4px 10px; border-radius: 18px; background: rgba(0, 0, 0, .2); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
 .diff .dn { font-size: 12.5px; font-weight: 700; color: var(--c); }
 .diff .dl { font-size: 28px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
 .diff .dc { font-size: 11.5px; color: var(--label-3); font-variant-numeric: tabular-nums; }
-.diff[data-d="easy"] { --c: #30d158; } .diff[data-d="normal"] { --c: #64d2ff; }
+.diff[data-d="soeasy"] { --c: #ffd60a; } .diff[data-d="easy"] { --c: #30d158; } .diff[data-d="normal"] { --c: #64d2ff; }
 .diff[data-d="hard"] { --c: #ff9f0a; } .diff[data-d="extreme"] { --c: #ff375f; }
 .diff.on { background: rgba(255, 255, 255, .2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .36), inset 0 0 0 1.5px var(--c), 0 6px 18px rgba(0, 0, 0, .2); }
 .diff { position: relative; }
