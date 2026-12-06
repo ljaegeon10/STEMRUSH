@@ -22,7 +22,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
       - name: Stamp file versions (a fresh page never runs a cached old script)
-        run: sed -i "s/\(href=\"style\.css\|src=\"game\.js\)\"/\1?v=${GITHUB_SHA::8}\"/g" static/index.html
+        run: sed -i "s/\(href=\"style\.css\|src=\"game\.js\|src=\"piano\.js\)\"/\1?v=${GITHUB_SHA::8}\"/g" static/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: static
