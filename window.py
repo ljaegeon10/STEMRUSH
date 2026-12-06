@@ -99,6 +99,15 @@ class Api:
         if self._win:
             self._win.toggle_fullscreen()
 
+    def youtube_login(self, url: str):
+        """sign in to YouTube in a window of this program: it shares the game window's cookies, so
+        the music videos play with that account (Premium: no ads). The person signs in themselves."""
+        import webview
+
+        if not url.startswith("https://accounts.google.com/"):
+            return
+        webview.create_window("YouTube 로그인", url, width=520, height=760)
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()

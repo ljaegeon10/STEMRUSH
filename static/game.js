@@ -60,7 +60,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, ytp: 0, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
@@ -100,7 +100,7 @@ const STEM_SRC = { guitar: 'g', piano: 'p', other: 'o', vocals: 'v' };
 const STEM_KO = { guitar: '기타', piano: '피아노', other: '신스와 그 밖의 악기', vocals: '보컬' };
 const LEGEND = ['k', 's', 'h', 'b', 'g', 'p', 'o', 'v', 'x'];
 let TOUCH = matchMedia('(pointer: coarse)').matches;
-// a phone (not a tablet): touch screen whose short side is under 600 CSS px. Phones play taps only
+// a phone (not a tablet): touch screen whose short side is under 600 CSS px
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
 addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') TOUCH = true; }, true);
 
@@ -1118,6 +1118,16 @@ bindSeg('#set-auto', 'auto');
 bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
+bindSeg('#set-ytp', 'ytp');
+/* YouTube sign-in: the video player uses whatever YouTube account this browser is signed in to, so a
+   Premium account plays without ads. The PC program keeps its own cookies: it opens the sign-in in a
+   window of its own, a browser in a new tab. */
+$('#btn-yt-login').addEventListener('click', () => {
+  const url = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F';
+  const pw = window.pywebview && window.pywebview.api;
+  if (pw && pw.youtube_login) { pw.youtube_login(url); return; }
+  window.open(url, '_blank', 'noopener');
+});
 bindSeg('#set-glass', 'glass');
 bindSeg('#set-neon', 'neon');
 // the library as cards (covers) or as a numbered list
@@ -1528,7 +1538,8 @@ const Tube = {
      YouTube puts before it. While it still plays something that is not the video (playing, but the
      video's clock stays at 0), it is loaded again, up to 3 times. Once the video itself moves it
      goes back to 0, paused, and the song and the video start together. A player that will not
-     start on its own (no autoplay) is left as is. */
+     start on its own (no autoplay) is left as is. With Premium on (S.ytp) there is no ad: it only
+     starts the video once and goes back to 0. */
   async warm(maxMs = 45000) {
     const p = this.player;
     if (!p) return;
@@ -1536,15 +1547,16 @@ const Tube = {
     const t0 = performance.now();
     let moving = false, told = false, reloads = 0, stuck = 0;
     const reload = () => { reloads++; stuck = performance.now(); p.loadVideoById({ videoId: this.vid, startSeconds: 0 }); };
+    const skipAds = !S.ytp;   // Premium: no ads, so no reloads
     p.playVideo();
     await wait(300);
-    reload();
+    if (skipAds) reload();
     while (performance.now() - t0 < maxMs) {
       await wait(150);
       const st = this.state(), now = performance.now();
       if (st === 1 && this.time() > 0.25) { moving = true; break; }
       if (now - t0 > 5000 && st !== 1 && st !== 3) break;   // it never started
-      if (st === 1 && now - stuck > 1500 && reloads < 4) reload();   // playing, the video not: an ad
+      if (skipAds && st === 1 && now - stuck > 1500 && reloads < 4) reload();   // playing, the video not: an ad
       if (!told && now - t0 > 2500) { told = true; $('#loading-text').textContent = '유튜브 영상 준비 중…'; }
     }
     p.pauseVideo();
@@ -1827,7 +1839,7 @@ class Game {
         ? Tube.prepare(vid, !useYt).then(() => Tube.warm()).then(() => true, (e) => { tubeErr = e.message; return false; })
         : Promise.resolve(false);
       const [chart, buf, tubeOk, skin] = await Promise.all([
-        api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}${PHONE ? '&holds=0' : ''}`),
+        api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}`),
         useYt ? Promise.resolve(null) : withTimeout(AudioSys.load(song.id), 120000, '음원 다운로드 시간 초과. 다시 시도하세요'),
         tube,
         S.skin && !GEARS[S.skin] ? Skins.forKeys(S.skin, keys).catch((e) => { toast(`스킨 불러오기 실패, 기본 기어 사용: ${e.message}`, 3500); return null; }) : null,
@@ -1888,14 +1900,14 @@ class Game {
   /* ---------------- setup */
   build() {
     const K = this.keys;
-    this.notes = this.chart.notes.map((n, i) => ({ id: i, t: n.t, lane: n.l, end: PHONE ? null : n.e, src: n.k, state: 0, res: null }));
+    this.notes = this.chart.notes.map((n, i) => ({ id: i, t: n.t, lane: n.l, end: n.e, src: n.k, state: 0, res: null }));
     this.lanes = Array.from({ length: K }, () => []);
     for (const n of this.notes) this.lanes[n.lane].push(n);
     this.ptr = new Array(K).fill(0);
     this.laneHold = new Array(K).fill(0);
     this.ptrLane.clear();
     this.drawStart = 0;
-    this.total = (PHONE ? this.notes.length : this.chart.meta.judgements) || 1;
+    this.total = this.chart.meta.judgements || 1;
     this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
     this.sum = 0; this.judged = 0;
     this.combo = 0; this.maxCombo = 0;
