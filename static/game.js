@@ -571,44 +571,68 @@ async function loadLibrary(selectId) {
   else { selected = null; renderDetailEmpty(); }
 }
 
-// songs someone else already made on the server computer: one click and they are in the library
+// songs someone else already made on the server computer: the second tab beside the library.
+// One click and the song is in the library, without waiting for it to be made.
 const Made = {
+  list: [],
+  tab: 'lib',
   async load() {
-    const box = $('#made'), row = $('#made-row');
     let list = [];
     try { list = await api.get(API + '/api/made', 8000); } catch (_) { list = []; }
-    if (!Array.isArray(list)) list = [];
-    box.classList.toggle('hidden', !list.length);
-    row.innerHTML = list.map((s, i) => `<button type="button" class="made-card" data-i="${i}" title="${esc(songTitle(s))}">
-      <img alt="" loading="lazy" referrerpolicy="no-referrer" src="https://i.ytimg.com/vi/${encodeURIComponent(s.id)}/mqdefault.jpg">
-      <span class="made-t">${esc(songTitle(s))}</span><span class="made-a">${esc(songArtist(s) || fmtTime(s.duration || 0))}</span></button>`).join('');
-    $$('.made-card', row).forEach((b) => b.addEventListener('click', () => {
-      const s = list[+b.dataset.i];
+    this.list = Array.isArray(list) ? list : [];
+    const box = $('#made-list'), tabBtn = $('#lib-tabs [data-t="made"]');
+    tabBtn.classList.toggle('hidden', !this.list.length);
+    $('#made-count').textContent = this.list.length ? `${this.list.length}곡` : '';
+    box.innerHTML = this.list.length ? '<p class="made-hint">누르면 기다리지 않고 바로 보관함에 들어와요.</p>' + this.list.map((s, i) => `
+      <button class="card" data-i="${i}" title="${esc(songTitle(s))}">
+        <span class="card-no"></span>
+        <div class="card-art"><img alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" src="https://i.ytimg.com/vi/${encodeURIComponent(s.id)}/mqdefault.jpg"><span class="card-meta">바로 불러오기</span></div>
+        <div class="card-text"><div class="card-title">${esc(songTitle(s))}</div>
+        <div class="card-sub">${esc(songArtist(s) || fmtTime(s.duration || 0))}</div></div>
+        <span class="card-len"><b>${s.duration ? fmtTime(s.duration) : ''}</b><span>바로 불러오기</span></span>
+      </button>`).join('') : '';
+    $$('.card', box).forEach((b) => b.addEventListener('click', () => {
+      const s = this.list[+b.dataset.i];
       b.disabled = true; b.classList.add('busy');
       trackJob(api.post(API + '/api/analyze', { url: s.url || `https://www.youtube.com/watch?v=${s.id}` }), songTitle(s));
     }));
+    if (!this.list.length && this.tab === 'made') this.show('lib');
+    else libFind();
+  },
+  show(t) {
+    this.tab = t;
+    $$('#lib-tabs button').forEach((b) => { const on = b.dataset.t === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+    $('#library').classList.toggle('hidden', t !== 'lib');
+    $('#made-list').classList.toggle('hidden', t !== 'made');
+    $('#lib-find').placeholder = t === 'lib' ? '보관함에서 찾기' : '만든 곡에서 찾기';
+    libFind();
   },
 };
-// a mouse wheel scrolls the row sideways
-$('#made-row').addEventListener('wheel', (e) => {
-  const r = e.currentTarget;
-  if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && r.scrollWidth > r.clientWidth) { r.scrollLeft += e.deltaY; e.preventDefault(); }
-}, { passive: false });
+$$('#lib-tabs button').forEach((b) => b.addEventListener('click', () => Made.show(b.dataset.t)));
 
-// the library's search box: hides the songs whose title and artist don't match
+// the search box over the list: hides the songs whose title and artist don't match, in whichever
+// list (library or songs others made) is showing
 function libFind() {
   const q = $('#lib-find').value.trim().toLowerCase(), byId = new Map(songs.map((s) => [s.id, s]));
-  let n = 0;
+  const match = (s) => !q || (!!s && `${songTitle(s)} ${songArtist(s)} ${s.title || ''}`.toLowerCase().includes(q));
+  let n = 0, m = 0;
   $$('#library .card').forEach((c) => {
-    const s = byId.get(c.dataset.id);
-    const hit = !q || (!!s && `${songTitle(s)} ${songArtist(s)} ${s.title || ''}`.toLowerCase().includes(q));
+    const hit = match(byId.get(c.dataset.id));
     c.classList.toggle('hide', !hit);
     if (hit) n++;
   });
+  $$('#made-list .card').forEach((c) => {
+    const hit = match(Made.list[+c.dataset.i]);
+    c.classList.toggle('hide', !hit);
+    if (hit) m++;
+  });
   if (songs.length) $('#lib-count').textContent = q ? `${n} / ${songs.length}곡` : `${songs.length}곡`;
+  if (Made.list.length) $('#made-count').textContent = q ? `${m} / ${Made.list.length}곡` : `${Made.list.length}곡`;
+  const onLib = Made.tab === 'lib', total = onLib ? songs.length : Made.list.length;
   let none = $('#lib-none');
-  if (q && !n && songs.length) {
-    if (!none) { none = document.createElement('div'); none.id = 'lib-none'; none.className = 'empty-lib'; $('#library').after(none); }
+  if (q && !(onLib ? n : m) && total) {
+    if (!none) { none = document.createElement('div'); none.id = 'lib-none'; none.className = 'empty-lib'; }
+    $(onLib ? '#library' : '#made-list').after(none);
     none.textContent = `"${$('#lib-find').value.trim()}"와 맞는 곡이 없어요. 위의 검색창에서 유튜브로 찾아보세요.`;
   } else if (none) none.remove();
 }
@@ -1098,7 +1122,7 @@ bindSeg('#set-glass', 'glass');
 bindSeg('#set-neon', 'neon');
 // the library as cards (covers) or as a numbered list
 bindSeg('#lib-view', 'libList');
-const libLook = () => $('#library').classList.toggle('list', !!S.libList);
+const libLook = () => ['#library', '#made-list'].forEach((s) => $(s).classList.toggle('list', !!S.libList));
 $$('#lib-view button').forEach((b) => b.addEventListener('click', libLook));
 libLook();
 $$('#set-glass button').forEach((b) => b.addEventListener('click', () => LiquidGlass.set(!!S.glass)));

@@ -58,22 +58,21 @@
           <button type="submit" class="primary" id="btn-analyze">검색</button>
         </form>
         <div id="yt-results" class="yt-results hidden" aria-live="polite"></div>
-        <div id="made" class="made hidden">
-          <div class="made-head">다른 사람이 만든 곡 <small>누르면 기다리지 않고 바로 보관함에 들어와요</small></div>
-          <div class="made-row" id="made-row"></div>
-        </div>
         <label class="file-label">음악 파일로 만들기<input id="file-input" type="file" accept="audio/*,video/*"></label>
       </div>
 
       <div id="jobs"></div>
 
       <div class="lib-head">
-        <h2>보관함</h2>
-        <span id="lib-count" class="muted"></span>
+        <div class="lib-tabs" id="lib-tabs" role="tablist" aria-label="곡 목록">
+          <button type="button" role="tab" class="on" data-t="lib" aria-selected="true">보관함 <span id="lib-count" class="muted"></span></button>
+          <button type="button" role="tab" class="hidden" data-t="made" aria-selected="false">다른 사람이 만든 곡 <span id="made-count" class="muted"></span></button>
+        </div>
         <input type="search" id="lib-find" class="lib-find" placeholder="보관함에서 찾기" aria-label="보관함에서 찾기" autocomplete="off" spellcheck="false">
         <div class="seg lib-view" id="lib-view" role="group" aria-label="보관함 보기"><button type="button" data-v="0">카드</button><button type="button" data-v="1">목록</button></div>
       </div>
       <div id="library" class="library"></div>
+      <div id="made-list" class="library hidden" role="tabpanel" aria-label="다른 사람이 만든 곡"></div>
     </div>
 
     <aside class="col-right glass">

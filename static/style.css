@@ -166,6 +166,16 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 
 .lib-head { display: flex; align-items: baseline; gap: 10px; margin: 34px 2px 16px; }
 .lib-head h2 { margin: 0; font-size: 24px; font-weight: 800; }
+/* 보관함 | 다른 사람이 만든 곡: two headings, the one showing is bright */
+.lib-tabs { display: flex; align-items: baseline; gap: 18px; min-width: 0; }
+.lib-tabs button { padding: 0; border-radius: 6px; background: none; box-shadow: none; font: inherit; font-size: 24px; font-weight: 800; color: var(--label-2); white-space: nowrap; transition: color .15s; }
+.lib-tabs button:hover { background: none; color: var(--label); }
+.lib-tabs button.on { color: var(--label); }
+.lib-tabs button:not(.on) .muted { display: none; }
+.lib-tabs button .muted { margin-left: 4px; font-size: 14px; font-weight: 500; }
+.lib-tabs button:focus-visible { outline: 2px solid rgba(var(--tint-rgb), .9); outline-offset: 4px; }
+.made-hint { grid-column: 1 / -1; margin: -6px 2px 0; font-size: 13px; color: var(--label-2); }
+#made-list .card.busy { opacity: .45; }
 .library { display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 24px 20px; }
 .card { display: block; text-align: left; padding: 0; background: none; box-shadow: none; border-radius: 16px; color: inherit; min-width: 0; }
 .card:hover { background: none; }
@@ -631,6 +641,9 @@ html.solid .game-pause { background: #2a2b33; }
 @media (min-width: 700px) and (min-height: 600px) {
   .col-left { display: flex; flex-direction: column; padding-bottom: 0; }
   .col-left > #jobs, .col-left > .lib-head, .col-left > #local-move, .col-left > #lib-none { flex: none; }
+  #made-list { flex: 1 1 0; min-height: 0; overflow-y: auto; align-content: start; margin: 0 -10px 0 -6px; padding: 4px 10px 40px 6px; }
+  #made-list::-webkit-scrollbar { width: 6px; }
+  #made-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, .18); border-radius: 3px; }
   /* the song search and the library share the column half and half; each scrolls inside */
   .col-left > .add { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .col-left > .add::-webkit-scrollbar { width: 6px; }
