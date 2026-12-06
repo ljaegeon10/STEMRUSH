@@ -545,12 +545,13 @@ async function loadLibrary(selectId) {
   } else {
     lib.innerHTML = songs.map((s, i) => `
       <button class="card" data-id="${esc(s.id)}" title="${esc(s.title)}">
-        <span class="card-no">${i + 1}</span>
+        <span class="card-no"></span>
         <div class="card-art"><img alt="" loading="lazy" draggable="false">${s.stale ? '<span class="card-stale">멜로디 분석 전</span>' : ''}<span class="card-meta">${Math.round(s.bpm || 0)} BPM</span></div>
         <div class="card-text"><div class="card-title">${esc(songTitle(s))}</div>
         <div class="card-sub">${esc(songArtist(s) || fmtTime(s.duration || 0))}</div></div>
         <span class="card-len"><b>${Math.round(s.bpm || 0)} BPM</b><span>${s.stale ? '멜로디 분석 전' : fmtTime(s.duration || 0)}</span></span>
       </button>`).join('');
+    libFind();
     $$('.card', lib).forEach((c, i) => {
       discImg($('img', c), songs[i]);
       c.addEventListener('click', () => {
@@ -564,6 +565,26 @@ async function loadLibrary(selectId) {
   else if (songs.length) selectSong(songs[0].id);
   else { selected = null; renderDetailEmpty(); }
 }
+
+// the library's search box: hides the songs whose title and artist don't match
+function libFind() {
+  const q = $('#lib-find').value.trim().toLowerCase(), byId = new Map(songs.map((s) => [s.id, s]));
+  let n = 0;
+  $$('#library .card').forEach((c) => {
+    const s = byId.get(c.dataset.id);
+    const hit = !q || (!!s && `${songTitle(s)} ${songArtist(s)} ${s.title || ''}`.toLowerCase().includes(q));
+    c.classList.toggle('hide', !hit);
+    if (hit) n++;
+  });
+  if (songs.length) $('#lib-count').textContent = q ? `${n} / ${songs.length}곡` : `${songs.length}곡`;
+  let none = $('#lib-none');
+  if (q && !n && songs.length) {
+    if (!none) { none = document.createElement('div'); none.id = 'lib-none'; none.className = 'empty-lib'; $('#library').after(none); }
+    none.textContent = `"${$('#lib-find').value.trim()}"와 맞는 곡이 없어요. 위의 검색창에서 유튜브로 찾아보세요.`;
+  } else if (none) none.remove();
+}
+$('#lib-find').addEventListener('input', libFind);
+$('#lib-find').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.target.value) { e.target.value = ''; libFind(); e.stopPropagation(); } });
 
 function renderDetailEmpty() {
   Wall.set(null);
