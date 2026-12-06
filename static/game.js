@@ -1524,6 +1524,26 @@ const Tube = {
     if (muted) this.player.mute(); else this.player.unMute();
     this.player.setVolume(Math.round(S.music * 100));
   },
+  /* Play the video once until the video itself moves, then back to 0 and paused. Whatever YouTube
+     plays before the video (an ad, a slow start) is over in the loading screen, and the song and
+     the video start together. A player that will not start on its own (no autoplay) is left as is. */
+  async warm(maxMs = 60000) {
+    const p = this.player;
+    if (!p) return;
+    const t0 = performance.now(), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    let moving = false, told = false;
+    p.playVideo();
+    while (performance.now() - t0 < maxMs) {
+      await wait(150);
+      const st = this.state();
+      if (st === 1 && this.time() > 0.25) { moving = true; break; }
+      if (performance.now() - t0 > 4000 && st !== 1 && st !== 3) break;   // it never started
+      if (!told && performance.now() - t0 > 2500) { told = true; $('#loading-text').textContent = '유튜브 영상 준비 중…'; }
+    }
+    p.pauseVideo();
+    p.seekTo(0, true);
+    for (let i = 0; i < 20 && moving && (this.state() === 1 || this.time() > 0.1); i++) await wait(50);
+  },
   settle(ok, code) {
     if (!ok) {
       const why = [101, 150, 153].includes(code) ? '외부 재생이 막힌 영상'
@@ -1797,7 +1817,7 @@ class Game {
       await AudioSys.wake();
       let tubeErr = null;
       const tube = useYt || wantMv
-        ? Tube.prepare(vid, !useYt).then(() => true, (e) => { tubeErr = e.message; return false; })
+        ? Tube.prepare(vid, !useYt).then(() => Tube.warm()).then(() => true, (e) => { tubeErr = e.message; return false; })
         : Promise.resolve(false);
       const [chart, buf, tubeOk, skin] = await Promise.all([
         api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}${PHONE ? '&holds=0' : ''}`),
