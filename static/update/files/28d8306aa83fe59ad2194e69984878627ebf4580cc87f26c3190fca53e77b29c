@@ -65,6 +65,10 @@ VOC_MAX = {"easy": 1.0, "normal": 1.4, "hard": 2.2, "extreme": 2.6}        # voc
 # a high sung note (upper part of the song's vocal range) held this long goes first among the long
 # notes: the climax of a line is held, so the player holds it too
 HIGH_PN, HIGH_SEC = 0.55, 0.45
+# a held voice the transcription cut into pieces: the next piece starts where the last stops (within
+# VOC_TIE_GAP) on the same pitch without a strong new attack, or with hardly any attack at all (a
+# slide). The pieces are one sung note, so they make one long note, held to the end of the last.
+VOC_TIE_GAP, VOC_TIE_SAME, VOC_TIE_WEAK = 0.06, 0.75, 0.4
 SNAP_VOC = 0.035                                                           # snap a syllable to the grid within this
 SNAP_INS = 0.03                                                            # ... an instrument / drum hit
 # analyses with "timing" 2 pin every note to its attack (within ~2 ms): a note goes where the sound
@@ -246,6 +250,18 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
 
     # vocal line: syllables of sung bars, plus the pickup notes just before a phrase starts
     voc_s = np.zeros(NS); voc_pn = np.full(NS, np.nan); voc_end = np.zeros(NS); voc_t = np.full(NS, np.nan)
+    voc_held = np.zeros(NS)   # where the voice that starts here is still held (its tied pieces included)
+    tie_end: dict = {}
+    vs = sorted(mel.get("vocals") or [], key=lambda m: m["t"])
+    for i in range(len(vs) - 1, -1, -1):
+        m, e = vs[i], vs[i]["end"]
+        if i + 1 < len(vs):
+            n = vs[i + 1]
+            dp = abs(n["pitch"] - m["pitch"]) % 12
+            same = min(dp, 12 - dp) <= 1.0   # an octave slip of the pitch tracker is the same note
+            if n["t"] - m["end"] <= VOC_TIE_GAP and ((same and n["s"] < VOC_TIE_SAME) or n["s"] < VOC_TIE_WEAK):
+                e = max(e, tie_end[id(n)])
+        tie_end[id(m)] = e
     if any(vbar):
         lo, hi = mel_range["vocals"]
         for m in mel["vocals"]:
@@ -260,6 +276,7 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
             j = snap(m["t"])
             if m["s"] > voc_s[j]:
                 voc_s[j] = m["s"]; voc_pn[j] = pn; voc_end[j] = m["end"]; voc_t[j] = m["t"]
+                voc_held[j] = tie_end.get(id(m), m["end"])
 
     # instruments: the bar's strongest melodic instrument
     ins_s = np.zeros(NS); ins_pn = np.full(NS, np.nan); ins_end = np.zeros(NS); ins_t = np.full(NS, np.nan)
@@ -396,8 +413,8 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
         bl = float(beat_len[sbeat[j]])
         hold_end, hold_w = None, 0.0
         if src == "v":
-            hold_end, hold_w = voc_end[j], 0.5 + float(voc_s[j])
-            if not np.isnan(voc_pn[j]) and voc_pn[j] >= HIGH_PN and voc_end[j] - st[j] >= max(HIGH_SEC, 0.75 * bl):
+            hold_end, hold_w = max(voc_end[j], voc_held[j]), 0.5 + float(voc_s[j])
+            if not np.isnan(voc_pn[j]) and voc_pn[j] >= HIGH_PN and hold_end - st[j] >= max(HIGH_SEC, 0.75 * bl):
                 hold_w += 1.0   # the held high note of a line
         # where someone sings, only the voice is held; bass and instruments hold where nobody does
         elif src == "b" and bass_s[j] > 0.2 and not sung_at(t):
@@ -407,7 +424,7 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
         if holds and hold_end is not None and hold_end - st[j] >= LNP["beats"] * bl:
             ej = snap(hold_end)
             if ej - j >= 2:
-                ev["hold"] = (float(st[ej]), hold_w * (st[ej] - st[j]) / bl)
+                ev["hold"] = (float(st[ej]), hold_w * (st[ej] - st[j]) / bl, (st[ej] - st[j]) / bl)
         # chords
         size = 1
         # crash chords only where the song really hits: a section change, or a crash on beat 1
@@ -428,7 +445,9 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
             size = 3 if (difficulty == "extreme" and ins_poly[j] >= 3 and E[j] > 0.6) else 2  # strummed / played chord
         # a slow song has too few 16ths to make its Extreme hard enough: there the band's hits
         # (a kick or snare with the bass, or the voice on the beat) become chords as well
-        if size == 1 and dens > 1.0 and difficulty in ("hard", "extreme") and metric[j] >= METRIC["8th"]                 and max(kick[j], snare[j]) > 0.4 and (bass_s[j] > 0.3 or src == "v" or kick[j] + snare[j] > 1.0)                 and rng.random() < min(0.85, 0.6 * (dens - 1.0)):
+        if size == 1 and dens > 1.0 and difficulty in ("hard", "extreme") and metric[j] >= METRIC["8th"] \
+                and max(kick[j], snare[j]) > 0.4 and (bass_s[j] > 0.3 or src == "v" or kick[j] + snare[j] > 1.0) \
+                and rng.random() < min(0.85, 0.6 * (dens - 1.0)):
             size = 3 if (P["chord"] >= 3 and E[j] > 0.7 and metric[j] == METRIC["bar"]) else 2
         if difficulty == "easy" and ev["kind"] != "impact":
             size = 1
@@ -436,21 +455,34 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
         events.append(ev)
 
     # long notes: the longest, strongest holds first, up to the tier's share of the notes and never
-    # more than `at_once` held together. A section-change hit stays a hit.
+    # more than `at_once` held together. A voice held a beat or more is held whatever the share: the
+    # long note lasts as long as the singer holds, and the pieces sung inside it are part of it.
+    # A section-change hit stays a hit.
     cands = sorted((e for e in events if "hold" in e and e["kind"] != "impact"),
                    key=lambda e: -e["hold"][1])
     room = int(round(LNP["share"] * sum(e["size"] for e in events)))
     spans: list = []
     at_once = max(1, min(LNP["at_once"], K // 3))   # 4 and 5 keys: one hold at a time
     for e in cands:
-        if len(spans) >= room:
-            break
-        a, z = e["t"], e["hold"][0]
-        if sum(1 for x, y in spans if x < z and a < y) >= at_once:
+        if e.get("gone"):
             continue
+        a, z = e["t"], e["hold"][0]
+        if len(spans) >= room and not (e["src"] == "v" and e["hold"][2] >= 1.0):
+            continue
+        inside = [sp for sp in spans if sp[2]["src"] == "v" and e["src"] == "v" and a < sp[2]["t"] < z - 1e-6]
+        if sum(1 for sp in spans if sp[0] < z and a < sp[1] and sp not in inside) >= at_once:
+            continue
+        for sp in inside:   # a piece of this held voice was picked first: the whole hold replaces it
+            spans.remove(sp)
+            sp[2]["end"] = None
         # a long note gets the start of a lane to itself: no chord on its head
         e["end"], e["size"] = z, 1
-        spans.append((a - 0.1, z + 0.1))   # a little room: chords are merged a hair earlier later on
+        spans.append((a - 0.1, z + 0.1, e))   # a little room: chords are merged a hair earlier later on
+        if e["src"] == "v":
+            for o in events:
+                if o is not e and o["src"] == "v" and o["end"] is None and a < o["t"] < z - 1e-6:
+                    o["gone"] = True
+    events = [e for e in events if not e.get("gone")]
 
     # ---------------------------------------------------------------- 4. lanes
     L, C, R = hands(K)
