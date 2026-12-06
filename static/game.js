@@ -14,7 +14,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
    ?pc=... in a link picks one and is kept. Opened from the program itself (/static/), it is that program. */
 const PUBLIC_SERVER = 'https://jaegeon-desktop.tail90161f.ts.net:8443';
 // raised when the page and the program must change together; the program says which page it needs
-const PAGE_VERSION = 6;
+const PAGE_VERSION = 7;
 const PLACE = (() => {
   const u = new URL(location.href), q = (u.searchParams.get('pc') || '').trim().replace(/\/+$/, '');
   if (q) {
@@ -135,8 +135,7 @@ function coverFallback(song, size = 256) {
 }
 const coverVer = {};
 const coverUrl = (s) => (!s.has_cover ? coverFallback(s).toDataURL()
-  : ON_SERVER ? Local.urls[`${s.id}/cover`] || coverFallback(s).toDataURL()
-  : `${API}/api/songs/${s.id}/cover?v=${coverVer[s.id] || 0}`);
+  : withAuth(`${API}/api/songs/${s.id}/cover?v=${coverVer[s.id] || 0}`));
 async function loadCover(song) {
   if (song.has_cover) {
     const img = new Image(); img.crossOrigin = 'anonymous';
@@ -262,20 +261,76 @@ const Wall = {
   },
 };
 
-/* ------------------------------------------------------------------ songs kept in this browser
-   With a server computer, the songs this computer makes are kept here (IndexedDB), not on the
-   server: the server separates and analyses them on its GPU, hands them over and forgets them,
-   and later makes each chart from the analysis we send it. Nobody else sees them. */
+/* ------------------------------------------------------------------ accounts (server computer)
+   With a server computer everyone signs in, and each account's songs are kept on that computer:
+   the same library from any browser. This computer's own program ("이 컴퓨터") needs no account. */
 const CLIENT_ID = localStorage.getItem('stemrush.client') || (() => {
   const v = crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
   localStorage.setItem('stemrush.client', v);
   return v;
 })();
-async function gzipText(text) {
-  if (!window.CompressionStream) return { body: text, gz: false };
-  const st = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
-  return { body: await new Response(st).blob(), gz: true };
-}
+const AUDIO_FMT = /probably|maybe/.test(new Audio().canPlayType('audio/ogg; codecs="opus"')) ? 'opus' : 'm4a';
+const Auth = {
+  token: localStorage.getItem('stemrush.token') || '',
+  name: localStorage.getItem('stemrush.user') || '',
+  waiters: [],
+  headers() { return { 'X-Stemrush-Client': CLIENT_ID, ...(this.token ? { 'X-Stemrush-Token': this.token } : {}) }; },
+  set(token, name) {
+    this.token = token || ''; this.name = name || '';
+    if (token) { localStorage.setItem('stemrush.token', token); localStorage.setItem('stemrush.user', name); }
+    else { localStorage.removeItem('stemrush.token'); localStorage.removeItem('stemrush.user'); }
+  },
+  // signed in (asks the server); otherwise shows the sign-in box and waits for it
+  async ready() {
+    if (this.token) {
+      try {
+        const r = await net(API + '/api/auth/me', { headers: this.headers(), signal: timeout(10000) });
+        if (r.ok) { this.name = (await r.json()).name; return true; }
+        if (r.status !== 401) return true;   // the server is busy or odd: carry on, requests will say
+      } catch (_) { return false; }
+      this.set('', '');
+    }
+    return this.ask();
+  },
+  ask() {
+    $('#login').classList.remove('hidden');
+    $('#login-err').textContent = '';
+    setTimeout(() => (this.name ? $('#login-pw') : $('#login-name')).focus(), 50);
+    if (this.name) $('#login-name').value = this.name;
+    return new Promise((res) => this.waiters.push(res));
+  },
+  async send(kind) {
+    const name = $('#login-name').value.trim(), password = $('#login-pw').value;
+    const err = $('#login-err'), btns = $$('#login button');
+    if (!name || !password) { err.textContent = '이름과 비밀번호를 넣어 주세요'; return; }
+    btns.forEach((b) => { b.disabled = true; });
+    err.textContent = '';
+    try {
+      const r = await net(`${API}/api/auth/${kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, password }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail || '로그인하지 못했어요');
+      this.set(j.token, j.name);
+      $('#login').classList.add('hidden');
+      $('#login-pw').value = '';
+      toast(kind === 'signup' ? `${j.name}, 가입했어요` : `${j.name}, 어서 와요`);
+      this.waiters.splice(0).forEach((f) => f(true));
+    } catch (e) {
+      err.textContent = e.message;
+    } finally {
+      btns.forEach((b) => { b.disabled = false; });
+    }
+  },
+  async logout() {
+    try { await net(API + '/api/auth/logout', { method: 'POST', headers: this.headers() }, false); } catch (_) { /* gone anyway */ }
+    this.set('', '');
+    location.reload();
+  },
+};
+// pictures can't send headers: the session goes along in the address (?st=)
+const withAuth = (url) => (ON_SERVER && Auth.token ? `${url}${url.includes('?') ? '&' : '?'}st=${encodeURIComponent(Auth.token)}` : url);
+$('#login-form').addEventListener('submit', (e) => { e.preventDefault(); Auth.send('login'); });
+$('#btn-signup').addEventListener('click', () => Auth.send('signup'));
+
 // fetch, once more if the connection dropped (the server computer is often far away, through a tunnel);
 // still nothing: say so in words, not the browser's "NetworkError" / "Failed to fetch"
 async function net(url, opts = {}, again = true) {
@@ -287,10 +342,11 @@ async function net(url, opts = {}, again = true) {
       : 'STEMRUSH 프로그램과 연결이 끊겼어요. 프로그램이 켜져 있는지 보고 다시 해 주세요');
   }
 }
+
+/* Before accounts, songs made with a server computer were kept in the browser (IndexedDB).
+   Once signed in, they can be moved into the account; then the browser's copy goes. */
 const Local = {
-  PASS: Symbol('pass'),
   db: null,
-  urls: {},   // '<id>/cover', '<id>/thumb' -> blob: URL
   open() {
     return this.db || (this.db = new Promise((res, rej) => {
       const r = indexedDB.open('stemrush', 1);
@@ -305,204 +361,67 @@ const Local = {
       const t = db.transaction(store, mode), q = fn(t.objectStore(store));
       t.oncomplete = () => res(q && 'result' in q ? q.result : undefined);
       t.onerror = () => rej(t.error);
-      t.onabort = () => rej(t.error || new Error('이 컴퓨터의 저장 공간이 부족해요'));
+      t.onabort = () => rej(t.error);
     });
   },
   file(id, name) { return this.run('files', 'readonly', (st) => st.get(`${id}/${name}`)); },
-  meta(id) { return this.run('songs', 'readonly', (st) => st.get(id)); },
-  async url(id, name) {
-    const k = `${id}/${name}`;
-    if (!this.urls[k]) { const b = await this.file(id, name); if (b) this.urls[k] = URL.createObjectURL(b); }
-    return this.urls[k] || null;
-  },
-  forget(id) { for (const n of ['cover', 'thumb']) { const k = `${id}/${n}`; if (this.urls[k]) { URL.revokeObjectURL(this.urls[k]); delete this.urls[k]; } } },
-  async list() {
-    const all = (await this.run('songs', 'readonly', (st) => st.getAll())) || [];
-    all.sort((a, b) => (b.created || 0) - (a.created || 0));
-    await Promise.all(all.map((m) => Promise.all([m.has_cover && this.url(m.id, 'cover'), m.has_thumb && this.url(m.id, 'thumb')])));
-    return all;
-  },
+  async list() { return (await this.run('songs', 'readonly', (st) => st.getAll())) || []; },
   async remove(id) {
     await this.run('songs', 'readwrite', (st) => st.delete(id));
-    await this.run('files', 'readwrite', (st) => st.delete(IDBKeyRange.bound(`${id}/`, `${id}/￿`)));
-    this.forget(id);
-    return { ok: true };
+    await this.run('files', 'readwrite', (st) => st.delete(IDBKeyRange.bound(`${id}/`, `${id}/\uffff`)));
   },
-  async setCover(id, file) {
-    const m = await this.meta(id);
-    if (!m) throw new Error('곡을 찾지 못했어요');
-    await this.run('files', 'readwrite', (st) => st.put(file, `${id}/cover`));
-    m.has_cover = true;
-    await this.run('songs', 'readwrite', (st) => st.put(m));
-    const k = `${id}/cover`;
-    if (this.urls[k]) URL.revokeObjectURL(this.urls[k]);
-    this.urls[k] = URL.createObjectURL(file);
-    const s0 = songs.find((x) => x.id === id);
-    if (s0) s0.has_cover = true;
-    return { ok: true };
-  },
-  // a finished song on the server computer -> this computer; then the server drops its copy
-  async takeHome(jid) {
-    const base = `${API}/api/jobs/${encodeURIComponent(jid)}/files`, headers = { 'X-Stemrush-Client': CLIENT_ID };
-    const get = async (name, how, optional) => {
-      const r = await net(`${base}/${name}`, { headers });
-      if (!r.ok) { if (optional) return null; throw new Error(`곡을 이 컴퓨터로 가져오지 못했어요 (${name} ${r.status})`); }
-      return how === 'json' ? r.json() : how === 'text' ? r.text() : r.blob();
+  async moveOne(m) {
+    const put = async (part, body) => {
+      if (body == null) return;
+      const r = await net(`${API}/api/account/import/${encodeURIComponent(m.id)}?part=${part}`, { method: 'POST', headers: Auth.headers(), body });
+      if (!r.ok) { let d = ''; try { d = (await r.json()).detail; } catch (_) { /* empty */ } throw new Error(d || `${part} ${r.status}`); }
     };
-    const meta = await get('meta', 'json');
-    // Opus where the browser opens it (smaller), else AAC (Safari on iPhone and Mac)
-    const fmt = /probably|maybe/.test(new Audio().canPlayType('audio/ogg; codecs="opus"')) ? 'opus' : 'm4a';
-    const [analysis, audio, cover, thumb] = await Promise.all([get('analysis', 'text'), get('audio?fmt=' + fmt, 'blob'),
-      meta.has_cover ? get('cover', 'blob', true) : null, meta.has_thumb ? get('thumb', 'blob', true) : null]);
-    Object.assign(meta, { has_cover: !!(cover || thumb), has_thumb: !!thumb, created: Date.now() / 1000, stale: false, imports: 0 });
-    await this.run('files', 'readwrite', (st) => {
-      st.put(analysis, `${meta.id}/analysis`); st.put(audio, `${meta.id}/audio`);
-      if (cover || thumb) st.put(cover || thumb, `${meta.id}/cover`);
-      if (thumb) st.put(thumb, `${meta.id}/thumb`);
-    });
-    await this.run('songs', 'readwrite', (st) => st.put(meta));
-    this.forget(meta.id);
-    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-    fetch(base, { method: 'DELETE', headers }).catch(() => {});
-    return meta;
+    const [an, audio, cover, thumb, imps] = await Promise.all(['analysis', 'audio', 'cover', 'thumb', 'imports'].map((n) => this.file(m.id, n)));
+    if (!an || !audio) throw new Error('음원이나 분석 정보가 없어요');
+    await put('analysis', an);
+    await put('audio', audio);
+    await put('cover', cover);
+    await put('thumb', thumb);
+    if (imps && imps.length) await put('imports', JSON.stringify(imps));
+    await put('meta', JSON.stringify(m));
+    await this.remove(m.id);
   },
-  // osu! charts this computer took for a song (whole, notes and all)
-  async imports(id) { return (await this.file(id, 'imports')) || []; },
-  async saveImports(id, recs) {
-    await this.run('files', 'readwrite', (st) => st.put(recs, `${id}/imports`));
-    const m = await this.meta(id);
-    if (m) { m.imports = recs.length; await this.run('songs', 'readwrite', (st) => st.put(m)); }
-    const s0 = songs.find((x) => x.id === id);
-    if (s0) s0.imports = recs.length;
-  },
-  async takeImports(jid, id) {
-    const headers = { 'X-Stemrush-Client': CLIENT_ID }, base = `${API}/api/jobs/${encodeURIComponent(jid)}`;
-    const r = await net(`${base}/imports`, { headers });
-    if (!r.ok) throw new Error(`가져온 채보를 이 컴퓨터로 옮기지 못했어요 (${r.status})`);
-    const got = await r.json(), have = await this.imports(id);
-    const ids = new Set(got.map((x) => String(x.id)));
-    await this.saveImports(id, [...have.filter((x) => !ids.has(String(x.id))), ...got]);
-    fetch(`${base}/files`, { method: 'DELETE', headers }).catch(() => {});
-  },
-  // a request whose body is our analysis plus more, gzipped
-  async post(path, id, extra = {}) {
-    const text = await this.file(id, 'analysis');
-    if (!text) throw new Error('이 곡의 분석 정보가 없어요. 지우고 다시 만들어 주세요');
-    const { body, gz } = await gzipText(`{"analysis":${text},${JSON.stringify(extra).slice(1)}`.replace(/,}$/, '}'));
-    return req(API + path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(gz ? { 'X-Stemrush-Gzip': '1' } : {}) }, body });
-  },
-  // skins: unpacked by the server computer, kept here
-  skinKey: (id, rest) => `skin:${id}/${rest}`,
-  async skins() { return (await this.file('skin:', 'list')) || []; },
-  async addSkin(file) {
-    const r = await req(API + '/api/gen/skin', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
-    const id = r.summary.id, type = (f) => (/\.png$/i.test(f) ? 'image/png' : /\.jpe?g$/i.test(f) ? 'image/jpeg' : 'text/plain');
-    const blobs = Object.entries(r.files).map(([rel, b64]) => {
-      const bin = atob(b64), u8 = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-      return [rel, new Blob([u8], { type: type(rel) })];
-    });
-    await this.removeSkin(id, false);
-    const list = (await this.skins()).filter((m) => m.id !== id).concat([r.summary]);
-    await this.run('files', 'readwrite', (st) => {
-      for (const [rel, b] of blobs) st.put(b, this.skinKey(id, 'f/' + rel));
-      st.put(r.meta, this.skinKey(id, 'meta'));
-      st.put(list, 'skin:/list');
-    });
-    return r.summary;
-  },
-  async removeSkin(id, fromList = true) {
-    await this.run('files', 'readwrite', (st) => st.delete(IDBKeyRange.bound(`skin:${id}/`, `skin:${id}/￿`)));
-    for (const k of Object.keys(this.urls)) if (k.startsWith(`skin:${id}/`)) { URL.revokeObjectURL(this.urls[k]); delete this.urls[k]; }
-    if (fromList) { const list = (await this.skins()).filter((m) => m.id !== id); await this.run('files', 'readwrite', (st) => st.put(list, 'skin:/list')); }
-    return { ok: true };
-  },
-  async skinUrl(id, rel) {
-    const k = this.skinKey(id, 'f/' + rel);
-    if (!this.urls[k]) { const b = await this.run('files', 'readonly', (st) => st.get(k)); if (b) this.urls[k] = URL.createObjectURL(b); }
-    return this.urls[k] || '';
-  },
-  // charts: the server makes them from our copy of the analysis
-  async gen(kind, id, q) {
-    const text = await this.file(id, 'analysis');
-    if (!text) throw new Error('이 곡의 분석 정보가 없어요. 지우고 다시 만들어 주세요');
-    const { body, gz } = await gzipText(text);
-    const qs = new URLSearchParams({ seed: id, keys: q.get('keys') || '6', vocals: q.get('vocals') || '1' });
-    if (kind === 'chart') qs.set('difficulty', q.get('difficulty') || 'normal');
-    return req(`${API}/api/gen/${kind}?${qs}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(gz ? { 'X-Stemrush-Gzip': '1' } : {}) }, body });
-  },
-  async route(url, opts) {
-    const u = new URL(url, location.href), path = u.pathname.replace(/^.*?\/api\//, '/api/'), m = (opts.method || 'GET').toUpperCase();
-    if (path === '/api/songs' && m === 'GET') return this.list();
-    if (path === '/api/skins') return m === 'GET' ? this.skins() : this.addSkin(opts.body);
-    const sk = path.match(/^\/api\/skins\/([^/]+)$/);
-    if (sk) return m === 'DELETE' ? this.removeSkin(decodeURIComponent(sk[1])) : this.file(`skin:${decodeURIComponent(sk[1])}`, 'meta');
-    const r = path.match(/^\/api\/songs\/([^/]+)(\/.*)?$/);
-    if (!r) return this.PASS;
-    const id = decodeURIComponent(r[1]), rest = r[2] || '', q = u.searchParams;
-    if (!rest && m === 'DELETE') return this.remove(id);
-    if (rest === '/levels') return this.gen('levels', id, q);
-    if (rest === '/chart') {
-      const diff = q.get('difficulty') || 'normal';
-      let c;
-      if (isImport(diff)) {
-        const rec = (await this.imports(id)).find((x) => `osu:${x.id}` === diff);
-        if (!rec) throw new Error('가져온 채보가 없어요');
-        c = await this.post(`/api/gen/import_chart?seed=${encodeURIComponent(id)}`, id, { rec });
-      } else c = await this.gen('chart', id, q);
-      return { ...c, song: await this.meta(id) };
+  // shown under the library while this browser still keeps songs
+  async offer() {
+    let list = [];
+    try { if (window.indexedDB) list = await this.list(); } catch (_) { return; }
+    let box = $('#local-move');
+    if (!list.length) { if (box) box.remove(); return; }
+    if (!box) {
+      box = document.createElement('div');
+      box.id = 'local-move'; box.className = 'local-move glass';
+      $('#library').before(box);
     }
-    if (rest === '/imports' && m === 'GET') {
-      const recs = await this.imports(id);
-      return recs.length ? this.post(`/api/gen/imports?seed=${encodeURIComponent(id)}&vocals=${q.get('vocals') || 1}`, id, { recs }) : [];
-    }
-    const im = rest.match(/^\/imports\/([^/]+)(\/offset)?$/);
-    if (im) {
-      const iid = decodeURIComponent(im[1]), recs = await this.imports(id), rec = recs.find((x) => String(x.id) === iid);
-      if (!rec) throw new Error('가져온 채보가 없어요');
-      if (im[2]) {
-        rec.user_offset = Math.round(Math.max(-300, Math.min(300, Number(JSON.parse(opts.body || '{}').ms) || 0)));
-        await this.saveImports(id, recs);
-        return { user_offset: rec.user_offset };
+    box.innerHTML = `<span>이 브라우저에 저장된 곡이 ${list.length}개 있어요. 계정으로 옮기면 다른 기기에서도 보여요.</span><button type="button" class="primary">계정으로 옮기기</button>`;
+    $('button', box).onclick = async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      let ok = 0; const bad = [];
+      for (const m of list) {
+        b.textContent = `옮기는 중 ${ok + bad.length + 1}/${list.length}`;
+        try { await this.moveOne(m); ok++; } catch (err) { bad.push(`${songTitle(m)}: ${err.message}`); }
       }
-      await this.saveImports(id, recs.filter((x) => x !== rec));
-      return { ok: true };
-    }
-    if (rest === '/osu/search') {
-      const meta = await this.meta(id), have = [...new Set((await this.imports(id)).map((x) => x.set_id))];
-      const qs = new URLSearchParams({ seed: id, q: q.get('q') || '', keys: q.get('keys') || '6', vocals: q.get('vocals') || '1' });
-      const res = await this.post(`/api/gen/osu/search?${qs}`, id, { meta, have });
-      return res;
-    }
-    if (rest === '/osu/import' && m === 'POST') {
-      const audio = await this.file(id, 'audio');
-      if (!audio) throw new Error('이 컴퓨터에 음원이 없어요. 곡을 지우고 다시 만들어 주세요');
-      const { stash } = await req(API + '/api/gen/stash', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: audio });
-      return this.post('/api/gen/osu/import', id, { ...JSON.parse(opts.body || '{}'), seed: id, stash });
-    }
-    if (rest === '/cover' && m === 'POST') return this.setCover(id, opts.body);
-    if (rest === '/reanalyze') {
-      const meta = await this.meta(id);
-      if (!meta || !meta.url) throw new Error('파일로 만든 곡은 파일을 다시 올려서 만들어 주세요');
-      return req(API + '/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: meta.url }) });
-    }
-    throw new Error('서버 컴퓨터로 할 때는 아직 이 기능을 못 써요');
+      toast(bad.length ? `${ok}곡을 옮겼어요. 못 옮긴 곡: ${bad.join(', ')}` : `${ok}곡을 계정으로 옮겼어요`, bad.length ? 7000 : 3000);
+      await loadLibrary();
+      this.offer();
+    };
   },
 };
 
 /* ------------------------------------------------------------------ api */
 async function req(url, opts = {}) {
-  if (ON_SERVER) {
-    const mine = await Local.route(url, opts);
-    if (mine !== Local.PASS) return mine;
-    opts = { ...opts, headers: { ...(opts.headers || {}), 'X-Stemrush-Client': CLIENT_ID } };
-  }
+  if (ON_SERVER) opts = { ...opts, headers: { ...(opts.headers || {}), ...Auth.headers() } };
   // a new song or upload is not sent twice (it could start two jobs)
   const once = /\/api\/(analyze|upload)(\?|$)/.test(url) && (opts.method || 'GET').toUpperCase() === 'POST';
   const r = await net(url, opts, !once);
   if (!r.ok) {
     let msg = r.statusText;
     try { msg = (await r.json()).detail || msg; } catch (_) { /* empty */ }
+    if (r.status === 401 && ON_SERVER) { Auth.set('', Auth.name); Auth.ask().then(() => loadLibrary()); }
     throw new Error(msg);
   }
   return r.json();
@@ -867,24 +786,6 @@ async function trackJob(promise, title) {
     if (j.status === 'done') {
       $('.job-pct', el).textContent = '100%';
       $('.job-bar i', el).style.width = '100%';
-      if (ON_SERVER) {
-        // the server keeps the finished song for a few hours, so a dropped download can just be tried again
-        const take = async () => {
-          el.classList.remove('error');
-          const old = $('.job-retry', el); if (old) old.remove();
-          $('.job-msg', el).textContent = '이 컴퓨터에 저장하는 중';
-          try { if (j.kind === 'osu') await Local.takeImports(jobId, j.song_id); else await Local.takeHome(jobId); return true; } catch (e) {
-            el.classList.add('error');
-            $('.job-msg', el).textContent = e.message;
-            const x = document.createElement('button');
-            x.className = 'job-retry'; x.textContent = '다시 받기'; x.style.marginTop = '10px';
-            x.onclick = async () => { x.disabled = true; if (await take()) done(j); };
-            el.appendChild(x);
-            return false;
-          }
-        };
-        if (!(await take())) return;
-      }
       done(j);
     } else if (j.status === 'error') {
       el.classList.add('error');
@@ -912,7 +813,6 @@ const YtSearch = {
       return;
     }
     if (my !== this.seq) return;
-    if (ON_SERVER) res.items.forEach((it) => { it.have = songs.some((x) => x.id === it.id); });
     const head = `<div class="yt-head"><span>"${esc(res.query)}" 검색 결과</span><button type="button" class="yt-close">닫기</button></div>`;
     if (!res.items.length) {
       box.innerHTML = head + `<div class="yt-note">찾은 영상이 없어요. 가수 이름을 빼거나 원래 제목으로 다시 찾아보세요.</div>`;
@@ -1128,8 +1028,7 @@ const SkinUI = {
     if (!m) return;
     const modes = m.modes || [];
     const other = modes.includes(7) ? '5K와 6K는 7K 그림을 나눠 써요.' : '다른 키 수는 4K 그림을 나눠 써요.';
-    if (ON_SERVER && m.preview) Local.skinUrl(m.id, m.preview).then((u) => { const im = $('#skin-info img'); if (im && u) im.src = u; });
-    box.innerHTML = `${m.preview ? `<img alt="" src="${ON_SERVER ? '' : `${API}/api/skins/${encodeURIComponent(m.id)}/f/${esc(m.preview)}`}">` : ''}
+    box.innerHTML = `${m.preview ? `<img alt="" src="${esc(withAuth(`${API}/api/skins/${encodeURIComponent(m.id)}/f/${m.preview}`))}">` : ''}
       <div><b>${esc(m.name)}</b>${m.author ? `${esc(m.author)} 제작. ` : ''}${modes.map((k) => `${k}K`).join(', ')} 그림이 들어 있어요. ${other}</div>`;
   },
   async add(file) {
@@ -1208,10 +1107,29 @@ const Where = {
     $('#set-server').value = ON_SERVER ? API : '';
     // reached this computer's own program: it can be opened to other computers
     const host = !ON_SERVER && serverStatus && !serverStatus.guest;
+    $('#where-account').classList.toggle('hidden', !ON_SERVER || !Auth.name);
+    $('#acct-name').textContent = Auth.name ? `${Auth.name}(으)로 로그인했어요. 곡은 이 계정에 저장돼요` : '';
+    $('#where-users').classList.toggle('hidden', !host);
+    if (host) this.users();
     $('#where-public').classList.toggle('hidden', !host);
     $('#where-share').classList.toggle('hidden', !host);
     if (!host) $('#share-info').classList.add('hidden');
     else { this.poll(); api.get(API + '/api/public', 5000).then((i) => this.showPublic(i), () => $('#where-public').classList.add('hidden')); }
+  },
+  async users() {
+    const box = $('#users-list');
+    let list;
+    try { list = await api.get(API + '/api/users', 5000); } catch (_) { box.innerHTML = ''; return; }
+    const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return !t ? '' : m < 2 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
+    box.innerHTML = list.length ? list.map((u) => `<div class="user-row" data-name="${esc(u.name)}"><b>${esc(u.name)}</b>
+      <span>곡 ${u.songs}개, ${u.mb}MB, ${ago(u.last)} 접속</span><button type="button" class="btn-del-user">지우기</button></div>`).join('')
+      : '<p class="muted">아직 가입한 사람이 없어요.</p>';
+    $$('.btn-del-user', box).forEach((b) => b.addEventListener('click', async () => {
+      const name = b.closest('.user-row').dataset.name;
+      if (!confirm(`${name} 계정과 그 계정의 곡을 모두 지울까요? 되돌릴 수 없어요.`)) return;
+      try { await api.del(`${API}/api/users/${encodeURIComponent(name)}`); toast(`${name} 계정을 지웠어요`); } catch (e) { toast(e.message); }
+      this.users();
+    }));
   },
   pick(v) {
     if (v === (ON_SERVER ? 'server' : 'local')) return;
@@ -1272,6 +1190,8 @@ const Where = {
   },
   stop() { clearTimeout(this.timer); },
 };
+$('#btn-logout').addEventListener('click', () => Auth.logout());
+document.addEventListener('click', (e) => { if (e.target.closest('[data-use-local]')) { e.preventDefault(); Where.pick('local'); } });
 $$('#set-public button').forEach((b) => b.addEventListener('click', () => Where.setPublic(b.dataset.v === '1')));
 $$('#set-where button').forEach((b) => b.addEventListener('click', () => Where.pick(b.dataset.v)));
 $$('#set-share button').forEach((b) => b.addEventListener('click', () => Where.set(b.dataset.v === '1')));
@@ -1359,12 +1279,12 @@ const AudioSys = {
   },
   async load(id) {
     if (this.buffers.has(id)) return this.buffers.get(id);
-    const ab = ON_SERVER
-      ? await (await Local.file(id, 'audio') || Promise.reject(new Error('이 컴퓨터에 음원이 없어요. 곡을 지우고 다시 만들어 주세요'))).arrayBuffer()
-      : await (await fetch(`${API}/api/songs/${id}/audio`)).arrayBuffer();
-    const buf = await this.ctx.decodeAudioData(ab).catch(() => {
-      throw new Error(ON_SERVER ? '이 브라우저가 저장된 음원을 열지 못했어요. 곡을 지우고 다시 만들어 주세요' : '음원을 열지 못했어요');
-    });
+    // from a server computer: compressed (Opus, AAC for Safari)
+    const r = ON_SERVER ? await net(`${API}/api/songs/${id}/audio?fmt=${AUDIO_FMT}`, { headers: Auth.headers() })
+      : await fetch(`${API}/api/songs/${id}/audio`);
+    if (!r.ok) throw new Error('음원을 받지 못했어요');
+    const ab = await r.arrayBuffer();
+    const buf = await this.ctx.decodeAudioData(ab).catch(() => { throw new Error('음원을 열지 못했어요'); });
     this.buffers.set(id, buf);
     while (this.buffers.size > 3) this.buffers.delete(this.buffers.keys().next().value);
     return buf;
@@ -1538,7 +1458,7 @@ const Skins = {
     const load = (p) => (p && files.has(p) ? new Promise(async (res) => {
       const im = new Image(); im.crossOrigin = 'anonymous';
       im.onload = () => res(im); im.onerror = () => res(null);
-      im.src = ON_SERVER ? await Local.skinUrl(id, p) : base + p;
+      im.src = withAuth(base + p);
     }) : Promise.resolve(null));
     // a picture or a sprite sheet ("name@ROWSxCOLS.png")
     const sheet = async (prefix) => {
@@ -1682,7 +1602,7 @@ class Game {
       this.thumb = null;
       if (song.has_thumb) {
         const img = new Image(); img.crossOrigin = 'anonymous';
-        img.src = ON_SERVER ? await Local.url(song.id, 'thumb') || '' : `${API}/api/songs/${song.id}/thumb`;
+        img.src = withAuth(`${API}/api/songs/${song.id}/thumb`);
         await img.decode().catch(() => null);
         if (img.naturalWidth) this.thumb = img;
       }
@@ -3879,4 +3799,9 @@ const LiquidGlass = {
 
 /* ------------------------------------------------------------------ boot */
 LiquidGlass.init();
-findPc().catch(() => false).then((ok) => { PC_OK = !!ok; loadEngine(); loadLibrary(); });
+findPc().catch(() => false).then(async (ok) => {
+  PC_OK = !!ok;
+  loadEngine();
+  if (ON_SERVER && PC_OK) { await Auth.ready(); Local.offer(); }
+  loadLibrary();
+});
