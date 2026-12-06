@@ -35,11 +35,59 @@ sys.path.insert(0, str(ROOT))
 
 from rhythm import analyze, chartgen, cover, fetch, osu, separate, share, skins  # noqa: E402
 
-DATA = ROOT / "data" / "songs"
+
+
+def drive_named(label: str) -> Path | None:
+    """the root of the plugged-in drive with this name (Windows: any letter; macOS: /Volumes/<name>)"""
+    if os.name != "nt":
+        p = Path("/Volumes") / label
+        return p if p.is_dir() else None
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    k32.SetErrorMode(1)  # an empty card reader must not pop up "insert a disk"
+    mask = k32.GetLogicalDrives()
+    for i in range(26):
+        if not mask >> i & 1:
+            continue
+        root = f"{chr(65 + i)}:\\"
+        buf = ctypes.create_unicode_buffer(261)
+        if k32.GetVolumeInformationW(root, buf, 261, None, None, None, None, 0) \
+                and buf.value.casefold() == label.casefold():
+            return Path(root)
+    return None
+
+
+def find_data_root() -> Path:
+    """Where songs, charts, accounts and records are kept. data/ next to this program, unless
+    storage.json beside it names a drive ({"label": "sing_note", "folder": "STEMRUSH"}): then that
+    folder on the drive, found by the drive's name so its letter may change. Without the drive the
+    program waits for it, so nothing is ever saved half here and half there."""
+    if os.environ.get("STEMRUSH_DATA"):
+        return Path(os.environ["STEMRUSH_DATA"])
+    cfg = ROOT / "storage.json"
+    if not cfg.exists():
+        return ROOT / "data"
+    c = json.loads(cfg.read_text(encoding="utf-8"))
+    told = False
+    while True:
+        drive = drive_named(c["label"])
+        if drive is not None:
+            return drive / c.get("folder", "STEMRUSH")
+        if not told:
+            try:
+                print(f"[STEMRUSH] 곡을 저장하는 USB '{c['label']}'가 안 보여요. 꽂으면 바로 시작해요.", flush=True)
+            except Exception:  # noqa: BLE001
+                pass
+            told = True
+        time.sleep(3)
+
+
+DATA_ROOT = find_data_root()
+DATA = DATA_ROOT / "songs"
 DATA.mkdir(parents=True, exist_ok=True)
-SKINS = ROOT / "data" / "skins"
+SKINS = DATA_ROOT / "skins"
 # songs made for other computers: kept here only until they take them home (or a few hours)
-GUEST_DATA = ROOT / "data" / "guest"
+GUEST_DATA = DATA_ROOT / "guest"
 GUEST_KEEP = 6 * 3600
 # the game page; ?pc= tells it which port this program is on
 WEB_URL = os.environ.get("STEMRUSH_WEB", "https://ljaegeon10.github.io/STEMRUSH/")
@@ -86,7 +134,7 @@ class AnswerErrors:
 def req_log(scope, status: int, t0: float, err: Exception | None = None):
     """failed requests, for finding out later why a page said "NetworkError" (data/logs/requests.log)"""
     try:
-        d = ROOT / "data" / "logs"
+        d = DATA_ROOT / "logs"
         d.mkdir(parents=True, exist_ok=True)
         f = d / "requests.log"
         if f.exists() and f.stat().st_size > 2 * 1024 * 1024:
@@ -132,13 +180,13 @@ chart_cache: dict[tuple, dict] = {}
 analysis_cache: dict[str, dict] = {}
 cover_lock = threading.Lock()
 # other computers using this PC as their server (rhythm/share.py)
-SHARE = share.Share(ROOT / "data" / "bin")
+SHARE = share.Share(DATA_ROOT / "bin")
 
 
 # ------------------------------------------------------------------ whose library
 # Server mode: everyone signs in, and each account has its own library (songs and skins) on this
 # computer, under data/users/<id>. This computer's own page (no account) uses data/songs as always.
-USERS_DIR = ROOT / "data" / "users"
+USERS_DIR = DATA_ROOT / "users"
 USER: contextvars.ContextVar = contextvars.ContextVar("stemrush_user", default=None)
 
 
@@ -756,8 +804,8 @@ class Accounts:
     """names and passwords (scrypt) in data/users.json, signed-in browsers in data/sessions.json
     (only a hash of each token is kept)"""
     lock = threading.Lock()
-    USERS_FILE = ROOT / "data" / "users.json"
-    SESS_FILE = ROOT / "data" / "sessions.json"
+    USERS_FILE = DATA_ROOT / "users.json"
+    SESS_FILE = DATA_ROOT / "sessions.json"
     NAME_RE = re.compile(r"^[0-9A-Za-z가-힣_.-]{2,20}$")
     KEEP = 90 * 86400
     users: dict = {}
@@ -1019,7 +1067,7 @@ class PublicGate:
         await let_in(self.inner, scope, receive, send, scope["path"])
 
 
-PUBLIC_FILE = ROOT / "data" / "public.json"
+PUBLIC_FILE = DATA_ROOT / "public.json"
 PUBLIC = {"on": False, "port": int(os.environ.get("STEMRUSH_PUBLIC_PORT", "8775")), "listening": False}
 
 
