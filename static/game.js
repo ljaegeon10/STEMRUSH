@@ -2211,10 +2211,14 @@ class Game {
     // phones held upright get a wide, thumb-sized field and a compact HUD; sideways phones and
     // tablets get the computer's layout
     this.compact = W < 760 && H > W;
+    this.tight = !this.compact && PHONE;   // a phone held sideways
     if (this.compact) {
       const fw = W > H ? Math.min(W * 0.62, 640) : W - 12;
       this.laneW = Math.floor(fw / K);
       this.judgeY = Math.round(H * (W > H ? 0.7 : 0.72));
+    } else if (this.tight) {
+      this.laneW = Math.floor(Math.min(W * 0.5, 560) / K);
+      this.judgeY = Math.round(H * 0.67);
     } else {
       const f = { 4: 0.105, 5: 0.094, 6: 0.086, 7: 0.077 }[K] || 0.086;
       this.laneW = Math.round(clamp(H * f, 48, 112));
@@ -2229,8 +2233,13 @@ class Game {
     if (this.sk) this.skinLayout(W, H, K);
     // "now playing" panel right of the gear: disc next to the lanes, info under it
     const margin = W - this.edgeR;
-    this.panel = !this.compact && margin >= 260 ? { x: this.edgeR + 56, w: Math.min(340, margin - 84) } : null;
-    this.discR = this.panel ? Math.round(clamp(Math.min(this.panel.w * 0.36, H * 0.135), 46, 118)) : 20;
+    if (this.tight) {
+      this.panel = margin >= 160 ? { x: this.edgeR + 50, w: Math.min(210, margin - 66) } : null;
+      this.discR = Math.round(clamp(H * 0.075, 20, 30));
+    } else {
+      this.panel = !this.compact && margin >= 260 ? { x: this.edgeR + 56, w: Math.min(340, margin - 84) } : null;
+      this.discR = this.panel ? Math.round(clamp(Math.min(this.panel.w * 0.36, H * 0.135), 46, 118)) : 20;
+    }
     this.disc = null;
     this.drawBackground();
     this.layoutKeys();
@@ -2420,6 +2429,7 @@ class Game {
     if (this.compact) {   // phones: faint dividers so the touch lanes stay readable
       for (let l = 1; l < K; l++) { g.fillStyle = 'rgba(255,255,255,0.04)'; g.fillRect(fx0 + l * lw, jy + 2, 1, H - jy - 2); }
     }
+    if (TOUCH && this.gearV !== 2) this.drawPads(g);
     for (let l = 0; l < K; l++) {
       const on = !!(this.pressed[l] || (this.auto && this.beam[l] > 0.6));
       if (on !== this.keyOn[l] && this.keyEls[l]) { this.keyOn[l] = on; this.keyEls[l].classList.toggle('on', on); }
@@ -2521,6 +2531,34 @@ class Game {
       }
     }
   }
+  // touch screens: a pad under each lane where the thumb goes; it sinks and lights up when pressed
+  drawPads(g) {
+    const K = this.keys, lw = this.laneW, jy = this.judgeY, H = this.H;
+    const top = jy + 10, h = Math.min(H - top - 12, Math.round(lw * 1.7));
+    if (h < 28) return;
+    for (let l = 0; l < K; l++) {
+      const on = !!(this.pressed[l] || (this.auto && this.beam[l] > 0.6));
+      const a = on ? 1 : this.beam[l] * 0.5;
+      const x = this.laneX(l) + 4, w = lw - 8, y = top + (on ? 2 : 0), r = Math.min(16, w * 0.3);
+      const fill = g.createLinearGradient(0, y, 0, y + h);
+      fill.addColorStop(0, `rgba(255,255,255,${0.11 + 0.2 * a})`);
+      fill.addColorStop(1, `rgba(255,255,255,${0.025 + 0.07 * a})`);
+      g.fillStyle = fill;
+      this.rrect(g, x, y, w, h, r); g.fill();
+      g.lineWidth = 1;
+      g.strokeStyle = `rgba(255,255,255,${0.14 + 0.36 * a})`;
+      g.stroke();
+      // light along the top edge, like the rim of a glass key
+      const rim = g.createLinearGradient(x, 0, x + w, 0);
+      rim.addColorStop(0, 'rgba(255,255,255,0)'); rim.addColorStop(0.5, `rgba(255,255,255,${0.35 + 0.5 * a})`); rim.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = rim;
+      g.fillRect(x + r * 0.6, y + 1, w - r * 1.2, 1);
+      // the lane's mark: a short bar in the theme colour
+      g.fillStyle = this.tc(0.45 + 0.55 * a);
+      this.rrect(g, x + w * 0.32, y + Math.min(14, h * 0.2), w * 0.36, 3, 1.5); g.fill();
+    }
+  }
+
   drawReceptors(g) {
     const sk = this.sk;
     for (let l = 0; l < this.keys; l++) {
@@ -2808,7 +2846,7 @@ class Game {
       if (age < 2.2) {
         const slide = clamp(age / 0.18, 0, 1), fade = clamp((2.2 - age) / 0.4, 0, 1);
         // left of the field on PC (song card and instrument flow are on the right), centred on phones
-        const bw = 200, right = !this.compact;
+        const bw = this.tight ? Math.min(200, this.edgeL - 36) : 200, right = !this.compact;
         const bx = right ? this.edgeL - 28 - bw - (1 - slide) * 40 : cx - bw / 2, by = this.compact ? 84 : H * 0.36;
         g.save();
         g.globalAlpha = fade * slide * (this.compact ? 0.8 : 1);
@@ -2816,8 +2854,8 @@ class Game {
         g.textAlign = right ? 'right' : 'left';
         const tx = right ? bx + bw - 20 : bx + 20;
         g.fillStyle = '#fff';
-        g.font = `800 24px ${FF}`;
-        g.fillText(co.ko, tx, by + 30);
+        g.font = `800 ${this.tight ? 19 : 24}px ${FF}`;
+        g.fillText(this.tight ? this.fit(g, co.ko, bw - 36) : co.ko, tx, by + 30);
         g.font = `700 13px ${FF}`;
         g.fillStyle = 'rgba(255,255,255,0.6)';
         g.fillText(co.en, tx, by + 52);
