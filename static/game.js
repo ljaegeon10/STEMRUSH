@@ -1472,7 +1472,48 @@ const Clock = {
   at(perfMs) { if (this.diff === null) this.sync(); return perfMs / 1000 + this.diff; },
 };
 
-function exitFull() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+/* Fullscreen. Playing on a touch screen goes fullscreen by itself and comes back out after the song;
+   the toolbar button (touch screens) makes the whole site fullscreen and keeps it so between screens.
+   iPhone Safari can't make a page fullscreen: the button explains the home-screen app instead,
+   which opens without the browser bars (manifest.webmanifest). */
+const Full = {
+  user: false,    // the player turned it on with the button: leaving a song keeps it
+  get el() { return document.fullscreenElement || document.webkitFullscreenElement || null; },
+  get api() { return !!(document.fullscreenEnabled || document.webkitFullscreenEnabled); },
+  get app() { return matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true; },
+  enter(byUser) {
+    if (this.el || !this.api) return;
+    const de = document.documentElement;
+    const go = de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : de.webkitRequestFullscreen && de.webkitRequestFullscreen();
+    if (byUser) this.user = true;
+    if (go && go.catch) go.catch(() => { if (byUser) this.user = false; });
+  },
+  exit(byUser) {
+    if (!byUser && this.user) return;
+    if (!this.el) return;
+    const go = document.exitFullscreen ? document.exitFullscreen() : document.webkitExitFullscreen && document.webkitExitFullscreen();
+    if (go && go.catch) go.catch(() => {});
+  },
+  toggle() {
+    if (this.el) { this.user = false; this.exit(true); } else if (this.api) this.enter(true);
+    else $('#full-hint').classList.remove('hidden');
+  },
+  sync() {
+    const b = $('#btn-full');
+    // a touch screen in a browser tab; the home-screen app is fullscreen already, the PC has F11
+    b.classList.toggle('hidden', !TOUCH || this.app);
+    $('use', b).setAttribute('href', this.el ? '#i-shrink' : '#i-expand');
+    b.title = this.el ? '전체화면 끄기' : '전체화면';
+    b.setAttribute('aria-label', b.title);
+    if (!this.el) this.user = false;   // left with the system's back / swipe
+  },
+};
+$('#btn-full').addEventListener('click', () => Full.toggle());
+$('#btn-full-hint-close').addEventListener('click', () => $('#full-hint').classList.add('hidden'));
+$('#full-hint').addEventListener('click', (e) => { if (e.target.id === 'full-hint') e.currentTarget.classList.add('hidden'); });
+['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => Full.sync()));
+Full.sync();
+function exitFull() { Full.exit(false); }
 
 /* ------------------------------------------------------------------ game */
 /* ------------------------------------------------------------------ skins (Quaver .qs)
@@ -1617,9 +1658,7 @@ class Game {
 
   async open(song, keys, diff) {
     this.song = song; this.keys = keys; this.diff = diff;
-    if (TOUCH && document.fullscreenEnabled && !document.fullscreenElement) {
-      document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
-    }
+    if (TOUCH) Full.enter(false);
     if (document.activeElement) document.activeElement.blur();
     show('game');
     $('#loading-overlay').classList.remove('hidden');

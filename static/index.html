@@ -7,6 +7,10 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="STEMRUSH">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
 <title>STEMRUSH</title>
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <!-- the font loads in the background (media=print until it's in): a slow or blocked CDN never holds the page blank -->
@@ -27,6 +31,8 @@
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></symbol>
   <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
+  <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
 
 <!-- ======================== HOME ======================== -->
@@ -37,6 +43,7 @@
       <span id="engine-badge" class="badge">엔진 확인 중</span>
       <button id="btn-calib" class="tb" title="싱크 보정"><svg class="ic"><use href="#i-metro"/></svg><span class="lbl">싱크 보정</span></button>
       <button id="btn-settings" class="tb" title="설정"><svg class="ic"><use href="#i-sliders"/></svg><span class="lbl">설정</span></button>
+      <button id="btn-full" class="tb hidden" title="전체화면" aria-label="전체화면"><svg class="ic"><use href="#i-expand"/></svg></button>
     </nav>
   </header>
 
@@ -157,6 +164,21 @@
 </section>
 
 <!-- ======================== SETTINGS ======================== -->
+<!-- iPhone Safari has no fullscreen for pages: the home-screen app is the way -->
+<div id="full-hint" class="modal hidden">
+  <div class="modal-box glass" role="dialog" aria-label="전체화면으로 하는 방법">
+    <h2>전체화면으로 하려면</h2>
+    <p>아이폰 사파리는 웹페이지를 전체화면으로 만들 수 없어요. 대신 홈 화면에 추가해서 열면 주소창 없이 꽉 찬 화면으로 열려요.</p>
+    <ol class="full-steps">
+      <li>사파리 아래쪽 <b>공유 버튼</b>(네모에서 화살표가 나오는 버튼)을 눌러요</li>
+      <li><b>홈 화면에 추가</b>를 눌러요</li>
+      <li>홈 화면에 생긴 <b>STEMRUSH</b> 아이콘으로 열어요</li>
+    </ol>
+    <p class="muted">홈 화면 앱은 사파리와 저장 공간이 따로라서, 처음 한 번은 서버 연결과 로그인을 다시 해야 해요.</p>
+    <div class="modal-actions"><button class="primary" id="btn-full-hint-close">알겠어요</button></div>
+  </div>
+</div>
+
 <div id="settings" class="modal hidden">
   <div class="modal-box glass" role="dialog" aria-label="설정">
     <h2>설정</h2>
