@@ -60,7 +60,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, glass: 1, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
@@ -1002,6 +1002,8 @@ bindSeg('#set-auto', 'auto');
 bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
+bindSeg('#set-glass', 'glass');
+$$('#set-glass button').forEach((b) => b.addEventListener('click', () => LiquidGlass.set(!!S.glass)));
 bindRange('#set-mvblur', 'mvblur', (x) => (x > 0 ? `${x}px` : '선명'));
 $('#set-mvblur').addEventListener('input', () => Tube.look());
 /* skins: pick one, add a .qs file, remove one */
@@ -3666,12 +3668,24 @@ $('#btn-back').addEventListener('click', () => game.backToList());
 const LiquidGlass = {
   SEL: '.glass, button.primary, .game-pause, .btn-del, .imp-act button, .omap.on, .cover-edit, .seg button.on, .diff.on, .var.on',
   on: false, defs: null, made: new Map(), raf: 0, rt: 0, lut: null,
+  ok: false, ready: false,
   init() {
     const ua = navigator.userAgentData;
-    this.on = !!(ua && ua.brands && ua.brands.some((b) => /Chromium/.test(b.brand)))
+    this.ok = !!(ua && ua.brands && ua.brands.some((b) => /Chromium/.test(b.brand)))
       && !matchMedia('(prefers-reduced-transparency: reduce)').matches;
-    if (!this.on) return;
-    document.documentElement.classList.add('lg');
+    this.set(S.glass !== 0);
+  },
+  // the see-through UI setting (S.glass): off turns every panel solid and drops the blur
+  set(see) {
+    document.documentElement.classList.toggle('solid', !see);
+    this.on = see && this.ok;
+    document.documentElement.classList.toggle('lg', this.on);
+    if (!this.on) {
+      for (const el of document.querySelectorAll('[data-lg]')) { el.style.backdropFilter = ''; delete el.dataset.lg; }
+      return;
+    }
+    if (this.ready) { this.queue(); return; }
+    this.ready = true;
     this.defs = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     this.defs.setAttribute('width', '0'); this.defs.setAttribute('height', '0');
     this.defs.setAttribute('aria-hidden', 'true');
