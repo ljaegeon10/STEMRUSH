@@ -24,12 +24,25 @@ import numpy as np
 from .patterns import FAMILIES, NAMES, Ctx, chord_shape, hand_of, hands, mirror
 
 DIFFS = {
-    #            notes/beat  max nps  16ths  hat w  metric^  thresh chord ln_beats ln_p  gap(slots) run_min
-    "easy":    dict(npb=0.95, max_nps=3.2, s16=None, w_hat=0.0, mpow=1.8, thr=0.30, chord=2, ln_beats=1.0, ln_p=0.75, gap=4, run_min=4, adj=False, jack=False, jt=False),
-    "normal":  dict(npb=1.55, max_nps=5.5, s16=0.80, w_hat=0.20, mpow=1.2, thr=0.22, chord=2, ln_beats=1.0, ln_p=0.65, gap=2, run_min=4, adj=False, jack=False, jt=False),
-    "hard":    dict(npb=2.35, max_nps=9.0, s16=0.0, w_hat=0.50, mpow=0.8, thr=0.15, chord=2, ln_beats=0.75, ln_p=0.55, gap=2, run_min=4, adj=True, jack=True, jt=False),
-    "extreme": dict(npb=3.30, max_nps=14.0, s16=0.0, w_hat=0.75, mpow=0.5, thr=0.10, chord=3, ln_beats=0.5, ln_p=0.5, gap=2, run_min=4, adj=True, jack=True, jt=True),
+    #            notes/beat  max nps  16ths  hat w  metric^  thresh chord  gap(slots) run_min
+    "easy":    dict(npb=0.95, max_nps=3.2, s16=None, w_hat=0.0, mpow=1.8, thr=0.30, chord=2, gap=4, run_min=4, adj=False, jack=False, jt=False),
+    "normal":  dict(npb=1.55, max_nps=5.5, s16=0.80, w_hat=0.20, mpow=1.2, thr=0.22, chord=2, gap=2, run_min=4, adj=False, jack=False, jt=False),
+    "hard":    dict(npb=2.35, max_nps=9.0, s16=0.0, w_hat=0.50, mpow=0.8, thr=0.15, chord=2, gap=2, run_min=4, adj=True, jack=True, jt=False),
+    "extreme": dict(npb=3.30, max_nps=14.0, s16=0.0, w_hat=0.75, mpow=0.5, thr=0.10, chord=3, gap=2, run_min=4, adj=True, jack=True, jt=True),
 }
+# Long notes. Every picked note whose sound is held (a sung note, a sustained bass or instrument note)
+# at least `beats` long can become one; the longest, strongest holds win, up to `share` of the
+# chart's notes, with at most `at_once` held together. Hard is where holding starts to matter:
+# short holds count, two at a time, taps going on in the other lanes.
+LN = {
+    "easy":    dict(beats=1.0, share=0.08, at_once=1),
+    "normal":  dict(beats=0.75, share=0.14, at_once=1),
+    "hard":    dict(beats=0.6, share=0.20, at_once=2),
+    "extreme": dict(beats=0.6, share=0.16, at_once=2),
+}
+# The level each tier lands on, whatever the song: a quiet ballad's Hard is still a Hard. A chart
+# outside its band is made denser or sparser (as far as the song has notes to give) until it fits.
+BANDS = {"easy": (2.0, 4.0), "normal": (5.0, 7.0), "hard": (8.0, 11.0), "extreme": (12.0, 15.0)}
 DIFFS["soeasy"] = DIFFS["easy"]   # its own generator (_soeasy); the entry only makes the name known
 DIFF_ORDER = ["soeasy", "easy", "normal", "hard", "extreme"]
 # the four a chart someone else made (osu!mania) can be matched to; So Easy is never one of them
@@ -45,11 +58,12 @@ METRIC = {"bar": 1.0, "beat": 0.85, "8th": 0.62, "16th": 0.42}
 MIN_VOCAL_LEVEL = 0.06                                                     # vocal stem RMS / mix RMS
 VOC_THR = {"easy": 0.3, "normal": 0.2, "hard": 0.12, "extreme": 0.1}      # weakest syllable that can become a note
 VOC_16 = {"easy": None, "normal": 0.45, "hard": 0.0, "extreme": 0.0}       # off-8th syllables need this strength
-VOC_KEEP = {"easy": 0.5, "normal": 0.85, "hard": 1.0, "extreme": 1.0}      # share of the bar's syllables charted
-VOC_MAX = {"easy": 1.0, "normal": 1.15, "hard": 1.35, "extreme": 1.6}      # vocal notes per bar, x the bar budget
-VOC_LN_P = {"easy": 0.75, "normal": 0.65, "hard": 0.55, "extreme": 0.5}   # held sung note -> long note
-# a high sung note (upper part of the song's vocal range) held this long is always a long note:
-# the climax of a line is held, so the player holds it too
+# the voice comes first: from Normal up nearly every syllable is a note, and the instruments only
+# fill what the voice leaves free
+VOC_KEEP = {"easy": 0.5, "normal": 0.9, "hard": 1.0, "extreme": 1.0}       # share of the bar's syllables charted
+VOC_MAX = {"easy": 1.0, "normal": 1.4, "hard": 2.2, "extreme": 2.6}        # vocal notes per bar, x the bar budget
+# a high sung note (upper part of the song's vocal range) held this long goes first among the long
+# notes: the climax of a line is held, so the player holds it too
 HIGH_PN, HIGH_SEC = 0.55, 0.45
 SNAP_VOC = 0.035                                                           # snap a syllable to the grid within this
 SNAP_INS = 0.03                                                            # ... an instrument / drum hit
@@ -59,7 +73,7 @@ SNAP_INS = 0.03                                                            # ...
 TIMING = 2
 SNAP_STEADY = 0.005
 # what goes around the voice
-FILL = {"easy": 0.1, "normal": 0.2, "hard": 0.5, "extreme": 0.75}        # extra notes in sung bars, x the budget
+FILL = {"easy": 0.1, "normal": 0.2, "hard": 0.35, "extreme": 0.55}        # extra notes in sung bars, x the budget
 FLOOR = {"easy": 0.8, "normal": 0.7, "hard": 0.8, "extreme": 0.9}         # a sung bar has at least this x the budget
 DRUM_W = {"easy": 0.45, "normal": 0.45, "hard": 0.5, "extreme": 0.55}     # drums rank below bass and instruments
 SPACE = {"easy": 2, "normal": 1, "hard": 1, "extreme": 1}                 # min 16th slots between picked notes
@@ -113,7 +127,39 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
     K = int(keys)
     if difficulty == "soeasy":
         return _soeasy(an, K, seed, vocals, holds)
-    P = DIFFS[difficulty]
+    c = _generate(an, K, difficulty, seed, vocals, holds, 1.0)
+    lo, hi = BANDS[difficulty]
+    lv = c["meta"]["level_f"]
+    if lo - 0.5 <= lv < hi + 0.5:
+        return c
+    # out of its band: find the density that brings it in (bisection; the level grows with density)
+    want = lo if lv < lo else hi
+    a, z = (1.0, 2.2) if lv < lo else (0.45, 1.0)
+    best = c
+    for _ in range(6):
+        m = (a + z) / 2
+        t = _generate(an, K, difficulty, seed, vocals, holds, m)
+        tl = t["meta"]["level_f"]
+        if abs(tl - want) < abs(best["meta"]["level_f"] - want):
+            best = t
+        if lo - 0.5 <= tl < hi + 0.5:
+            best = t
+            break
+        if tl < want:
+            a = m
+        else:
+            z = m
+    return best
+
+
+def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds: bool, dens: float) -> dict:
+    P0 = DIFFS[difficulty]
+    P = dict(P0)
+    LNP = LN[difficulty]
+    if dens != 1.0:   # a denser or sparser version of the tier, to land it in its band
+        P["npb"] *= dens
+        P["max_nps"] *= dens
+        P["thr"] *= min(1.0, 1.0 / dens)
     rng = random.Random(f"{seed}|{K}|{difficulty}")
     beats = np.asarray(an["beats"], dtype=float)
     energy = np.asarray(an["energy"], dtype=float)
@@ -280,13 +326,17 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
         tune = np.maximum(voc_s[idx], ins_s[idx])
         mel_act = float(np.mean(tune > 0.2)) * 4  # ~share of 8th notes where the tune moves
         cap = max(1, int(P["max_nps"] * bar_sec))
-        target = P["npb"] * bar_beats * (0.35 + 0.85 * e_bar) * (1 + MEL_BOOST[difficulty] * min(1.0, mel_act))
-        target = max(1, int(round(min(target, cap))))
+        shape = bar_beats * (0.35 + 0.85 * e_bar) * (1 + MEL_BOOST[difficulty] * min(1.0, mel_act))
+        target = max(1, int(round(min(P["npb"] * shape, cap))))
+        # the voice's share is the tier's own: a chart made sparser to fit its band loses
+        # instrument notes, never syllables
+        vcap = max(cap, int(P0["max_nps"] * bar_sec))
+        vtarget = max(target, int(round(min(P0["npb"] * shape, vcap))))
         taken: list[int] = []
         if vc.size:
             # 1) the vocal line, strongest syllables first, kept playable
-            nv = min(cap, max(1, int(round(vc.size * VOC_KEEP[difficulty]))),
-                     max(1, int(round(target * VOC_MAX[difficulty]))))
+            nv = min(vcap, max(1, int(round(vc.size * VOC_KEEP[difficulty]))),
+                     max(1, int(round(vtarget * VOC_MAX[difficulty]))))
             for j in vc[np.argsort(-v_rank[vc], kind="stable")]:
                 if len(taken) >= nv:
                     break
@@ -311,6 +361,10 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
     sel = np.nonzero(selected)[0]
 
     # ---------------------------------------------------------------- 3. events, LN, chords
+    def sung_at(t: float) -> bool:
+        bi = int(np.searchsorted(bar_t, t, side="right")) - 1
+        return 0 <= bi < nbar and bool(vbar[bi])
+
     events = []
     for j in sel:
         t = float(st[j])
@@ -334,29 +388,23 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
                 t = float(when)  # grid disagrees with the audio here: trust the audio
         ev = {"slot": int(j), "t": t, "src": src, "size": 1, "end": None, "pn": pn, "kind": "",
               "E": float(E[j])}
-        # long notes: a held sung note, a sustained bass note, a held instrument note
+        # long-note candidates: a held sung note, a sustained bass note, a held instrument note.
+        # Which of them become long notes is decided below, over the whole song.
+        bl = float(beat_len[sbeat[j]])
+        hold_end, hold_w = None, 0.0
         if src == "v":
-            held = voc_end[j] - st[j]
-            high = (not np.isnan(voc_pn[j]) and voc_pn[j] >= HIGH_PN
-                    and held >= max(HIGH_SEC, 0.75 * beat_len[sbeat[j]]))
-            if (held >= max(P["ln_beats"], 0.75) * beat_len[sbeat[j]] and rng.random() < VOC_LN_P[difficulty]) \
-                    or high:
-                ej = snap(voc_end[j])
-                if ej - j >= 2:
-                    ev["end"] = float(st[ej])
-        elif src == "b":
-            if bass_s[j] > 0.2 and (bass_end[j] - st[j]) >= P["ln_beats"] * beat_len[sbeat[j]] \
-                    and rng.random() < P["ln_p"]:
-                ej = snap(bass_end[j])
-                if ej - j >= 2:
-                    ev["end"] = float(st[ej])
-        elif src in MELODIC_SRC and (ins_end[j] - st[j]) >= max(P["ln_beats"], 1.0) * beat_len[sbeat[j]] \
-                and rng.random() < P["ln_p"] * 0.7:
-            ej = snap(ins_end[j])
+            hold_end, hold_w = voc_end[j], 0.5 + float(voc_s[j])
+            if not np.isnan(voc_pn[j]) and voc_pn[j] >= HIGH_PN and voc_end[j] - st[j] >= max(HIGH_SEC, 0.75 * bl):
+                hold_w += 1.0   # the held high note of a line
+        # where someone sings, only the voice is held; bass and instruments hold where nobody does
+        elif src == "b" and bass_s[j] > 0.2 and not sung_at(t):
+            hold_end, hold_w = bass_end[j], 0.8 * (0.5 + float(bass_s[j]))
+        elif src in MELODIC_SRC and not sung_at(t):
+            hold_end, hold_w = ins_end[j], 0.7 * (0.5 + float(ins_s[j]))
+        if holds and hold_end is not None and hold_end - st[j] >= LNP["beats"] * bl:
+            ej = snap(hold_end)
             if ej - j >= 2:
-                ev["end"] = float(st[ej])
-        if not holds:   # phones: taps only
-            ev["end"] = None
+                ev["hold"] = (float(st[ej]), hold_w * (st[ej] - st[j]) / bl)
         # chords
         size = 1
         # crash chords only where the song really hits: a section change, or a crash on beat 1
@@ -375,12 +423,31 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
                 and ins_s[j] > 0.55 and metric[j] >= METRIC["beat"] \
                 and rng.random() < {"normal": 0.25, "hard": 0.45, "extreme": 0.6}[difficulty]:
             size = 3 if (difficulty == "extreme" and ins_poly[j] >= 3 and E[j] > 0.6) else 2  # strummed / played chord
+        # a slow song has too few 16ths to make its Extreme hard enough: there the band's hits
+        # (a kick or snare with the bass, or the voice on the beat) become chords as well
+        if size == 1 and dens > 1.0 and difficulty in ("hard", "extreme") and metric[j] >= METRIC["8th"]                 and max(kick[j], snare[j]) > 0.4 and (bass_s[j] > 0.3 or src == "v" or kick[j] + snare[j] > 1.0)                 and rng.random() < min(0.85, 0.6 * (dens - 1.0)):
+            size = 3 if (P["chord"] >= 3 and E[j] > 0.7 and metric[j] == METRIC["bar"]) else 2
         if difficulty == "easy" and ev["kind"] != "impact":
             size = 1
         ev["size"] = min(size, P["chord"])
-        if ev["end"] is not None:
-            ev["size"] = 1
         events.append(ev)
+
+    # long notes: the longest, strongest holds first, up to the tier's share of the notes and never
+    # more than `at_once` held together. A section-change hit stays a hit.
+    cands = sorted((e for e in events if "hold" in e and e["kind"] != "impact"),
+                   key=lambda e: -e["hold"][1])
+    room = int(round(LNP["share"] * sum(e["size"] for e in events)))
+    spans: list = []
+    at_once = max(1, min(LNP["at_once"], K // 3))   # 4 and 5 keys: one hold at a time
+    for e in cands:
+        if len(spans) >= room:
+            break
+        a, z = e["t"], e["hold"][0]
+        if sum(1 for x, y in spans if x < z and a < y) >= at_once:
+            continue
+        # a long note gets the start of a lane to itself: no chord on its head
+        e["end"], e["size"] = z, 1
+        spans.append((a - 0.1, z + 0.1))   # a little room: chords are merged a hair earlier later on
 
     # ---------------------------------------------------------------- 4. lanes
     L, C, R = hands(K)
@@ -607,13 +674,14 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
         src_counts[groups.get(nt["k"], "melody")] += 1
     lead_names = sorted({ld for ld in shown_leads if ld}, key=lambda x: -sum(1 for y in shown_leads if y == x))
     lead_notes.sort(key=lambda m: m["t"])
-    level, nps_avg, nps_peak = _level(out_notes, dur)
+    level_f, nps_avg, nps_peak = _level_f(out_notes, dur)
+    level = int(max(1, min(15, round(level_f))))
     bars = [round(float(beats[b]), 4) for b in range(phase, nb, 4) if 0 <= beats[b] <= dur]
     tap = sum(1 for n in out_notes if n["e"] is None)
     ln = len(out_notes) - tap
     return {
         "meta": {
-            "keys": K, "difficulty": difficulty, "level": level,
+            "keys": K, "difficulty": difficulty, "level": level, "level_f": round(level_f, 2),
             "notes": len(out_notes), "taps": tap, "longs": ln,
             "judgements": tap + 2 * ln,
             "nps_avg": round(nps_avg, 2), "nps_peak": round(nps_peak, 2),
@@ -707,8 +775,15 @@ def _tidy(notes: list, beats, cap: int) -> list:
 
     out: list = []
     free: dict = {}      # lane -> when it is free again
+    was: dict = {}       # id(note) -> its lane's free time before it
     chord_t, chord = None, []
     for n in sorted(notes, key=lambda x: (x["t"], x["l"])):
+        if chord_t is not None and 0 < n["t"] - chord_t < 0.15 * beat_len(chord_t) and n["k"] == "v"                 and all(o["k"] != "v" and o["e"] is None for o in chord):
+            # a syllable just after an instrument hit: the voice keeps its own timing, the hit goes
+            for o in chord:
+                out.remove(o)
+                free[o["l"]] = was.pop(id(o))
+            chord_t, chord = None, []
         if chord_t is not None and 0 < n["t"] - chord_t < 0.15 * beat_len(chord_t):
             if len(chord) >= cap or any(o["l"] == n["l"] for o in chord):
                 continue
@@ -721,13 +796,21 @@ def _tidy(notes: list, beats, cap: int) -> list:
             chord_t, chord = n["t"], []
         chord.append(n)
         out.append(n)
+        was[id(n)] = free.get(n["l"], -1.0)
         free[n["l"]] = (n["e"] if n["e"] is not None else n["t"]) + 0.03
     return out
 
 
 def _level(notes, dur):
+    lv, avg, peak = _level_f(notes, dur)
+    return int(max(1, min(15, round(lv)))), avg, peak
+
+
+def _level_f(notes, dur):
+    """how hard a chart is, unrounded: note density (average and the busy parts), chords, and long
+    notes, weighted by how long they are held while the other hand keeps tapping"""
     if not notes:
-        return 1, 0.0, 0.0
+        return 1.0, 0.0, 0.0
     ts = np.array(sorted(n["t"] for n in notes))
     win = 4.0
     counts = [np.sum((ts >= a) & (ts < a + win)) for a in np.arange(0, max(win, dur - win), 1.0)]
@@ -736,6 +819,12 @@ def _level(notes, dur):
     avg = float(active.mean()) if active.size else 0.0
     peak = float(np.percentile(active, 95)) if active.size else 0.0
     chords = len(notes) - len({n["t"] for n in notes})
-    lns = sum(1 for n in notes if n["e"] is not None)
-    lv = 0.5 + 0.75 * avg + 0.55 * peak + 3.0 * chords / len(notes) + 1.5 * lns / len(notes)
-    return int(max(1, min(15, round(lv)))), avg, peak
+    lns = [n for n in notes if n["e"] is not None]
+    held = 0.0     # taps played while something is held: the long note's real cost
+    if lns:
+        starts = np.array([n["t"] for n in notes])
+        for n in lns:
+            held += int(np.sum((starts > n["t"] + 1e-6) & (starts < n["e"] - 1e-6)))
+    lv = (0.5 + 0.75 * avg + 0.55 * peak + 3.0 * chords / len(notes) + 1.5 * len(lns) / len(notes)
+          + 1.5 * held / len(notes))
+    return float(lv), avg, peak
