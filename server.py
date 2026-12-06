@@ -1126,6 +1126,44 @@ async def yt_search(request: Request, q: str = ""):
     return {"query": q, "items": out}
 
 
+_made_cache: dict = {"t": 0.0, "list": []}
+
+
+def all_made() -> list:
+    """every YouTube song made on this computer (this computer's library and every account's), newest
+    first; looked up at most every 20 s (only that the files are there: it is a list to show)"""
+    if time.time() - _made_cache["t"] < 20:
+        return _made_cache["list"]
+    bases = [DATA] + ([u / "songs" for u in USERS_DIR.iterdir()] if USERS_DIR.exists() else [])
+    seen: dict = {}
+    for base in bases:
+        if not base.is_dir():
+            continue
+        for d in base.iterdir():
+            sid = d.name
+            if sid in seen or sid.startswith("up_") or not ID_RE.match(sid):
+                continue
+            if not all((d / f).exists() for f in ("meta.json", "analysis.json", "audio.flac")):
+                continue
+            try:
+                m = read_json(d / "meta.json")
+            except Exception:  # noqa: BLE001
+                continue
+            if m.get("source") != "youtube":
+                continue
+            seen[sid] = {k: m.get(k) for k in ("id", "title", "artist", "track", "music_artist", "duration", "url")} \
+                | {"id": sid, "created": m.get("created", 0)}
+    _made_cache.update(t=time.time(), list=sorted(seen.values(), key=lambda s: -(s["created"] or 0)))
+    return _made_cache["list"]
+
+
+@app.get("/api/made")
+def made_songs():
+    """songs someone else already made that this library doesn't have: they load at once"""
+    mine = lib()
+    return [s for s in all_made() if not (mine / s["id"] / "analysis.json").exists()][:60]
+
+
 @app.post("/api/analyze")
 async def analyze_url(req: Request):
     body = await req.json()

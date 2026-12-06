@@ -560,11 +560,36 @@ async function loadLibrary(selectId) {
       });
     });
   }
+  if (!offline) Made.load();
   const id = selectId || (selected && selected.id);
   if (id && songs.find((s) => s.id === id)) selectSong(id);
   else if (songs.length) selectSong(songs[0].id);
   else { selected = null; renderDetailEmpty(); }
 }
+
+// songs someone else already made on the server computer: one click and they are in the library
+const Made = {
+  async load() {
+    const box = $('#made'), row = $('#made-row');
+    let list = [];
+    try { list = await api.get(API + '/api/made', 8000); } catch (_) { list = []; }
+    if (!Array.isArray(list)) list = [];
+    box.classList.toggle('hidden', !list.length);
+    row.innerHTML = list.map((s, i) => `<button type="button" class="made-card" data-i="${i}" title="${esc(songTitle(s))}">
+      <img alt="" loading="lazy" referrerpolicy="no-referrer" src="https://i.ytimg.com/vi/${encodeURIComponent(s.id)}/mqdefault.jpg">
+      <span class="made-t">${esc(songTitle(s))}</span><span class="made-a">${esc(songArtist(s) || fmtTime(s.duration || 0))}</span></button>`).join('');
+    $$('.made-card', row).forEach((b) => b.addEventListener('click', () => {
+      const s = list[+b.dataset.i];
+      b.disabled = true; b.classList.add('busy');
+      trackJob(api.post(API + '/api/analyze', { url: s.url || `https://www.youtube.com/watch?v=${s.id}` }), songTitle(s));
+    }));
+  },
+};
+// a mouse wheel scrolls the row sideways
+$('#made-row').addEventListener('wheel', (e) => {
+  const r = e.currentTarget;
+  if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && r.scrollWidth > r.clientWidth) { r.scrollLeft += e.deltaY; e.preventDefault(); }
+}, { passive: false });
 
 // the library's search box: hides the songs whose title and artist don't match
 function libFind() {

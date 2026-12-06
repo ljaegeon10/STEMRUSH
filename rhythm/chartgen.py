@@ -45,6 +45,9 @@ VOC_16 = {"easy": None, "normal": 0.45, "hard": 0.0, "extreme": 0.0}       # off
 VOC_KEEP = {"easy": 0.5, "normal": 0.85, "hard": 1.0, "extreme": 1.0}      # share of the bar's syllables charted
 VOC_MAX = {"easy": 1.0, "normal": 1.15, "hard": 1.35, "extreme": 1.6}      # vocal notes per bar, x the bar budget
 VOC_LN_P = {"easy": 0.75, "normal": 0.65, "hard": 0.55, "extreme": 0.5}   # held sung note -> long note
+# a high sung note (upper part of the song's vocal range) held this long is always a long note:
+# the climax of a line is held, so the player holds it too
+HIGH_PN, HIGH_SEC = 0.55, 0.45
 SNAP_VOC = 0.035                                                           # snap a syllable to the grid within this
 # what goes around the voice
 FILL = {"easy": 0.1, "normal": 0.2, "hard": 0.5, "extreme": 0.75}        # extra notes in sung bars, x the budget
@@ -318,8 +321,11 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
               "E": float(E[j])}
         # long notes: a held sung note, a sustained bass note, a held instrument note
         if src == "v":
-            if (voc_end[j] - st[j]) >= max(P["ln_beats"], 0.75) * beat_len[sbeat[j]] \
-                    and rng.random() < VOC_LN_P[difficulty]:
+            held = voc_end[j] - st[j]
+            high = (not np.isnan(voc_pn[j]) and voc_pn[j] >= HIGH_PN
+                    and held >= max(HIGH_SEC, 0.75 * beat_len[sbeat[j]]))
+            if (held >= max(P["ln_beats"], 0.75) * beat_len[sbeat[j]] and rng.random() < VOC_LN_P[difficulty]) \
+                    or high:
                 ej = snap(voc_end[j])
                 if ej - j >= 2:
                     ev["end"] = float(st[ej])
