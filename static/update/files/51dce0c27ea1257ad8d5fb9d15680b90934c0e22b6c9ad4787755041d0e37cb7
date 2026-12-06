@@ -564,6 +564,9 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
                     fam_count["hold"] = fam_count.get("hold", 0) + 1
         i += 1
 
+    # no flams: notes a hair apart in different lanes read as a broken staircase
+    out_notes = _tidy(out_notes, beats, P["chord"])
+
     # chord streams callout
     from collections import Counter
     tc = Counter(n["t"] for n in out_notes)
@@ -611,6 +614,40 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
                       if i == 0 or ld != shown_leads[i - 1]],
         },
     }
+
+
+def _tidy(notes: list, beats, cap: int) -> list:
+    """Notes closer together than about a 32nd (0.15 beat) that are not a chord came from two parts
+    hitting a hair apart (a sung onset just after the bass on the grid, say). They become one chord
+    at the first note's time; when the chord is full, the lane is taken or still held, the later
+    one goes."""
+    if len(notes) < 2:
+        return notes
+    bt = np.asarray(beats, dtype=float)
+    bl = np.diff(bt) if bt.size > 1 else np.array([0.5])
+
+    def beat_len(t):
+        i = int(np.clip(np.searchsorted(bt, t) - 1, 0, bl.size - 1))
+        return float(bl[i])
+
+    out: list = []
+    free: dict = {}      # lane -> when it is free again
+    chord_t, chord = None, []
+    for n in sorted(notes, key=lambda x: (x["t"], x["l"])):
+        if chord_t is not None and 0 < n["t"] - chord_t < 0.15 * beat_len(chord_t):
+            if len(chord) >= cap or any(o["l"] == n["l"] for o in chord):
+                continue
+            n = dict(n, t=chord_t)
+            if n["e"] is not None and n["e"] - n["t"] < 0.15:
+                n["e"] = None
+        if free.get(n["l"], -1.0) > n["t"] + 1e-6:
+            continue
+        if n["t"] != chord_t:
+            chord_t, chord = n["t"], []
+        chord.append(n)
+        out.append(n)
+        free[n["l"]] = (n["e"] if n["e"] is not None else n["t"]) + 0.03
+    return out
 
 
 def _level(notes, dur):
