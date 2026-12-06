@@ -1201,6 +1201,11 @@ const Where = {
     $$('#set-where button').forEach((b) => b.classList.toggle('on', b.dataset.v === where));
     $('#where-server').classList.toggle('hidden', where !== 'server');
     $('#set-server').value = ON_SERVER ? API : '';
+    // this computer makes the songs with the STEMRUSH program: where to get it
+    $('#where-local').classList.toggle('hidden', where !== 'local');
+    $('#where-local-note').textContent = PC_OK ? '이 컴퓨터의 프로그램에 연결됐어요. 다른 컴퓨터에 깔 때도 이 파일을 받으면 돼요'
+      : '이 컴퓨터로 곡을 만들려면 프로그램이 필요해요. 받아서 설치하면 바로 켜져요';
+    $('#dl-mac').classList.toggle('hidden', !IS_MAC);
     // reached this computer's own program: it can be opened to other computers
     const host = !ON_SERVER && serverStatus && !serverStatus.guest;
     $('#where-account').classList.toggle('hidden', !ON_SERVER || !Auth.name);
@@ -1211,6 +1216,13 @@ const Where = {
     $('#where-share').classList.toggle('hidden', !host);
     if (!host) $('#share-info').classList.add('hidden');
     else { this.poll(); api.get(API + '/api/public', 5000).then((i) => this.showPublic(i), () => $('#where-public').classList.add('hidden')); }
+  },
+  showInstall() {
+    const row = $('#where-local');
+    row.classList.remove('hidden', 'flash');
+    void row.offsetWidth;   // restart the highlight
+    row.classList.add('flash');
+    row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   },
   async users() {
     const box = $('#users-list');
@@ -1228,8 +1240,9 @@ const Where = {
     }));
   },
   pick(v) {
-    if (v === (ON_SERVER ? 'server' : 'local')) return;
+    if (v === (ON_SERVER ? 'server' : 'local')) { if (v === 'local') this.showInstall(); return; }
     if (v === 'server') localStorage.setItem('stemrush.server', PUBLIC_SERVER);
+    else sessionStorage.setItem('stemrush.install', '1');   // after the reload: show where to get the program
     localStorage.setItem('stemrush.where', v);
     location.reload();
   },
@@ -4106,4 +4119,9 @@ findPc().catch(() => false).then(async (ok) => {
   loadEngine();
   if (ON_SERVER && PC_OK) { await Auth.ready(); Local.offer(); }
   loadLibrary();
+  // just switched to 이 컴퓨터 and its program is not there yet: the settings, at the installer
+  if (sessionStorage.getItem('stemrush.install')) {
+    sessionStorage.removeItem('stemrush.install');
+    if (!PC_OK && ON_WEB) { $('#btn-settings').click(); Where.showInstall(); }
+  }
 });

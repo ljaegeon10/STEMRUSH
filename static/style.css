@@ -373,6 +373,19 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .set-row b { text-align: right; font-weight: 600; color: var(--label-2); }
 .set-row .seg { grid-column: 2 / 4; }
 .calib-row button { grid-column: 2 / 4; }
+.dl-row { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 8px; }
+.btn-dl {
+  display: inline-flex; align-items: center; justify-content: center; padding: 10px 18px; border-radius: 999px;
+  font-weight: 700; color: #fff; text-decoration: none; transition: background .18s, transform .12s;
+  background: linear-gradient(180deg, rgba(var(--tint-rgb), .3), rgba(var(--tint-rgb), .18));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .3), inset 0 0 0 1px rgba(var(--tint-rgb), .45), 0 6px 18px rgba(0, 0, 0, .18);
+}
+.btn-dl:hover { background: linear-gradient(180deg, rgba(var(--tint-rgb), .42), rgba(var(--tint-rgb), .28)); }
+.btn-dl:active { transform: scale(.97); }
+.btn-dl:focus-visible { outline: 2px solid rgba(var(--tint-rgb), .95); outline-offset: 2px; }
+#where-local.flash { animation: where-flash 1.4s ease-out; border-radius: 14px; }
+@keyframes where-flash { 0%, 30% { background: rgba(var(--tint-rgb), .22); } 100% { background: transparent; } }
+@media (prefers-reduced-motion: reduce) { #where-local.flash { animation: none; } }
 .set-row select { grid-column: 2 / 4; min-width: 0; font: inherit; font-size: 14.5px; color: var(--label); padding: 10px 12px; border: 0; border-radius: 14px; background: rgba(0, 0, 0, .26); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .09); }
 .set-row select option { background: #1c1c22; color: #fff; }
 .skin-acts { grid-column: 2 / 4; display: flex; flex-wrap: wrap; gap: 8px; }

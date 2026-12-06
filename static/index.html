@@ -185,6 +185,8 @@
     <div class="set-group where hidden" id="where">
       <div class="set-row"><label>곡 만드는 컴퓨터 <small>유튜브 검색, 스템 분리(GPU), 채보 만들기를 어느 컴퓨터가 할지 골라요</small></label>
         <div class="seg" id="set-where"><button data-v="local">이 컴퓨터</button><button data-v="server">서버 컴퓨터</button></div></div>
+      <div class="set-row hidden" id="where-local"><label>STEMRUSH 프로그램 <small id="where-local-note"></small></label>
+        <div class="dl-row"><a class="btn-dl" id="dl-win" href="download/STEMRUSH-Setup.exe" download>Windows 설치 파일 받기</a><button type="button" class="hidden" id="dl-mac" data-copy-mac>Mac 설치 명령 복사</button></div></div>
       <div class="set-row hidden" id="where-account"><label>계정 <small id="acct-name"></small></label><button type="button" id="btn-logout">로그아웃</button></div>
       <div class="set-row where-server hidden" id="where-server"><label for="set-server">서버 주소 <small>다른 서버를 쓰려면 받은 링크나 주소를 붙여 넣어요</small></label>
         <input id="set-server" type="url" placeholder="https://….trycloudflare.com/k/…" autocomplete="off" spellcheck="false"><button type="button" id="btn-server-go">연결</button></div>
