@@ -395,8 +395,8 @@
       this.syncBar();
       this.connectMidi();
       try {
-        AudioSys.init();
-        if (AudioSys.ctx.state === 'suspended') await AudioSys.ctx.resume();
+        AudioSys.unlock();        // inside the tap that opened the piano; Safari may still say no:
+        await AudioSys.wake();    // never wait on it (the Start tap wakes it again)
         this.an = await api.get(`${API}/api/songs/${encodeURIComponent(song.id)}/analysis`, 30000);
         if (!this.an || !this.an.beats) throw new Error('이 곡의 분석 정보를 받지 못했어요');
         this.buf = await AudioSys.load(song.id);
@@ -562,8 +562,7 @@
     start() {
       this.card(''); this.paused = false;
       this.reset();
-      AudioSys.init();
-      if (AudioSys.ctx.state === 'suspended') AudioSys.ctx.resume();
+      AudioSys.unlock();   // inside the Start tap / key
       const first = this.notes[0] ? this.notes[0].t : 0;
       this.play(Math.min(0, first - 2.5));   // a lead-in when the tune starts right away
       this.loop();

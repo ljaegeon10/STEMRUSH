@@ -271,7 +271,11 @@ const CLIENT_ID = localStorage.getItem('stemrush.client') || (() => {
   localStorage.setItem('stemrush.client', v);
   return v;
 })();
-const AUDIO_FMT = /probably|maybe/.test(new Audio().canPlayType('audio/ogg; codecs="opus"')) ? 'opus' : 'm4a';
+// WebKit (Safari, and every browser on iPhone / iPad) says "maybe" to Ogg Opus but can't always
+// decode it in Web Audio: AAC there
+const WEBKIT = /^((?!chrome|chromium|android|edg|firefox).)*safari/i.test(navigator.userAgent)
+  || /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const AUDIO_FMT = !WEBKIT && /probably|maybe/.test(new Audio().canPlayType('audio/ogg; codecs="opus"')) ? 'opus' : 'm4a';
 const Auth = {
   token: localStorage.getItem('stemrush.token') || '',
   name: localStorage.getItem('stemrush.user') || '',
@@ -1355,6 +1359,30 @@ const AudioSys = {
     this.hitBuf = b;                      // plain click until the hi-hat below is rendered
     this.makeHat(sr).then((hat) => { this.hitBuf = hat; }).catch(() => {});
   },
+  /* Safari only lets sound start inside a tap or a key press, and a resume() asked for anywhere
+     else can stay pending forever. unlock() runs inside one (the first of the page, and Play);
+     wake() never waits more than a moment. */
+  unlock() {
+    this.init();
+    const ctx = this.ctx;
+    if (ctx.state !== 'running') { try { const p = ctx.resume(); if (p && p.catch) p.catch(() => {}); } catch (_) { /* empty */ } }
+    if (!this.unlocked) {   // iPhone: a sound started inside the tap opens the audio for good
+      try {
+        const s = ctx.createBufferSource();
+        s.buffer = ctx.createBuffer(1, 1, 22050);
+        s.connect(ctx.destination);
+        s.start(0);
+        this.unlocked = true;
+      } catch (_) { /* empty */ }
+    }
+  },
+  wake(ms = 1500) {
+    this.init();
+    if (this.ctx.state === 'running') return Promise.resolve();
+    let p;
+    try { p = Promise.resolve(this.ctx.resume()).catch(() => {}); } catch (_) { p = Promise.resolve(); }
+    return Promise.race([p, new Promise((r) => setTimeout(r, ms))]);
+  },
   /* closed hi-hat, 808 style: six square waves at inharmonic pitches (the metallic ring)
      plus noise, band-passed around 10 kHz, with a short tick-and-sizzle envelope */
   async makeHat(sr) {
@@ -1393,7 +1421,11 @@ const AudioSys = {
       : await fetch(`${API}/api/songs/${id}/audio`);
     if (!r.ok) throw new Error('음원을 받지 못했어요');
     const ab = await r.arrayBuffer();
-    const buf = await this.ctx.decodeAudioData(ab).catch(() => { throw new Error('음원을 열지 못했어요'); });
+    // the callback form too: older Safari has no promise from decodeAudioData
+    const buf = await new Promise((res, rej) => {
+      const p = this.ctx.decodeAudioData(ab, res, rej);
+      if (p && p.then) p.then(res, rej);
+    }).catch(() => { throw new Error('음원을 열지 못했어요'); });
     this.buffers.set(id, buf);
     while (this.buffers.size > 3) this.buffers.delete(this.buffers.keys().next().value);
     return buf;
@@ -1559,6 +1591,15 @@ const Full = {
   },
 };
 $('#btn-full').addEventListener('click', () => Full.toggle());
+// the first taps or keys of the page wake the sound, until it runs
+const FIRST_TAP = ['pointerdown', 'touchend', 'click', 'keydown'];
+function wakeOnFirstTap() {
+  if (typeof game !== 'undefined' && game && game.paused) return;   // a paused song keeps its sound asleep
+  AudioSys.unlock();
+  // done once the browser really let it run (Firefox may not count a pointerdown, only the click)
+  if (AudioSys.ctx.state === 'running') FIRST_TAP.forEach((ev) => removeEventListener(ev, wakeOnFirstTap, true));
+}
+FIRST_TAP.forEach((ev) => addEventListener(ev, wakeOnFirstTap, true));
 $('#btn-full-hint-close').addEventListener('click', () => $('#full-hint').classList.add('hidden'));
 $('#full-hint').addEventListener('click', (e) => { if (e.target.id === 'full-hint') e.currentTarget.classList.add('hidden'); });
 ['fullscreenchange', 'webkitfullscreenchange'].forEach((ev) => document.addEventListener(ev, () => Full.sync()));
@@ -1716,6 +1757,9 @@ class Game {
 
   async open(song, keys, diff) {
     this.song = song; this.keys = keys; this.diff = diff;
+    // the sound first, while the Play tap is fresh: Firefox spends the tap on the fullscreen below,
+    // and Safari / Firefox leave a resume() asked for after that pending for good
+    AudioSys.unlock();
     if (TOUCH) Full.enter(false);
     if (document.activeElement) document.activeElement.blur();
     show('game');
@@ -1726,15 +1770,14 @@ class Game {
     $('#loading-text').textContent = useYt ? '채보와 유튜브 영상을 불러오는 중…' : '채보와 음원을 불러오는 중…';
     Tube.show(false);
     try {
-      AudioSys.init();
-      await AudioSys.ctx.resume();
+      await AudioSys.wake();
       let tubeErr = null;
       const tube = useYt || wantMv
         ? Tube.prepare(vid, !useYt).then(() => true, (e) => { tubeErr = e.message; return false; })
         : Promise.resolve(false);
       const [chart, buf, tubeOk, skin] = await Promise.all([
         api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}${PHONE ? '&holds=0' : ''}`),
-        useYt ? Promise.resolve(null) : AudioSys.load(song.id),
+        useYt ? Promise.resolve(null) : withTimeout(AudioSys.load(song.id), 120000, '음원을 받는 데 너무 오래 걸려요. 다시 해 주세요'),
         tube,
         S.skin && !GEARS[S.skin] ? Skins.forKeys(S.skin, keys).catch((e) => { toast(`스킨을 못 불러와서 기본 기어로 쳐요: ${e.message}`, 3500); return null; }) : null,
       ]);
@@ -1767,9 +1810,28 @@ class Game {
       show('home');
       return;
     }
+    // the sound is still asleep (Safari wanted a tap of its own): one tap starts the song
+    if (!this.yt && AudioSys.ctx.state !== 'running') await this.tapToStart();
     $('#loading-overlay').classList.add('hidden');
     this.resize();
     this.start();
+  }
+  tapToStart() {
+    const ov = $('#loading-overlay');
+    $('#loading-text').textContent = '화면을 누르면 시작해요';
+    ov.classList.add('tap');
+    return new Promise((res) => {
+      // click / touchend / keydown: what Safari and Firefox count as a tap that may start sound
+      const evs = [[ov, 'click'], [ov, 'touchend'], [window, 'keydown']];
+      const go = (e) => {
+        if (e.type === 'keydown' && (e.repeat || e.key === 'Escape')) return;
+        evs.forEach(([t, ev]) => t.removeEventListener(ev, go, true));
+        AudioSys.unlock();
+        ov.classList.remove('tap');
+        AudioSys.wake().then(res);
+      };
+      evs.forEach(([t, ev]) => t.addEventListener(ev, go, true));
+    });
   }
 
   /* ---------------- setup */
