@@ -1,5 +1,7 @@
 # songs, charts, skins and records made on this PC (YouTube audio must not be published)
 data/
+# where this PC keeps data/ instead (a USB drive by name), see find_data_root in server.py
+storage.json
 # builds
 build/*
 !build/stemrush.ico
