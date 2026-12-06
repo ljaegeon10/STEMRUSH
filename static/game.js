@@ -28,7 +28,8 @@ const LOCAL_API = (() => { const pc = localStorage.getItem('stemrush.pc') || '12
 let API = location.pathname.startsWith('/static/') ? '' : PLACE.where === 'server' ? PLACE.server : LOCAL_API;
 const ON_WEB = API !== '';
 let ON_SERVER = ON_WEB && PLACE.where === 'server';
-let pcProblem = '';   // 'code': the server turned us down; 'wait': this computer's program never answered (permission prompt?)
+let pcProblem = '';
+let PC_OK = false;   // the computer that makes the songs answered   // 'code': the server turned us down; 'wait': this computer's program never answered (permission prompt?)
 const timeout = (ms) => {
   if (AbortSignal.timeout) return AbortSignal.timeout(ms);
   const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal;
@@ -131,7 +132,9 @@ function coverFallback(song, size = 256) {
   return c;
 }
 const coverVer = {};
-const coverUrl = (s) => (s.has_cover ? `${API}/api/songs/${s.id}/cover?v=${coverVer[s.id] || 0}` : coverFallback(s).toDataURL());
+const coverUrl = (s) => (!s.has_cover ? coverFallback(s).toDataURL()
+  : ON_SERVER ? Local.urls[`${s.id}/cover`] || coverFallback(s).toDataURL()
+  : `${API}/api/songs/${s.id}/cover?v=${coverVer[s.id] || 0}`);
 async function loadCover(song) {
   if (song.has_cover) {
     const img = new Image(); img.crossOrigin = 'anonymous';
@@ -257,8 +260,136 @@ const Wall = {
   },
 };
 
+/* ------------------------------------------------------------------ songs kept in this browser
+   With a server computer, the songs this computer makes are kept here (IndexedDB), not on the
+   server: the server separates and analyses them on its GPU, hands them over and forgets them,
+   and later makes each chart from the analysis we send it. Nobody else sees them. */
+const CLIENT_ID = localStorage.getItem('stemrush.client') || (() => {
+  const v = crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+  localStorage.setItem('stemrush.client', v);
+  return v;
+})();
+async function gzipText(text) {
+  if (!window.CompressionStream) return { body: text, gz: false };
+  const st = new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
+  return { body: await new Response(st).blob(), gz: true };
+}
+const Local = {
+  PASS: Symbol('pass'),
+  db: null,
+  urls: {},   // '<id>/cover', '<id>/thumb' -> blob: URL
+  open() {
+    return this.db || (this.db = new Promise((res, rej) => {
+      const r = indexedDB.open('stemrush', 1);
+      r.onupgradeneeded = () => { r.result.createObjectStore('songs', { keyPath: 'id' }); r.result.createObjectStore('files'); };
+      r.onsuccess = () => res(r.result);
+      r.onerror = () => rej(r.error);
+    }));
+  },
+  async run(store, mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction(store, mode), q = fn(t.objectStore(store));
+      t.oncomplete = () => res(q && 'result' in q ? q.result : undefined);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error || new Error('이 컴퓨터의 저장 공간이 부족해요'));
+    });
+  },
+  file(id, name) { return this.run('files', 'readonly', (st) => st.get(`${id}/${name}`)); },
+  meta(id) { return this.run('songs', 'readonly', (st) => st.get(id)); },
+  async url(id, name) {
+    const k = `${id}/${name}`;
+    if (!this.urls[k]) { const b = await this.file(id, name); if (b) this.urls[k] = URL.createObjectURL(b); }
+    return this.urls[k] || null;
+  },
+  forget(id) { for (const n of ['cover', 'thumb']) { const k = `${id}/${n}`; if (this.urls[k]) { URL.revokeObjectURL(this.urls[k]); delete this.urls[k]; } } },
+  async list() {
+    const all = (await this.run('songs', 'readonly', (st) => st.getAll())) || [];
+    all.sort((a, b) => (b.created || 0) - (a.created || 0));
+    await Promise.all(all.map((m) => Promise.all([m.has_cover && this.url(m.id, 'cover'), m.has_thumb && this.url(m.id, 'thumb')])));
+    return all;
+  },
+  async remove(id) {
+    await this.run('songs', 'readwrite', (st) => st.delete(id));
+    await this.run('files', 'readwrite', (st) => st.delete(IDBKeyRange.bound(`${id}/`, `${id}/￿`)));
+    this.forget(id);
+    return { ok: true };
+  },
+  async setCover(id, file) {
+    const m = await this.meta(id);
+    if (!m) throw new Error('곡을 찾지 못했어요');
+    await this.run('files', 'readwrite', (st) => st.put(file, `${id}/cover`));
+    m.has_cover = true;
+    await this.run('songs', 'readwrite', (st) => st.put(m));
+    const k = `${id}/cover`;
+    if (this.urls[k]) URL.revokeObjectURL(this.urls[k]);
+    this.urls[k] = URL.createObjectURL(file);
+    const s0 = songs.find((x) => x.id === id);
+    if (s0) s0.has_cover = true;
+    return { ok: true };
+  },
+  // a finished song on the server computer -> this computer; then the server drops its copy
+  async takeHome(jid) {
+    const base = `${API}/api/jobs/${encodeURIComponent(jid)}/files`, headers = { 'X-Stemrush-Client': CLIENT_ID };
+    const get = async (name, how, optional) => {
+      const r = await fetch(`${base}/${name}`, { headers });
+      if (!r.ok) { if (optional) return null; throw new Error(`곡을 이 컴퓨터로 가져오지 못했어요 (${name} ${r.status})`); }
+      return how === 'json' ? r.json() : how === 'text' ? r.text() : r.blob();
+    };
+    const meta = await get('meta', 'json');
+    const [analysis, audio, cover, thumb] = await Promise.all([get('analysis', 'text'), get('audio', 'blob'),
+      meta.has_cover ? get('cover', 'blob', true) : null, meta.has_thumb ? get('thumb', 'blob', true) : null]);
+    Object.assign(meta, { has_cover: !!(cover || thumb), has_thumb: !!thumb, created: Date.now() / 1000, stale: false, imports: 0 });
+    await this.run('files', 'readwrite', (st) => {
+      st.put(analysis, `${meta.id}/analysis`); st.put(audio, `${meta.id}/audio`);
+      if (cover || thumb) st.put(cover || thumb, `${meta.id}/cover`);
+      if (thumb) st.put(thumb, `${meta.id}/thumb`);
+    });
+    await this.run('songs', 'readwrite', (st) => st.put(meta));
+    this.forget(meta.id);
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+    fetch(base, { method: 'DELETE', headers }).catch(() => {});
+    return meta;
+  },
+  // charts: the server makes them from our copy of the analysis
+  async gen(kind, id, q) {
+    const text = await this.file(id, 'analysis');
+    if (!text) throw new Error('이 곡의 분석 정보가 없어요. 지우고 다시 만들어 주세요');
+    const { body, gz } = await gzipText(text);
+    const qs = new URLSearchParams({ seed: id, keys: q.get('keys') || '6', vocals: q.get('vocals') || '1' });
+    if (kind === 'chart') qs.set('difficulty', q.get('difficulty') || 'normal');
+    return req(`${API}/api/gen/${kind}?${qs}`, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(gz ? { 'X-Stemrush-Gzip': '1' } : {}) }, body });
+  },
+  async route(url, opts) {
+    const u = new URL(url, location.href), path = u.pathname.replace(/^.*?\/api\//, '/api/'), m = (opts.method || 'GET').toUpperCase();
+    if (path === '/api/songs' && m === 'GET') return this.list();
+    const r = path.match(/^\/api\/songs\/([^/]+)(\/.*)?$/);
+    if (!r) return this.PASS;
+    const id = decodeURIComponent(r[1]), rest = r[2] || '';
+    if (!rest && m === 'DELETE') return this.remove(id);
+    if (rest === '/levels') return this.gen('levels', id, u.searchParams);
+    if (rest === '/chart' && !isImport(u.searchParams.get('difficulty') || '')) {
+      const [c, song] = await Promise.all([this.gen('chart', id, u.searchParams), this.meta(id)]);
+      return { ...c, song };
+    }
+    if (rest === '/imports' && m === 'GET') return [];
+    if (rest === '/cover' && m === 'POST') return this.setCover(id, opts.body);
+    if (rest === '/reanalyze') {
+      const meta = await this.meta(id);
+      if (!meta || !meta.url) throw new Error('파일로 만든 곡은 파일을 다시 올려서 만들어 주세요');
+      return req(API + '/api/analyze', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: meta.url }) });
+    }
+    throw new Error('서버 컴퓨터로 할 때는 아직 이 기능을 못 써요');
+  },
+};
+
 /* ------------------------------------------------------------------ api */
 async function req(url, opts = {}) {
+  if (ON_SERVER) {
+    const mine = await Local.route(url, opts);
+    if (mine !== Local.PASS) return mine;
+    opts = { ...opts, headers: { ...(opts.headers || {}), 'X-Stemrush-Client': CLIENT_ID } };
+  }
   const r = await fetch(url, opts);
   if (!r.ok) {
     let msg = r.statusText;
@@ -346,6 +477,7 @@ async function loadEngine() {
 async function loadLibrary(selectId) {
   let offline = false;
   try { songs = await api.get(API + '/api/songs', 20000); } catch (e) { songs = []; offline = true; }
+  if (ON_SERVER && !PC_OK && !songs.length) offline = true;
   const lib = $('#library');
   $('#lib-count').textContent = songs.length ? `${songs.length}곡` : '';
   if (offline && (ON_SERVER || PLACE.where === 'server')) {
@@ -601,6 +733,14 @@ async function trackJob(promise, title) {
     if (j.status === 'done') {
       $('.job-pct', el).textContent = '100%';
       $('.job-bar i', el).style.width = '100%';
+      if (ON_SERVER && j.kind !== 'osu') {
+        $('.job-msg', el).textContent = '이 컴퓨터에 저장하는 중';
+        try { await Local.takeHome(jobId); } catch (e) {
+          el.classList.add('error');
+          $('.job-msg', el).textContent = e.message;
+          return;
+        }
+      }
       toast(j.kind === 'osu' ? (j.message || '채보를 가져왔어요') : `"${j.title}" 채보가 준비됐어요`);
       await loadLibrary(j.song_id);
       if (j.kind === 'osu' && j.imported && j.imported.length) linkImported(j.song_id, j.imported);
@@ -631,6 +771,7 @@ const YtSearch = {
       return;
     }
     if (my !== this.seq) return;
+    if (ON_SERVER) res.items.forEach((it) => { it.have = songs.some((x) => x.id === it.id); });
     const head = `<div class="yt-head"><span>"${esc(res.query)}" 검색 결과</span><button type="button" class="yt-close">닫기</button></div>`;
     if (!res.items.length) {
       box.innerHTML = head + `<div class="yt-note">찾은 영상이 없어요. 가수 이름을 빼거나 원래 제목으로 다시 찾아보세요.</div>`;
@@ -1074,7 +1215,9 @@ const AudioSys = {
   },
   async load(id) {
     if (this.buffers.has(id)) return this.buffers.get(id);
-    const ab = await (await fetch(`${API}/api/songs/${id}/audio`)).arrayBuffer();
+    const ab = ON_SERVER
+      ? await (await Local.file(id, 'audio') || Promise.reject(new Error('이 컴퓨터에 음원이 없어요. 곡을 지우고 다시 만들어 주세요'))).arrayBuffer()
+      : await (await fetch(`${API}/api/songs/${id}/audio`)).arrayBuffer();
     const buf = await this.ctx.decodeAudioData(ab);
     this.buffers.set(id, buf);
     while (this.buffers.size > 3) this.buffers.delete(this.buffers.keys().next().value);
@@ -1382,7 +1525,7 @@ class Game {
       this.thumb = null;
       if (song.has_thumb) {
         const img = new Image(); img.crossOrigin = 'anonymous';
-        img.src = `${API}/api/songs/${song.id}/thumb`;
+        img.src = ON_SERVER ? await Local.url(song.id, 'thumb') || '' : `${API}/api/songs/${song.id}/thumb`;
         await img.decode().catch(() => null);
         if (img.naturalWidth) this.thumb = img;
       }
@@ -3577,4 +3720,4 @@ const LiquidGlass = {
 
 /* ------------------------------------------------------------------ boot */
 LiquidGlass.init();
-findPc().catch(() => false).then(() => { loadEngine(); loadLibrary(); });
+findPc().catch(() => false).then((ok) => { PC_OK = !!ok; loadEngine(); loadLibrary(); });

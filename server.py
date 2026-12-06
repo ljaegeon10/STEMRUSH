@@ -36,6 +36,9 @@ from rhythm import analyze, chartgen, cover, fetch, osu, separate, share, skins 
 DATA = ROOT / "data" / "songs"
 DATA.mkdir(parents=True, exist_ok=True)
 SKINS = ROOT / "data" / "skins"
+# songs made for other computers: kept here only until they take them home (or a few hours)
+GUEST_DATA = ROOT / "data" / "guest"
+GUEST_KEEP = 6 * 3600
 # the game page; ?pc= tells it which port this program is on
 WEB_URL = os.environ.get("STEMRUSH_WEB", "https://ljaegeon10.github.io/STEMRUSH/")
 ANALYSIS_VERSION = 3
@@ -43,6 +46,8 @@ ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 IMPORT_RE = re.compile(r"^osu:(\d{1,12})$")
 
 app = FastAPI(title="STEMRUSH")
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
+app.add_middleware(GZipMiddleware, minimum_size=2048)   # analysis and charts are big JSON; the tunnel is slow
 
 
 
@@ -156,16 +161,46 @@ def ensure_cover(d: Path) -> bool:
     return False
 
 
-GUEST_JOBS = 3
+CLIENT_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
 
 
-def guest_room(req: Request) -> bool:
-    """mark a job a guest starts; refuse when guests already have GUEST_JOBS songs in the making"""
+def client_key(req: Request) -> str:
+    """which other computer this is: the id its page keeps (X-Stemrush-Client), else its IP"""
+    c = req.headers.get("x-stemrush-client", "")
+    if CLIENT_RE.match(c):
+        return "c:" + c
+    ip = (req.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    return "ip:" + (ip or (req.client.host if req.client else "?"))
+
+
+def guest_room(req: Request) -> str:
+    """for a job a guest starts: who it belongs to ('' for this computer). No limit on how many;
+    they are made one after another."""
     if not is_guest(req):
-        return False
-    if sum(1 for j in list(jobs.values()) if j.get("guest") and j["status"] in ("queued", "running")) >= GUEST_JOBS:
-        raise HTTPException(429, "서버 컴퓨터가 다른 사람 곡을 만드는 중이에요. 조금 뒤에 다시 해 주세요.")
-    return True
+        return ""
+    sweep_guest()
+    return client_key(req)
+
+
+def sweep_guest():
+    """songs other computers never came back for"""
+    if not GUEST_DATA.exists():
+        return
+    busy = {j.get("dir") for j in list(jobs.values()) if j["status"] in ("queued", "running")}
+    for d in GUEST_DATA.iterdir():
+        try:
+            if str(d) not in busy and time.time() - d.stat().st_mtime > GUEST_KEEP:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def job_dir(job: dict, sid: str) -> Path:
+    """where a job's song goes: this computer's library, or the guest area for other computers
+    (a song already in the library is used as it is)"""
+    if job.get("guest") and not is_ready(DATA / sid):
+        return GUEST_DATA / sid
+    return DATA / sid
 
 
 def new_job(kind: str, **kw) -> dict:
@@ -200,7 +235,8 @@ def run_job(job: dict):
         info = fetch.probe(job["url"])
         sid = info["id"]
         job["title"] = info["title"]
-        d = DATA / sid
+        d = job_dir(job, sid)
+        job["dir"] = str(d)
         set_stage(job, "probe", 1.0)
         if is_ready(d):
             for k, _ in STAGES:
@@ -226,7 +262,7 @@ def run_job(job: dict):
         return run_job_reanalyze(job)
     else:  # upload
         sid = job["song_id_hint"]
-        d = DATA / sid
+        d = Path(job["dir"]) if job.get("dir") else DATA / sid
         meta = read_json(d / "meta.json.partial")
         src = Path(job["src"])
         set_stage(job, "probe", 1.0)
@@ -248,7 +284,7 @@ def run_job(job: dict):
 
 def run_job_reanalyze(job: dict):
     sid = job["song_id_hint"]
-    d = DATA / sid
+    d = Path(job["dir"]) if job.get("dir") else DATA / sid
     meta = read_json(d / "meta.json")
     job["title"] = meta.get("title")
     for k in ("probe", "download", "convert"):
@@ -268,6 +304,7 @@ def separate_and_analyze(job: dict, d: Path, sid: str, meta: dict):
     an["version"] = ANALYSIS_VERSION
     write_json(d / "analysis.json", an)
     analysis_cache.pop(sid, None)
+    job["dir"] = str(d)
     for k in [k for k in chart_cache if k[0] == sid]:
         chart_cache.pop(k, None)
 
@@ -491,6 +528,24 @@ def is_local(request: Request) -> bool:
 
 
 # ------------------------------------------------------------------ other computers (server mode)
+GUEST_PATHS = ("/api/version", "/api/status", "/api/yt/search", "/api/analyze", "/api/upload")
+
+
+def guest_may(method: str, path: str) -> bool:
+    """other computers: search, make songs, take them home, charts from their own copy. Not this
+    computer's library, skins, osu! imports, sharing or anything that deletes."""
+    if method == "OPTIONS" or path in GUEST_PATHS or path == "/":
+        return True
+    if path in ("/api/songs", "/api/skins"):
+        return method == "GET"
+    return path.startswith("/api/jobs/") or path.startswith("/api/gen/")
+
+
+async def refuse(scope, receive, send, msg: str):
+    resp = JSONResponse({"detail": msg}, 403, headers={"Access-Control-Allow-Origin": "*"})
+    await resp(scope, receive, send)
+
+
 class GuestGate:
     """The only door for other computers: the tunnel brings them to a port of their own, and every
     path there must start with /k/<access code>. Behind it they get the same game API, minus
@@ -507,6 +562,8 @@ class GuestGate:
             resp = PlainTextResponse("STEMRUSH: 접속 코드가 맞지 않거나 서버가 닫혀 있어요.", 403,
                                      headers={"Access-Control-Allow-Origin": "*"})
             return await resp(scope, receive, send)
+        if not guest_may(scope.get("method", "GET"), path):
+            return await refuse(scope, receive, send, "서버 컴퓨터에서만 할 수 있어요.")
         scope = dict(scope, path=path, raw_path=path.encode(), stemrush_guest=True)
         await self.inner(scope, receive, send)
 
@@ -526,6 +583,8 @@ class PublicGate:
             resp = PlainTextResponse("STEMRUSH: 이 서버는 지금 닫혀 있어요.", 403,
                                      headers={"Access-Control-Allow-Origin": "*"})
             return await resp(scope, receive, send)
+        if not guest_may(scope.get("method", "GET"), scope["path"]):
+            return await refuse(scope, receive, send, "서버 컴퓨터에서만 할 수 있어요.")
         await self.inner(dict(scope, stemrush_guest=True), receive, send)
 
 
@@ -611,7 +670,7 @@ _yt_cache: dict[str, tuple[float, list]] = {}
 
 
 @app.get("/api/yt/search")
-async def yt_search(q: str = ""):
+async def yt_search(request: Request, q: str = ""):
     """song search for the home screen: YouTube results, marked when the song is already in the library"""
     q = " ".join(q.split())[:120]
     if not q:
@@ -628,7 +687,8 @@ async def yt_search(q: str = ""):
         _yt_cache[key] = (time.time(), items)
         while len(_yt_cache) > 60:
             _yt_cache.pop(next(iter(_yt_cache)))
-    return {"query": q, "items": [it | {"have": is_ready(DATA / it["id"])} for it in items]}
+    guest = is_guest(request)
+    return {"query": q, "items": [it | {"have": not guest and is_ready(DATA / it["id"])} for it in items]}
 
 
 @app.post("/api/analyze")
@@ -651,14 +711,14 @@ async def upload(req: Request, name: str = "audio"):
         raise HTTPException(400, "파일이 너무 커요 (200MB 이하).")
     h = hashlib.sha1(data).hexdigest()[:11]
     sid = f"up_{h}"
-    d = DATA / sid
+    d = DATA / sid if not guest or is_ready(DATA / sid) else GUEST_DATA / sid
     title = Path(name).stem[:120] or "Uploaded"
     if is_ready(d):
-        job = new_job("noop", title=title)
+        job = new_job("noop", title=title, guest=guest, dir=str(d))
         job.update(status="done", song_id=sid, progress=1.0, message="이미 분석된 곡이에요!")
         return {"job_id": job["id"]}
     if is_stale(d):
-        job = new_job("reanalyze", song_id_hint=sid, title=title, guest=guest)
+        job = new_job("reanalyze", song_id_hint=sid, title=title, guest=guest, dir=str(d))
         return {"job_id": job["id"]}
     d.mkdir(parents=True, exist_ok=True)
     ext = re.sub(r"[^a-z0-9]", "", Path(name).suffix.lower())[:5] or "bin"
@@ -666,21 +726,67 @@ async def upload(req: Request, name: str = "audio"):
     src.write_bytes(data)
     write_json(d / "meta.json.partial", {"id": sid, "title": title, "artist": "로컬 파일", "duration": 0,
                                          "url": "", "source": "upload", "created": time.time()})
-    job = new_job("upload", title=title, src=str(src), song_id_hint=sid, guest=guest)
+    job = new_job("upload", title=title, src=str(src), song_id_hint=sid, guest=guest, dir=str(d))
     return {"job_id": job["id"]}
 
 
-@app.get("/api/jobs/{jid}")
-def job_status(jid: str):
+def my_job(jid: str, req: Request) -> dict:
     job = jobs.get(jid)
-    if not job:
+    if not job or (is_guest(req) and job.get("guest") != client_key(req)):
         raise HTTPException(404, "no job")
+    return job
+
+
+GUEST_FILES = {"meta": "meta.json", "analysis": "analysis.json", "audio": "audio.flac", "cover": "cover.jpg",
+               "thumb": "thumb.jpg"}
+
+
+@app.get("/api/jobs/{jid}/files/{name}")
+def job_file(jid: str, name: str, request: Request):
+    """a finished song, piece by piece, for the computer that asked for it to keep"""
+    job = my_job(jid, request)
+    if job["status"] != "done" or not job.get("dir") or name not in GUEST_FILES:
+        raise HTTPException(404)
+    d = Path(job["dir"])
+    if name == "meta":
+        m = read_json(d / "meta.json")
+        return m | {"has_thumb": (d / "thumb.jpg").exists(), "has_cover": ensure_cover(d)}
+    if name == "audio":
+        p = d / "audio.flac"
+        if not p.exists():
+            raise HTTPException(404)
+        g = guest_audio(p)
+        return FileResponse(g, media_type="audio/ogg" if g != p else "audio/flac")
+    if name == "cover" and not ensure_cover(d):
+        raise HTTPException(404)
+    p = d / GUEST_FILES[name]
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="application/json" if p.suffix == ".json" else "image/jpeg")
+
+
+@app.delete("/api/jobs/{jid}/files")
+def job_files_done(jid: str, request: Request):
+    """the other computer has the song now: nothing of it stays here"""
+    job = my_job(jid, request)
+    d = Path(job["dir"]) if job.get("dir") else None
+    if d and d.parent == GUEST_DATA and job["status"] in ("done", "error"):
+        shutil.rmtree(d, ignore_errors=True)
+        analysis_cache.pop(d.name, None)
+    return {"ok": True}
+
+
+@app.get("/api/jobs/{jid}")
+def job_status(jid: str, request: Request):
+    job = my_job(jid, request)
     return {k: job[k] for k in ("id", "status", "stage", "progress", "stages", "message", "song_id", "title", "error")} \
         | {"stage_names": job.get("stage_names") or STAGES, "kind": job["kind"], "imported": job.get("imported")}
 
 
 @app.get("/api/songs")
-def songs():
+def songs(request: Request):
+    if is_guest(request):
+        return []
     out = []
     for d in DATA.iterdir():
         if d.is_dir() and (is_ready(d) or is_stale(d)):
@@ -735,6 +841,66 @@ def get_chart(sid: str, keys: int, diff: str, vocals: bool = True) -> dict:
         if len(chart_cache) > 64:
             chart_cache.pop(next(iter(chart_cache)))
     return chart_cache[key]
+
+
+_gen_an: dict[str, dict] = {}
+
+
+async def posted_analysis(req: Request) -> tuple[str, dict]:
+    body = await req.body()
+    if req.headers.get("x-stemrush-gzip") == "1":
+        import gzip
+        try:
+            body = gzip.decompress(body)
+        except OSError:
+            raise HTTPException(400, "bad body")  # noqa: B904
+    if not 100 < len(body) < 40 * 1024 * 1024:
+        raise HTTPException(400, "bad analysis")
+    h = hashlib.sha1(body).hexdigest()
+    if h not in _gen_an:
+        try:
+            an = json.loads(body)
+        except ValueError:
+            raise HTTPException(400, "bad analysis")  # noqa: B904
+        if an.get("version") != ANALYSIS_VERSION:
+            raise HTTPException(409, "예전 방식으로 만든 곡이에요. 지우고 다시 만들어 주세요.")
+        _gen_an[h] = an
+        while len(_gen_an) > 16:
+            _gen_an.pop(next(iter(_gen_an)))
+    return h, _gen_an[h]
+
+
+def gen_chart(h: str, an: dict, seed: str, keys: int, diff: str, vocals: bool) -> dict:
+    key = ("gen", h, seed, keys, diff, vocals)
+    if key not in chart_cache:
+        chart_cache[key] = chartgen.generate(an, keys, diff, seed=seed, vocals=vocals)
+        while len(chart_cache) > 64:
+            chart_cache.pop(next(iter(chart_cache)))
+    return chart_cache[key]
+
+
+@app.post("/api/gen/levels")
+async def gen_levels(req: Request, seed: str, keys: int = 6, vocals: int = 1):
+    if keys not in (4, 5, 6, 7) or not ID_RE.match(seed):
+        raise HTTPException(400, "keys")
+    h, an = await posted_analysis(req)
+
+    def work():
+        out = {}
+        for diff in chartgen.DIFF_ORDER:
+            c = gen_chart(h, an, seed, keys, diff, bool(vocals))
+            out[diff] = {k: c["meta"][k] for k in ("level", "notes", "longs", "nps_avg", "nps_peak", "patterns",
+                                                   "sources", "leads")}
+        return out
+    return await run_in_threadpool(work)
+
+
+@app.post("/api/gen/chart")
+async def gen_chart_ep(req: Request, seed: str, keys: int = 6, difficulty: str = "normal", vocals: int = 1):
+    if keys not in (4, 5, 6, 7) or difficulty not in chartgen.DIFFS or not ID_RE.match(seed):
+        raise HTTPException(400, "bad chart request")
+    h, an = await posted_analysis(req)
+    return await run_in_threadpool(gen_chart, h, an, seed, keys, difficulty, bool(vocals))
 
 
 @app.get("/api/songs/{sid}/chart")
@@ -901,7 +1067,9 @@ def delete_song(sid: str, request: Request):
 
 # ------------------------------------------------------------------ skins (Quaver .qs)
 @app.get("/api/skins")
-def skins_list():
+def skins_list(request: Request):
+    if is_guest(request):   # this computer's skins stay here
+        return []
     return skins.list_skins(SKINS)
 
 
