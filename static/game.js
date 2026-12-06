@@ -8,39 +8,50 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 /* Which computer makes the songs (YouTube search, stems on the GPU, charts):
    'local'  the STEMRUSH program on this computer (http://127.0.0.1:8765)
-   'server' another computer's STEMRUSH, shared over the internet (https://<name>.trycloudflare.com/k/<code>)
-   ?pc=... in a link picks one and is kept for next time. Opened from the program itself (/static/), it is that program. */
+   'server' the server computer: PUBLIC_SERVER, open to everyone, or another one from a share link
+            (https://<name>.trycloudflare.com/k/<code>)
+   Nothing chosen yet: this computer if its program is running, else the server computer.
+   ?pc=... in a link picks one and is kept. Opened from the program itself (/static/), it is that program. */
+const PUBLIC_SERVER = 'https://jaegeon-desktop.tail90161f.ts.net:8443';
 const PLACE = (() => {
   const u = new URL(location.href), q = (u.searchParams.get('pc') || '').trim().replace(/\/+$/, '');
   if (q) {
     if (/^https:\/\//.test(q)) { localStorage.setItem('stemrush.server', q); localStorage.setItem('stemrush.where', 'server'); }
     else { localStorage.setItem('stemrush.pc', q.replace(/^http:\/\//, '')); localStorage.setItem('stemrush.where', 'local'); }
-    u.searchParams.delete('pc');   // keep the access code out of the address bar and bookmarks
+    u.searchParams.delete('pc');   // keep share codes out of the address bar and bookmarks
     history.replaceState(null, '', u.pathname + u.search + u.hash);
   }
-  const server = localStorage.getItem('stemrush.server') || '';
-  return { where: localStorage.getItem('stemrush.where') === 'server' && server ? 'server' : 'local', server };
+  const w = localStorage.getItem('stemrush.where');
+  return { where: w === 'server' || w === 'local' ? w : 'auto', server: localStorage.getItem('stemrush.server') || PUBLIC_SERVER };
 })();
-let API = (() => {
-  if (location.pathname.startsWith('/static/')) return '';
-  if (PLACE.where === 'server') return PLACE.server;
-  const pc = localStorage.getItem('stemrush.pc') || '127.0.0.1:8765';
-  return /^https?:\/\//.test(pc) ? pc : 'http://' + pc;
-})();
+const LOCAL_API = (() => { const pc = localStorage.getItem('stemrush.pc') || '127.0.0.1:8765'; return /^https?:\/\//.test(pc) ? pc : 'http://' + pc; })();
+let API = location.pathname.startsWith('/static/') ? '' : PLACE.where === 'server' ? PLACE.server : LOCAL_API;
 const ON_WEB = API !== '';
-const ON_SERVER = ON_WEB && PLACE.where === 'server';
-let pcProblem = '';   // 'code': the server computer turned the access code down
-// this computer's program picks the next free port when 8765 is taken: look there too
+let ON_SERVER = ON_WEB && PLACE.where === 'server';
+let pcProblem = '';   // 'code': the server turned us down; 'wait': this computer's program never answered (permission prompt?)
+const timeout = (ms) => {
+  if (AbortSignal.timeout) return AbortSignal.timeout(ms);
+  const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal;
+};
+// this computer's program picks the next free port when 8765 is taken: look at those too, all at once
 async function findPc() {
   if (!ON_WEB) return true;
-  const ask = (base) => fetch(base + '/api/version', { signal: AbortSignal.timeout(ON_SERVER ? 8000 : 1500) })
-    .then((r) => { if (r.status === 403) pcProblem = 'code'; return r.ok; }, () => false);
-  if (await ask(API)) return true;
-  if (ON_SERVER) return false;
-  for (let port = 8765; port < 8770; port++) {
-    const base = 'http://127.0.0.1:' + port;
-    if (base !== API && await ask(base)) { API = base; localStorage.setItem('stemrush.pc', '127.0.0.1:' + port); return true; }
+  const ask = (base, ms) => fetch(base + '/api/version', { signal: timeout(ms) })
+    .then((r) => { if (r.status === 403) pcProblem = 'code'; return r.ok ? base : Promise.reject(); });
+  const any = (list) => new Promise((res) => { let left = list.length; list.forEach((pr) => pr.then(res, () => { if (--left === 0) res(null); })); });
+  if (PLACE.where === 'server') return !!(await any([ask(API, 10000)]));
+  const ports = [LOCAL_API, ...[8765, 8766, 8767, 8768, 8769].map((n) => 'http://127.0.0.1:' + n).filter((b) => b !== LOCAL_API)];
+  const local = await any(ports.map((b) => ask(b, 2500)));
+  if (local) {
+    API = local;
+    if (local !== LOCAL_API) localStorage.setItem('stemrush.pc', local.replace('http://', ''));
+    return true;
   }
+  if (PLACE.where === 'auto') {   // nothing running here and nothing chosen: use the server computer
+    const server = await any([ask(PLACE.server, 10000)]);
+    if (server) { API = server; ON_SERVER = true; return true; }
+  }
+  pcProblem = pcProblem || 'wait';
   return false;
 }
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
@@ -257,7 +268,7 @@ async function req(url, opts = {}) {
   return r.json();
 }
 const api = {
-  get: (u) => req(u),
+  get: (u, ms) => req(u, ms ? { signal: timeout(ms) } : {}),
   post: (u, body) => req(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   upload: (u, file) => req(u, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }),
   del: (u) => req(u, { method: 'DELETE' }),
@@ -316,7 +327,7 @@ let serverStatus = null;
 async function loadEngine() {
   const b = $('#engine-badge');
   try {
-    const s = await api.get(API + '/api/status');
+    const s = await api.get(API + '/api/status', 15000);
     serverStatus = s;
     if (s.demucs.available) {
       b.textContent = `${ON_SERVER ? '서버' : '스템 분리'} ${s.demucs.device === 'cuda' ? 'GPU' : 'CPU'}`;
@@ -334,20 +345,20 @@ async function loadEngine() {
 
 async function loadLibrary(selectId) {
   let offline = false;
-  try { songs = await api.get(API + '/api/songs'); } catch (e) { songs = []; offline = true; }
+  try { songs = await api.get(API + '/api/songs', 20000); } catch (e) { songs = []; offline = true; }
   const lib = $('#library');
   $('#lib-count').textContent = songs.length ? `${songs.length}곡` : '';
-  if (offline && ON_SERVER) {
-    lib.innerHTML = `<div class="empty-lib">서버 컴퓨터에 연결하지 못했어요. ${pcProblem === 'code' ? '접속 코드가 맞지 않거나 서버가 닫혀 있어요.' : ''}<br>
-      1. 서버 컴퓨터에서 STEMRUSH가 켜져 있고, 설정의 <b>다른 컴퓨터에 열기</b>가 켜져 있는지 확인해 주세요.<br>
-      2. 서버 주소는 그걸 켤 때마다 바뀌어요. 새 링크를 받아서 열거나 <a href="#" data-open-settings>설정</a>에 붙여 넣어 주세요.<br>
+  if (offline && (ON_SERVER || PLACE.where === 'server')) {
+    lib.innerHTML = `<div class="empty-lib">서버 컴퓨터에 연결하지 못했어요. ${pcProblem === 'code' ? '서버가 닫혀 있거나 접속 코드가 맞지 않아요.' : '서버 컴퓨터가 꺼져 있을 수 있어요.'}<br>
+      조금 뒤에 이 페이지를 새로 고쳐 보세요. 링크로 받은 서버라면, 그 주소는 공유를 켤 때마다 바뀌니 새 링크를 받아 주세요.<br>
       이 컴퓨터에서 직접 만들려면 <a href="#" data-open-settings>설정</a>에서 <b>이 컴퓨터</b>를 고르세요.</div>`;
   } else if (offline && ON_WEB) {
     lib.innerHTML = `<div class="empty-lib">이 컴퓨터의 STEMRUSH 프로그램에 연결하지 못했어요. 곡 검색, 스템 분리, 채보 만들기는 그 프로그램이 해요.<br>
+      주소창 왼쪽에 <b>로컬 네트워크 접근</b>을 묻는 창이 떠 있으면 <b>허용</b>을 눌러 주세요.<br>
       1. STEMRUSH를 켜 주세요. 아직 없다면 <a href="download/STEMRUSH-Setup.exe" download>설치 파일 받기</a> (Windows, 설치하면 바로 켜져요)<br>
       2. 브라우저가 로컬 네트워크의 기기에 접근해도 되는지 물으면 <b>허용</b>을 눌러 주세요.<br>
       3. 이 페이지를 새로 고쳐 주세요. (Chrome이나 Edge에서 열어 주세요)<br>
-      설치하지 않고 하려면, STEMRUSH가 켜진 다른 컴퓨터를 <a href="#" data-open-settings>서버로 연결</a>하세요. 그 컴퓨터의 GPU로 곡을 만들어요.</div>`;
+      설치하지 않고 하려면 <a href="#" data-use-server>서버 컴퓨터로 하기</a>를 누르세요. 서버 컴퓨터의 GPU로 곡을 만들어요.</div>`;
   } else if (!songs.length) {
     lib.innerHTML = '<div class="empty-lib">아직 곡이 없어요. 위에서 곡을 찾거나 유튜브 링크를 붙여 넣으면 여기에 쌓여요.</div>';
   } else {
@@ -904,38 +915,38 @@ addEventListener('keydown', (e) => { KeyBind.key(e); }, true);
 
 const Where = {
   timer: 0,
-  pending: '',
   fill() {
     $('#where').classList.toggle('hidden', !ON_WEB);
-    const where = this.pending || PLACE.where;
+    const where = ON_SERVER ? 'server' : 'local';
     $$('#set-where button').forEach((b) => b.classList.toggle('on', b.dataset.v === where));
     $('#where-server').classList.toggle('hidden', where !== 'server');
-    $('#set-server').value = PLACE.server;
-    // this computer's own program, reached: it can be opened to other computers
-    const host = where === 'local' && PLACE.where === 'local' && serverStatus && !serverStatus.guest;
+    $('#set-server').value = ON_SERVER ? API : '';
+    // reached this computer's own program: it can be opened to other computers
+    const host = !ON_SERVER && serverStatus && !serverStatus.guest;
+    $('#where-public').classList.toggle('hidden', !host);
     $('#where-share').classList.toggle('hidden', !host);
     if (!host) $('#share-info').classList.add('hidden');
-    else this.poll();
+    else { this.poll(); api.get(API + '/api/public', 5000).then((i) => this.showPublic(i), () => $('#where-public').classList.add('hidden')); }
   },
   pick(v) {
-    if (v === 'local' && PLACE.where !== 'local') { localStorage.setItem('stemrush.where', 'local'); location.reload(); return; }
-    this.pending = v === PLACE.where ? '' : v;
-    this.fill();
-    if (v === 'server') $('#set-server').focus();
+    if (v === (ON_SERVER ? 'server' : 'local')) return;
+    if (v === 'server') localStorage.setItem('stemrush.server', PUBLIC_SERVER);
+    localStorage.setItem('stemrush.where', v);
+    location.reload();
   },
   async connect() {
     let v = $('#set-server').value.trim();
     try { const q = new URL(v).searchParams.get('pc'); if (q) v = q; } catch (_) { /* not a link: an address */ }
     v = v.replace(/\/+$/, '');
-    if (!/^https:\/\/[^/\s]+\/k\/[a-z0-9]+$/i.test(v)) { toast('서버 컴퓨터에서 받은 링크나 주소(https://…/k/접속코드)를 붙여 넣어 주세요', 4000); return; }
+    if (!/^https:\/\/[^/\s]+(\/k\/[a-z0-9]+)?$/i.test(v)) { toast('서버 링크나 주소(https://…)를 붙여 넣어 주세요', 4000); return; }
     const btn = $('#btn-server-go');
     btn.disabled = true; btn.textContent = '확인 중';
     try {
-      const r = await fetch(v + '/api/version', { signal: AbortSignal.timeout(10000) });
-      if (r.status === 403) throw new Error('접속 코드가 맞지 않거나 서버가 닫혀 있어요');
+      const r = await fetch(v + '/api/version', { signal: timeout(10000) });
+      if (r.status === 403) throw new Error('서버가 닫혀 있거나 접속 코드가 맞지 않아요');
       if (!r.ok) throw new Error('서버 컴퓨터가 응답하지 않아요');
     } catch (e) {
-      toast(e instanceof TypeError || e.name === 'TimeoutError' ? '서버 컴퓨터에 연결하지 못했어요. 주소를 확인해 주세요' : e.message, 4000);
+      toast(e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError' ? '서버 컴퓨터에 연결하지 못했어요. 주소를 확인해 주세요' : e.message, 4000);
       btn.disabled = false; btn.textContent = '연결';
       return;
     }
@@ -943,8 +954,15 @@ const Where = {
     localStorage.setItem('stemrush.where', 'server');
     location.reload();
   },
+  showPublic(i) {
+    $$('#set-public button').forEach((b) => b.classList.toggle('on', b.dataset.v === (i.on ? '1' : '0')));
+    if (i.msg) toast(i.msg, 4000);
+  },
+  async setPublic(on) {
+    try { this.showPublic(await api.post(API + '/api/public', { on })); } catch (e) { toast(e.message); }
+  },
   async poll() {
-    try { this.show(await api.get(API + '/api/share')); } catch (e) { $('#where-share').classList.add('hidden'); }
+    try { this.show(await api.get(API + '/api/share', 5000)); } catch (e) { $('#where-share').classList.add('hidden'); }
   },
   async set(on) {
     try { this.show(await api.post(API + '/api/share', { on })); } catch (e) { toast(e.message); }
@@ -967,15 +985,17 @@ const Where = {
     clearTimeout(this.timer);
     if (i.state === 'starting' && !$('#settings').classList.contains('hidden')) this.timer = setTimeout(() => this.poll(), 1000);
   },
-  stop() { clearTimeout(this.timer); this.pending = ''; },
+  stop() { clearTimeout(this.timer); },
 };
+$$('#set-public button').forEach((b) => b.addEventListener('click', () => Where.setPublic(b.dataset.v === '1')));
 $$('#set-where button').forEach((b) => b.addEventListener('click', () => Where.pick(b.dataset.v)));
 $$('#set-share button').forEach((b) => b.addEventListener('click', () => Where.set(b.dataset.v === '1')));
 $('#btn-server-go').addEventListener('click', () => Where.connect());
 $('#set-server').addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); Where.connect(); } });
 document.addEventListener('click', (e) => {
   const a = e.target.closest('[data-open-settings]');
-  if (a) { e.preventDefault(); $('#btn-settings').click(); if (PLACE.where === 'local') Where.pick('server'); }
+  if (a) { e.preventDefault(); $('#btn-settings').click(); }
+  if (e.target.closest('[data-use-server]')) { e.preventDefault(); Where.pick('server'); }
 });
 
 let vocalsAtOpen = S.vocals;
@@ -3557,4 +3577,4 @@ const LiquidGlass = {
 
 /* ------------------------------------------------------------------ boot */
 LiquidGlass.init();
-findPc().then(() => { loadEngine(); loadLibrary(); });
+findPc().catch(() => false).then(() => { loadEngine(); loadLibrary(); });

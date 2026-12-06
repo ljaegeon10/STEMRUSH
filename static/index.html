@@ -157,9 +157,11 @@
     <div class="set-group where hidden" id="where">
       <div class="set-row"><label>곡 만드는 컴퓨터 <small>유튜브 검색, 스템 분리(GPU), 채보 만들기를 어느 컴퓨터가 할지 골라요</small></label>
         <div class="seg" id="set-where"><button data-v="local">이 컴퓨터</button><button data-v="server">서버 컴퓨터</button></div></div>
-      <div class="set-row where-server hidden" id="where-server"><label for="set-server">서버 주소 <small>서버 컴퓨터에서 받은 링크나 주소를 붙여 넣어요</small></label>
+      <div class="set-row where-server hidden" id="where-server"><label for="set-server">서버 주소 <small>다른 서버를 쓰려면 받은 링크나 주소를 붙여 넣어요</small></label>
         <input id="set-server" type="url" placeholder="https://….trycloudflare.com/k/…" autocomplete="off" spellcheck="false"><button type="button" id="btn-server-go">연결</button></div>
-      <div class="set-row hidden" id="where-share"><label>다른 컴퓨터에 열기 <small>이 컴퓨터를 서버로 써요. 링크를 받은 컴퓨터의 곡도 이 컴퓨터가 만들어요</small></label>
+      <div class="set-row hidden" id="where-public"><label>서버 컴퓨터로 열기 <small>이 페이지에서 서버 컴퓨터를 고른 누구나 이 컴퓨터로 곡을 만들어요 (Tailscale Funnel 8443)</small></label>
+        <div class="seg" id="set-public"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
+      <div class="set-row hidden" id="where-share"><label>링크로 열기 <small>링크를 받은 컴퓨터만 이 컴퓨터로 곡을 만들어요. 켤 때마다 링크가 바뀌어요</small></label>
         <div class="seg" id="set-share"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
       <div id="share-info" class="share-info hidden"></div>
     </div>

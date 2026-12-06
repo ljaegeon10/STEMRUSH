@@ -156,6 +156,18 @@ def ensure_cover(d: Path) -> bool:
     return False
 
 
+GUEST_JOBS = 3
+
+
+def guest_room(req: Request) -> bool:
+    """mark a job a guest starts; refuse when guests already have GUEST_JOBS songs in the making"""
+    if not is_guest(req):
+        return False
+    if sum(1 for j in list(jobs.values()) if j.get("guest") and j["status"] in ("queued", "running")) >= GUEST_JOBS:
+        raise HTTPException(429, "서버 컴퓨터가 다른 사람 곡을 만드는 중이에요. 조금 뒤에 다시 해 주세요.")
+    return True
+
+
 def new_job(kind: str, **kw) -> dict:
     jid = uuid.uuid4().hex[:12]
     job = {"id": jid, "kind": kind, "status": "queued", "stage": None, "progress": 0.0,
@@ -499,23 +511,74 @@ class GuestGate:
         await self.inner(scope, receive, send)
 
 
+class PublicGate:
+    """Public server: anyone may come in, as a guest, while it is on. Tailscale Funnel brings
+    https://<this pc>.ts.net:8443 to this port. Guests can't delete anything and only GUEST_JOBS
+    of their songs are made at a time."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket"):
+            return await self.inner(scope, receive, send)
+        if not PUBLIC["on"]:
+            resp = PlainTextResponse("STEMRUSH: 이 서버는 지금 닫혀 있어요.", 403,
+                                     headers={"Access-Control-Allow-Origin": "*"})
+            return await resp(scope, receive, send)
+        await self.inner(dict(scope, stemrush_guest=True), receive, send)
+
+
+PUBLIC_FILE = ROOT / "data" / "public.json"
+PUBLIC = {"on": False, "port": int(os.environ.get("STEMRUSH_PUBLIC_PORT", "8775")), "listening": False}
+
+
+def listen(gate, port: int) -> bool:
+    """another local port into the same game API, behind a gate"""
+    server = uvicorn.Server(uvicorn.Config(gate, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(50):
+        if server.started:
+            return True
+        time.sleep(0.1)
+    return bool(server.started)
+
+
+def set_public(on: bool) -> dict:
+    if on and not PUBLIC["listening"]:
+        PUBLIC["listening"] = listen(PublicGate(app), PUBLIC["port"])
+    PUBLIC["on"] = bool(on and PUBLIC["listening"])
+    write_json(PUBLIC_FILE, {"on": bool(on)})
+    return {"on": PUBLIC["on"], "port": PUBLIC["port"],
+            "msg": "" if PUBLIC["on"] or not on else f"{PUBLIC['port']}번 포트를 열지 못했어요."}
+
+
+@app.get("/api/public")
+def public_get(request: Request):
+    if not is_local(request):
+        raise HTTPException(403, "서버 컴퓨터에서만 볼 수 있어요.")
+    return {"on": PUBLIC["on"], "port": PUBLIC["port"], "msg": ""}
+
+
+@app.post("/api/public")
+async def public_set(request: Request):
+    if not is_local(request):
+        raise HTTPException(403, "서버 컴퓨터에서만 바꿀 수 있어요.")
+    on = bool((await request.json()).get("on"))
+    return await run_in_threadpool(set_public, on)
+
+
 _guest = {"port": 0}
 
 
 def guest_port() -> int:
-    """a second local port for guests only (started the first time sharing is turned on)"""
+    """a second local port for guests with a share link (started the first time sharing is turned on)"""
     if not _guest["port"]:
         import socket
         with socket.socket() as so:
             so.bind(("127.0.0.1", 0))
             port = so.getsockname()[1]
-        server = uvicorn.Server(uvicorn.Config(GuestGate(app), host="127.0.0.1", port=port,
-                                               log_level="warning", lifespan="off"))
-        threading.Thread(target=server.run, daemon=True).start()
-        for _ in range(50):
-            if server.started:
-                break
-            time.sleep(0.1)
+        listen(GuestGate(app), port)
         _guest["port"] = port
     return _guest["port"]
 
@@ -574,12 +637,13 @@ async def analyze_url(req: Request):
     url = (body.get("url") or "").strip()
     if not re.match(r"^https?://", url):
         raise HTTPException(400, "유튜브 링크(https://…)를 넣어 주세요.")
-    job = new_job("youtube", url=url)
+    job = new_job("youtube", url=url, guest=guest_room(req))
     return {"job_id": job["id"]}
 
 
 @app.post("/api/upload")
 async def upload(req: Request, name: str = "audio"):
+    guest = guest_room(req)
     data = await req.body()
     if len(data) < 1000:
         raise HTTPException(400, "파일이 비어 있어요.")
@@ -594,7 +658,7 @@ async def upload(req: Request, name: str = "audio"):
         job.update(status="done", song_id=sid, progress=1.0, message="이미 분석된 곡이에요!")
         return {"job_id": job["id"]}
     if is_stale(d):
-        job = new_job("reanalyze", song_id_hint=sid, title=title)
+        job = new_job("reanalyze", song_id_hint=sid, title=title, guest=guest)
         return {"job_id": job["id"]}
     d.mkdir(parents=True, exist_ok=True)
     ext = re.sub(r"[^a-z0-9]", "", Path(name).suffix.lower())[:5] or "bin"
@@ -602,7 +666,7 @@ async def upload(req: Request, name: str = "audio"):
     src.write_bytes(data)
     write_json(d / "meta.json.partial", {"id": sid, "title": title, "artist": "로컬 파일", "duration": 0,
                                          "url": "", "source": "upload", "created": time.time()})
-    job = new_job("upload", title=title, src=str(src), song_id_hint=sid)
+    job = new_job("upload", title=title, src=str(src), song_id_hint=sid, guest=guest)
     return {"job_id": job["id"]}
 
 
@@ -634,14 +698,14 @@ def songs():
 
 
 @app.post("/api/songs/{sid}/reanalyze")
-def reanalyze(sid: str):
+def reanalyze(sid: str, request: Request):
     d = song_dir(sid)
     if not (d / "audio.flac").exists() or not (d / "meta.json").exists():
         raise HTTPException(404, "원본 오디오가 없어요.")
     busy = [j for j in jobs.values() if j.get("song_id_hint") == sid and j["status"] in ("queued", "running")]
     if busy:
         return {"job_id": busy[0]["id"]}
-    job = new_job("reanalyze", song_id_hint=sid, title=read_json(d / "meta.json").get("title"))
+    job = new_job("reanalyze", song_id_hint=sid, title=read_json(d / "meta.json").get("title"), guest=guest_room(request))
     return {"job_id": job["id"]}
 
 
@@ -726,7 +790,7 @@ async def osu_import(sid: str, req: Request):
         set_id = int(body.get("set_id"))
     except (TypeError, ValueError):
         raise HTTPException(400, "set_id")  # noqa: B904
-    job = new_job("osu", song_id_hint=sid, set_id=set_id, title=str(body.get("title") or f"osu! #{set_id}")[:120],
+    job = new_job("osu", song_id_hint=sid, set_id=set_id, guest=guest_room(req), title=str(body.get("title") or f"osu! #{set_id}")[:120],
                   stars=body.get("stars") or {}, beatmap_ids=body.get("beatmap_ids") or [],
                   stage_names=OSU_STAGES, weights=OSU_WEIGHTS, stages={k: 0.0 for k, _ in OSU_STAGES})
     return {"job_id": job["id"]}
@@ -904,6 +968,11 @@ def main():
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     import atexit
     atexit.register(SHARE.stop)
+    try:
+        if read_json(PUBLIC_FILE).get("on"):   # public server stays on across restarts
+            threading.Timer(1.5, lambda: set_public(True)).start()
+    except Exception:  # noqa: BLE001
+        pass
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
 
 
