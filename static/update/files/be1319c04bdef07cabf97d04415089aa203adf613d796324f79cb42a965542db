@@ -592,7 +592,7 @@ def chart_nps(notes) -> float:
 def tier_stats(sid: str, keys: int, vocals: bool = True) -> dict:
     """level, note count and density of this song's own four difficulties"""
     out = {}
-    for diff in chartgen.DIFF_ORDER:
+    for diff in chartgen.TIER_ORDER:
         c = get_chart(sid, keys, diff, vocals)
         out[diff] = {"level": c["meta"]["level"], "notes": c["meta"]["notes"], "nps": chart_nps(c["notes"])}
     return out
@@ -604,10 +604,10 @@ def match_tier(stats: dict, nps: float, level: int | None = None) -> tuple[str, 
     def dist(st):
         d = 6.0 * abs(math.log(max(nps, 1e-3) / max(st["nps"], 1e-3)))
         return d + (abs(level - st["level"]) if level is not None else 0.0)
-    tier = min(chartgen.DIFF_ORDER, key=lambda df: dist(stats[df]))
-    lo, hi = stats[chartgen.DIFF_ORDER[0]], stats[chartgen.DIFF_ORDER[-1]]
-    rel = ("harder" if tier == chartgen.DIFF_ORDER[-1] and nps > hi["nps"] * 1.25
-           else "easier" if tier == chartgen.DIFF_ORDER[0] and nps < lo["nps"] * 0.75 else "similar")
+    tier = min(chartgen.TIER_ORDER, key=lambda df: dist(stats[df]))
+    lo, hi = stats[chartgen.TIER_ORDER[0]], stats[chartgen.TIER_ORDER[-1]]
+    rel = ("harder" if tier == chartgen.TIER_ORDER[-1] and nps > hi["nps"] * 1.25
+           else "easier" if tier == chartgen.TIER_ORDER[0] and nps < lo["nps"] * 0.75 else "similar")
     return tier, rel
 
 
@@ -1452,7 +1452,7 @@ def analysis_of(obj: dict) -> tuple[str, dict]:
 
 def gen_tier_stats(h: str, an: dict, seed: str, keys: int, vocals: bool) -> dict:
     out = {}
-    for diff in chartgen.DIFF_ORDER:
+    for diff in chartgen.TIER_ORDER:
         c = gen_chart(h, an, seed, keys, diff, vocals)
         out[diff] = {"level": c["meta"]["level"], "notes": c["meta"]["notes"], "nps": chart_nps(c["notes"])}
     return out
