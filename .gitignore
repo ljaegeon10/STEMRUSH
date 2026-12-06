@@ -1,0 +1,12 @@
+# songs, charts, skins and records made on this PC (YouTube audio must not be published)
+data/
+# builds
+build/*
+!build/stemrush.ico
+dist/
+dist*/
+*.zip
+game/
+__pycache__/
+*.pyc
+*.log

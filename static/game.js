@@ -1,0 +1,3477 @@
+'use strict';
+/* STEMRUSH — client: library UI, audio clock, gameplay, effects, results. */
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, t) => a + (b - a) * t;
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/* The page can be opened from the PC program itself (http://127.0.0.1:8765) or from the web
+   (github.io). On the web it talks to the STEMRUSH program running on this PC, which does all the
+   work: songs, stems, charts. ?pc=127.0.0.1:8765 picks another address (kept for next time). */
+const API = (() => {
+  const q = new URLSearchParams(location.search).get('pc');
+  if (q) localStorage.setItem('stemrush.pc', q.replace(/\/+$/, ''));
+  if (location.pathname.startsWith('/static/')) return '';   // opened from the program itself (PC or phone)
+  const pc = localStorage.getItem('stemrush.pc') || '127.0.0.1:8765';
+  return /^https?:\/\//.test(pc) ? pc : 'http://' + pc;
+})();
+const ON_WEB = API !== '';
+const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+/* ------------------------------------------------------------------ settings */
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
+const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
+// the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
+// without it), so it starts off, once, also for settings saved while it was on by default
+if (!S.mvOffOnce) { S.mv = 0; S.mvOffOnce = 1; saveSettings(); }
+const BEST = JSON.parse(localStorage.getItem('stemrush.best') || '{}');
+const saveBest = () => localStorage.setItem('stemrush.best', JSON.stringify(BEST));
+
+const DEFAULT_KEYS = {
+  4: ['KeyD', 'KeyF', 'KeyJ', 'KeyK'],
+  5: ['KeyD', 'KeyF', 'Space', 'KeyJ', 'KeyK'],
+  6: ['KeyS', 'KeyD', 'KeyF', 'KeyJ', 'KeyK', 'KeyL'],
+  7: ['KeyS', 'KeyD', 'KeyF', 'Space', 'KeyJ', 'KeyK', 'KeyL'],
+};
+// S.keymaps holds the modes you changed; a mode never changed (or broken) uses the default
+const keymap = (K) => { const m = S.keymaps && S.keymaps[K]; return Array.isArray(m) && m.length === K && new Set(m).size === K ? m : DEFAULT_KEYS[K]; };
+const KEYMAPS = new Proxy({}, { get: (_, K) => keymap(+K) });
+const KEY_NAMES = { Space: 'Space', Semicolon: ';', Quote: "'", Comma: ',', Period: '.', Slash: '/', Backslash: '\\', BracketLeft: '[', BracketRight: ']',
+  Minus: '-', Equal: '=', Backquote: '`', ShiftLeft: 'L Shift', ShiftRight: 'R Shift', ControlLeft: 'L Ctrl', ControlRight: 'R Ctrl', AltLeft: 'L Alt', AltRight: 'R Alt',
+  ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', CapsLock: 'Caps', Backspace: 'Back', IntlBackslash: '\\', Lang1: '한/영', Lang2: '한자' };
+const keyName = (c) => KEY_NAMES[c] || c.replace(/^Key|^Digit/, '').replace(/^Numpad/, 'Num ');
+const keyLabel = (c) => (c === 'Space' ? '␣' : keyName(c));
+const FF = '"Pretendard Variable",Pretendard,-apple-system,"Apple SD Gothic Neo","Malgun Gothic",sans-serif';
+const SRC = {
+  k: { hi: '#c9efff', mid: '#64d2ff', lo: '#1f7fb0', name: '킥' },
+  s: { hi: '#ffc4d1', mid: '#ff375f', lo: '#a3163a', name: '스네어' },
+  h: { hi: '#ecd3fb', mid: '#bf5af2', lo: '#6b2a96', name: '하이햇' },
+  b: { hi: '#ffe0b0', mid: '#ff9f0a', lo: '#a65e00', name: '베이스' },
+  c: { hi: '#ffffff', mid: '#e5e5ea', lo: '#8e8e93', name: '심벌' },
+  g: { hi: '#c8f5d4', mid: '#30d158', lo: '#13803a', name: '기타', mel: true },
+  p: { hi: '#fffaf0', mid: '#ffe3a3', lo: '#b08a4e', name: '피아노', mel: true },
+  o: { hi: '#d6d5ff', mid: '#7d7aff', lo: '#3634a3', name: '신스', mel: true },
+  v: { hi: '#ffd5d2', mid: '#ff6961', lo: '#a8302a', name: '보컬', mel: true },
+  x: { hi: '#f2f2f7', mid: '#aeaeb2', lo: '#58585e', name: '그 외' },
+};
+const STEM_SRC = { guitar: 'g', piano: 'p', other: 'o', vocals: 'v' };
+const STEM_KO = { guitar: '기타', piano: '피아노', other: '신스와 그 밖의 악기', vocals: '보컬' };
+const LEGEND = ['k', 's', 'h', 'b', 'g', 'p', 'o', 'v', 'x'];
+let TOUCH = matchMedia('(pointer: coarse)').matches;
+addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') TOUCH = true; }, true);
+
+// "Song (Official MV) [가사/해석]" -> "Song"
+function cleanTitle(t) {
+  const junk = /(official|music\s*video|m\/?v|lyrics?|audio|visuali[sz]er|가사|자막|해석|발음|\bhd\b|\b4k\b)/i;
+  let s = (t || '').replace(/[\[【「][^\]】」]*[\]】」]/g, (m) => (junk.test(m) ? ' ' : m))
+    .replace(/[(（][^)）]*[)）]/g, (m) => (junk.test(m) ? ' ' : m));
+  s = s.replace(/\s{2,}/g, ' ').trim();
+  return s || t || '';
+}
+const songTitle = (s) => cleanTitle(s.track || s.title);
+const songArtist = (s) => s.music_artist || s.artist || '';
+
+// generated disc art when a song has no picture at all
+function coverFallback(song, size = 256) {
+  const c = document.createElement('canvas');
+  c.width = c.height = size;
+  const g = c.getContext('2d');
+  let h = 7;
+  for (const ch of song.title || '?') h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const h1 = h % 360, h2 = (h1 + 60 + ((h >> 9) % 100)) % 360;
+  const lg = g.createLinearGradient(0, 0, size, size);
+  lg.addColorStop(0, `hsl(${h1},70%,58%)`); lg.addColorStop(1, `hsl(${h2},65%,30%)`);
+  g.fillStyle = lg; g.fillRect(0, 0, size, size);
+  const rg = g.createRadialGradient(size * 0.3, size * 0.2, 0, size * 0.3, size * 0.2, size * 0.8);
+  rg.addColorStop(0, 'rgba(255,255,255,0.35)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = rg; g.fillRect(0, 0, size, size);
+  g.globalAlpha = 0.92; g.fillStyle = '#fff';
+  g.font = `800 ${Math.round(size * 0.3)}px ${FF}`;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(cleanTitle(song.title || '?').trim().slice(0, 1).toUpperCase(), size / 2, size * 0.32);
+  return c;
+}
+const coverVer = {};
+const coverUrl = (s) => (s.has_cover ? `${API}/api/songs/${s.id}/cover?v=${coverVer[s.id] || 0}` : coverFallback(s).toDataURL());
+async function loadCover(song) {
+  if (song.has_cover) {
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.src = coverUrl(song);
+    try { await img.decode(); if (img.naturalWidth) return img; } catch (_) { /* fall through */ }
+  }
+  return coverFallback(song, 512);
+}
+function discImg(img, song) {
+  img.onerror = () => { img.onerror = null; img.src = coverFallback(song).toDataURL(); };
+  img.src = coverUrl(song);
+}
+const DIFF_NAMES = { easy: 'Easy', normal: 'Normal', hard: 'Hard', extreme: 'Extreme' };
+const DIFF_COLORS = { easy: '#30d158', normal: '#64d2ff', hard: '#ff9f0a', extreme: '#ff375f' };
+// charts made by people (osu!mania) are 'osu:<beatmap id>'; their name comes with the chart
+const isImport = (d) => String(d).startsWith('osu:');
+const diffName = (d, meta) => (isImport(d) ? (meta && meta.diff_name) || 'osu!mania' : DIFF_NAMES[d] || String(d));
+const diffColor = (d) => (isImport(d) ? '#da8fff' : DIFF_COLORS[d] || '#ffffff');
+
+/* charts made by people sit next to the song's own difficulty with the closest level and note
+   density (the server works that out). Per song, key mode and difficulty you choose which one
+   the play button plays: the generated chart or one of the linked imports. */
+const pickKey = (sid, keys, tier) => `${sid}|${keys}|${tier}`;
+const linkedImports = (imps, tier, keys = S.keys) => (imps || []).filter((r) => r.tier === tier && r.keys === keys);
+function pickedImport(sid, imps, tier = S.diff) {
+  const id = S.picks[pickKey(sid, S.keys, tier)];
+  return id ? linkedImports(imps, tier).find((r) => String(r.id) === String(id)) || null : null;
+}
+const tierText = (r) => (r.tier_rel === 'harder' ? `${DIFF_NAMES[r.tier]}보다 어려움`
+  : r.tier_rel === 'easier' ? `${DIFF_NAMES[r.tier]}보다 쉬움` : `${DIFF_NAMES[r.tier]}급`);
+async function linkImported(sid, ids) {
+  let imps;
+  try { imps = await api.get(`${API}/api/songs/${sid}/imports?vocals=${S.vocals}`); } catch (_) { return; }
+  const want = new Set(ids.map(String));
+  const fresh = imps.filter((r) => want.has(String(r.id)) && r.tier);
+  if (!fresh.length) return;
+  for (const r of fresh) S.picks[pickKey(sid, r.keys, r.tier)] = String(r.id);
+  const here = fresh.filter((r) => r.keys === S.keys);
+  const show = here.find((r) => r.tier === S.diff) || here[0] || fresh[0];
+  const keyNote = show.keys !== S.keys ? `${show.keys}K ` : '';
+  S.keys = show.keys; S.diff = show.tier;
+  saveSettings();
+  if (selected && selected.id === sid) selectSong(sid);
+  toast(fresh.length === 1 ? `"${show.version}" 채보를 ${keyNote}${DIFF_NAMES[show.tier]} 난이도에 연결했어요`
+    : `가져온 채보 ${fresh.length}개를 레벨과 노트 수가 비슷한 난이도에 연결했어요`, 3500);
+}
+const icon = (id) => `<svg class="ic" aria-hidden="true"><use href="#i-${id}"/></svg>`;
+const PAT_KO = { stairs: '계단', roll: '롤', trill: '트릴', spread: '펼치기', gather: '모으기', zigzag: '지그재그', cross: '교차', jack: '연타', jumptrill: '점프트릴', hold: '롱잡고 치기', chord: '동시치기', melody: '멜로디' };
+
+const JUDGES = [
+  { id: 'perfect', name: 'PERFECT', win: 0.042, val: 1.0, color: '#64d2ff' },
+  { id: 'great', name: 'GREAT', win: 0.085, val: 0.7, color: '#30d158' },
+  { id: 'good', name: 'GOOD', win: 0.13, val: 0.35, color: '#ffd60a' },
+];
+const MISS = { id: 'miss', name: 'MISS', val: 0, color: '#ff453a' };
+const EARLY_MISS = 0.16;
+const LEAD_IN = 2.6;
+const OFFSET_LIMIT = 300; // ms; Bluetooth headphones can need 150-250 ms
+const fmtMs = (x) => `${x > 0 ? '+' : ''}${Math.round(x)}ms`;
+
+/* ------------------------------------------------------------------ cover colour + wallpaper
+   The UI tint is the liveliest colour of the selected cover, kept bright enough
+   to read on dark glass. */
+const DEFAULT_TINT = [10, 132, 255];
+function pickTint(img) {
+  const n = 28, c = document.createElement('canvas');
+  c.width = c.height = n;
+  const g = c.getContext('2d', { willReadFrequently: true });
+  let d;
+  try { g.drawImage(img, 0, 0, n, n); d = g.getImageData(0, 0, n, n).data; } catch (_) { return null; }
+  const bins = Array.from({ length: 18 }, () => ({ w: 0, r: 0, g: 0, b: 0 }));
+  for (let i = 0; i < d.length; i += 4) {
+    const r = d[i] / 255, gg = d[i + 1] / 255, b = d[i + 2] / 255;
+    const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b), ch = mx - mn;
+    const sat = mx ? ch / mx : 0;
+    if (mx < 0.22 || sat < 0.28) continue;
+    let h = mx === r ? ((gg - b) / ch) % 6 : mx === gg ? (b - r) / ch + 2 : (r - gg) / ch + 4;
+    h = (h * 60 + 360) % 360;
+    const bin = bins[Math.floor(h / 20)], w = sat * sat * mx;
+    bin.w += w; bin.r += r * w; bin.g += gg * w; bin.b += b * w;
+  }
+  const best = bins.reduce((a, x) => (x.w > a.w ? x : a));
+  if (best.w < 0.4) return null;
+  let r = best.r / best.w, gg = best.g / best.w, b = best.b / best.w;
+  // to HSL, clamp lightness / saturation, back to RGB
+  const mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+  let h = 0, sl = 0, l = (mx + mn) / 2;
+  if (mx !== mn) {
+    const ch = mx - mn;
+    sl = ch / (1 - Math.abs(2 * l - 1));
+    h = mx === r ? ((gg - b) / ch) % 6 : mx === gg ? (b - r) / ch + 2 : (r - gg) / ch + 4;
+  }
+  h = (h * 60 + 360) % 360; sl = clamp(sl, 0.55, 0.9); l = clamp(l, 0.56, 0.66);
+  const k = (n2) => (n2 + h / 30) % 12, a = sl * Math.min(l, 1 - l);
+  const f = (n2) => l - a * Math.max(-1, Math.min(k(n2) - 3, Math.min(9 - k(n2), 1)));
+  return [f(0), f(8), f(4)].map((v) => Math.round(v * 255));
+}
+function applyTint(rgb) {
+  const c = rgb || DEFAULT_TINT;
+  const lum = (0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]) / 255;
+  document.documentElement.style.setProperty('--tint-rgb', c.join(','));
+  document.documentElement.style.setProperty('--on-tint', lum > 0.62 ? '#1c1c1e' : '#ffffff');
+}
+const Wall = {
+  els: [...document.querySelectorAll('#wall i')], cur: 0, key: null,
+  set(song) {
+    const url = song ? coverUrl(song) : null;
+    if (url === this.key) return;
+    this.key = url;
+    if (!url) { this.els.forEach((e) => e.classList.remove('on')); applyTint(null); return; }
+    const img = new Image(); img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (this.key !== url) return;
+      this.cur ^= 1;
+      const el = this.els[this.cur];
+      el.style.backgroundImage = `url("${url}")`;
+      el.classList.add('on');
+      this.els[this.cur ^ 1].classList.remove('on');
+      applyTint(pickTint(img));
+    };
+    img.onerror = () => { if (song.has_cover) { song.has_cover = false; this.key = null; this.set(song); } };
+    img.src = url;
+  },
+};
+
+/* ------------------------------------------------------------------ api */
+async function req(url, opts = {}) {
+  const r = await fetch(url, opts);
+  if (!r.ok) {
+    let msg = r.statusText;
+    try { msg = (await r.json()).detail || msg; } catch (_) { /* empty */ }
+    throw new Error(msg);
+  }
+  return r.json();
+}
+const api = {
+  get: (u) => req(u),
+  post: (u, body) => req(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+  upload: (u, file) => req(u, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }),
+  del: (u) => req(u, { method: 'DELETE' }),
+};
+
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove('show'), ms);
+}
+
+function show(screen) {
+  $$('.screen').forEach((s) => s.classList.toggle('active', s.id === screen));
+  if (screen === 'home') setTimeout(() => Version.maybeReload(), 1500);
+}
+
+/* ------------------------------------------------------------------ updates
+   An installed copy swaps in new files by itself (the launcher, see installer/Updater.cs). The page
+   notices the new version and reloads, but only while it sits on the song list with nothing open,
+   typed or being made, never in the middle of a song. */
+const Version = {
+  seq: null, pending: false,
+  async check() {
+    let v;
+    try { v = await api.get(API + '/api/version'); } catch (_) { return; }
+    if (this.seq == null) this.seq = v.seq;
+    else if (v.seq !== this.seq) this.pending = true;
+    this.maybeReload();
+  },
+  idle() {
+    const open = ['settings', 'osu-modal', 'mobile-modal'].some((id) => { const el = document.getElementById(id); return el && !el.classList.contains('hidden'); });
+    const typing = document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+    return $('#home').classList.contains('active') && !open && !typing
+      && !$('#jobs').children.length && $('#yt-results').classList.contains('hidden');
+  },
+  maybeReload() {
+    if (!this.pending || !this.idle()) return;
+    sessionStorage.setItem('stemrush.updated', '1');
+    location.reload();
+  },
+};
+setInterval(() => Version.check(), 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) Version.check(); });
+setTimeout(() => {
+  Version.check();
+  if (sessionStorage.getItem('stemrush.updated')) { sessionStorage.removeItem('stemrush.updated'); toast('새 버전으로 바꿨어요'); }
+}, 0);
+
+/* ------------------------------------------------------------------ home */
+let songs = [];
+let selected = null;
+let serverStatus = null;
+
+function openMobile() {
+  const lan = serverStatus && serverStatus.lan;
+  const body = $('#mobile-body');
+  const tips = `<ul>
+      <li>휴대폰에선 <b>레인을 터치</b>해서 쳐요. 여러 손가락 동시 터치, 밀어서 옆 레인 치기도 돼요.</li>
+      <li>휴대폰 스피커나 블루투스 이어폰은 소리가 늦게 나와요. 휴대폰에서 <b>싱크 보정</b>을 한 번 해 주세요. 설정은 기기마다 따로 저장돼요.</li>
+      <li>가로, 세로 모두 돼요. 화면을 크게 쓰려면 가로로 돌려 보세요.</li>
+    </ul>`;
+  if (lan && !lan.local) {
+    body.innerHTML = `<div class="ok-line">지금 휴대폰으로 접속 중이에요</div>${tips}`;
+  } else if (lan && lan.enabled && lan.urls.length) {
+    body.innerHTML = `<p class="muted">PC와 <b>같은 Wi-Fi</b>에 연결된 휴대폰 카메라로 찍어 주세요.</p>
+      <img class="qr" src="${API}/api/lan-qr.svg" alt="QR">
+      <div class="lan-url">${lan.urls.map(esc).join('<br>')}</div>
+      <ul><li>접속이 안 되면 Windows 방화벽 창에서 <b>개인 네트워크 허용</b>을 눌렀는지 확인해 주세요.</li>
+        <li>같은 Wi-Fi에 있는 사람은 누구나 이 주소로 들어올 수 있어요. 집 Wi-Fi에서만 켜 주세요. 곡 삭제는 PC에서만 돼요.</li></ul>${tips}`;
+  } else {
+    body.innerHTML = `<p>지금은 이 PC에서만 열려 있어요.</p>
+      <p class="muted">게임을 끄고 <code>run_mobile.bat</code> 으로 다시 켜면 같은 Wi-Fi의 휴대폰에서 접속할 수 있는 주소와 QR 코드가 여기 나와요.<br>처음 켤 때 Windows 방화벽 창이 뜨면 <b>개인 네트워크 허용</b>을 눌러 주세요.</p>${tips}`;
+  }
+  $('#mobile-modal').classList.remove('hidden');
+}
+$('#btn-mobile').addEventListener('click', openMobile);
+$('#btn-mobile-close').addEventListener('click', () => $('#mobile-modal').classList.add('hidden'));
+$('#mobile-modal').addEventListener('click', (e) => { if (e.target.id === 'mobile-modal') $('#mobile-modal').classList.add('hidden'); });
+
+async function loadEngine() {
+  const b = $('#engine-badge');
+  try {
+    const s = await api.get(API + '/api/status');
+    serverStatus = s;
+    if (s.demucs.available) {
+      b.textContent = `스템 분리 ${s.demucs.device === 'cuda' ? 'GPU' : 'CPU'}`;
+      b.title = `Demucs, ${s.demucs.device === 'cuda' ? s.demucs.device_name : 'CPU'}`;
+      b.className = 'badge ok';
+    } else {
+      b.textContent = '간이 분리 모드 (Demucs 없음)';
+      b.className = 'badge warn';
+    }
+  } catch (e) {
+    b.textContent = ON_WEB ? '내 PC 연결 안 됨' : '서버 연결 실패';
+    b.className = 'badge warn';
+  }
+}
+
+async function loadLibrary(selectId) {
+  let offline = false;
+  try { songs = await api.get(API + '/api/songs'); } catch (e) { songs = []; offline = true; }
+  const lib = $('#library');
+  $('#lib-count').textContent = songs.length ? `${songs.length}곡` : '';
+  if (offline && ON_WEB) {
+    lib.innerHTML = `<div class="empty-lib">이 PC의 STEMRUSH 프로그램에 연결하지 못했어요. 곡 분석과 채보는 모두 이 PC에서 해요.<br>
+      1. PC에서 STEMRUSH를 켜 주세요.<br>
+      2. 브라우저가 로컬 네트워크의 기기에 접근해도 되는지 물으면 <b>허용</b>을 눌러 주세요.<br>
+      3. 이 페이지를 새로 고쳐 주세요. (Chrome이나 Edge에서 열어 주세요)</div>`;
+  } else if (!songs.length) {
+    lib.innerHTML = '<div class="empty-lib">아직 곡이 없어요. 위에서 곡을 찾거나 유튜브 링크를 붙여 넣으면 여기에 쌓여요.</div>';
+  } else {
+    lib.innerHTML = songs.map((s) => `
+      <button class="card" data-id="${esc(s.id)}" title="${esc(s.title)}">
+        <div class="card-art"><img alt="" loading="lazy" draggable="false">${s.stale ? '<span class="card-stale">멜로디 분석 전</span>' : ''}<span class="card-meta">${Math.round(s.bpm || 0)} BPM</span></div>
+        <div class="card-title">${esc(songTitle(s))}</div>
+        <div class="card-sub">${esc(songArtist(s) || fmtTime(s.duration || 0))}</div>
+      </button>`).join('');
+    $$('.card', lib).forEach((c, i) => {
+      discImg($('img', c), songs[i]);
+      c.addEventListener('click', () => {
+        selectSong(c.dataset.id);
+        if (matchMedia('(max-width: 1100px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  }
+  const id = selectId || (selected && selected.id);
+  if (id && songs.find((s) => s.id === id)) selectSong(id);
+  else if (songs.length) selectSong(songs[0].id);
+  else { selected = null; renderDetailEmpty(); }
+}
+
+function renderDetailEmpty() {
+  Wall.set(null);
+  $('#detail').innerHTML = '<div class="detail-empty"><p>곡을 고르면 여기서 난이도를 정하고 바로 플레이할 수 있어요.</p></div>';
+}
+
+let detailState = { levels: null, imps: null };
+async function selectSong(id) {
+  selected = songs.find((s) => s.id === id);
+  $$('.card').forEach((c) => c.classList.toggle('sel', c.dataset.id === id));
+  if (!selected) return renderDetailEmpty();
+  Wall.set(selected);
+  const same = detailState.id === id;
+  detailState = { id, levels: same ? detailState.levels : null, imps: same ? detailState.imps : null };
+  renderDetail();
+  const [lv, imps] = await Promise.all([
+    api.get(`${API}/api/songs/${id}/levels?keys=${S.keys}&vocals=${S.vocals}`).catch((e) => { toast('채보 정보를 불러오지 못했어요: ' + e.message); return null; }),
+    api.get(`${API}/api/songs/${id}/imports?vocals=${S.vocals}`).catch(() => []),
+  ]);
+  if (!selected || selected.id !== id) return;
+  detailState = { id, levels: lv, imps };
+  renderDetail();
+}
+
+function importsBlock(s, imps) {
+  const rows = (imps || []).map((r) => {
+    const conf = r.sync ? r.sync.confidence : 0;
+    const bk = BEST[`${s.id}|${r.keys}|osu:${r.id}`];
+    const facts = [`${esc(r.creator || '알 수 없음')} 채보`, `${r.notes}노트`,
+      conf < 0.5 ? '<span class="warn">싱크 확인 필요</span>' : `싱크 일치 ${Math.round(conf * 100)}%`];
+    if (bk) facts.push(`최고 ${bk.score.toLocaleString()}`);
+    const on = r.tier && S.picks[pickKey(s.id, r.keys, r.tier)] === String(r.id);
+    const chip = r.tier ? `<button class="imp-tier ${on ? 'on' : ''}" data-act="tier" style="--c:${DIFF_COLORS[r.tier]}" title="${on ? `${r.keys}K ${DIFF_NAMES[r.tier]}에서 이 채보로 쳐요` : `${r.keys}K ${DIFF_NAMES[r.tier]}에서 이 채보로 치기`}">${tierText(r)}</button>` : '';
+    return `<div class="imp" data-iid="${esc(r.id)}">
+        <div class="imp-lv"><b>${r.level}</b><span>${r.keys}K</span></div>
+        <div class="imp-info"><div class="imp-name" title="${esc(r.version)}">${chip}${esc(r.version)}</div><div class="imp-sub">${facts.join(', ')}</div></div>
+        <div class="imp-act"><button class="primary" data-act="play" title="이 채보로 플레이" aria-label="이 채보로 플레이">${icon('play')}</button><button data-act="del" title="채보 지우기" aria-label="채보 지우기">${icon('trash')}</button></div>
+        <div class="imp-tune" title="+로 올리면 노트가 늦게 나와요">노트 타이밍<button data-act="off" data-d="-10" aria-label="10ms 빠르게">−</button><b>${fmtMs(r.user_offset || 0)}</b><button data-act="off" data-d="10" aria-label="10ms 늦게">+</button></div>
+      </div>`;
+  }).join('');
+  const body = imps === null ? '<div class="imp-empty">불러오는 중</div>'
+    : rows || '<div class="imp-empty">osu!mania에 올라온 같은 곡 채보를 받아서 이 음원에 박자를 맞춰 넣을 수 있어요.</div>';
+  return `<div class="d-label">다른 사람 채보 <button class="btn-find" id="btn-find">${icon('search')}찾기</button></div><div class="imp-list">${body}</div>`;
+}
+
+function renderDetail() {
+  const s = selected;
+  const d = $('#detail');
+  const { levels, imps } = detailState;
+  const keep = d.scrollTop;
+  const pick = pickedImport(s.id, imps);
+  const best = BEST[pick ? `${s.id}|${pick.keys}|osu:${pick.id}` : `${s.id}|${S.keys}|${S.diff}`];
+  const lv = levels && levels[S.diff];
+  const linked = linkedImports(imps, S.diff);
+  const pats = lv ? Object.entries(lv.patterns).sort((a, b) => b[1] - a[1]) : [];
+  const facts = [`<span><b>${Math.round(s.bpm || 0)}</b> BPM</span>`, `<span><b>${fmtTime(s.duration || 0)}</b></span>`,
+    `<span>${s.method === 'demucs' ? 'Demucs 6트랙 분리' : '간이 분리'}</span>`];
+  d.innerHTML = `
+    <div class="d-head">
+      <div class="disc-wrap"><div class="disc"><img id="d-disc" alt=""></div>
+        <label class="cover-edit" title="앨범 커버 바꾸기">${icon('pencil')}<input type="file" id="cover-file" accept="image/*"></label></div>
+      <div class="d-ttl"><div class="d-title" title="${esc(s.title)}">${esc(songTitle(s))}</div>
+        <div class="d-artist" title="${esc(s.album || '')}">${esc(songArtist(s))}</div>
+        <div class="d-facts">${facts.join('')}</div></div>
+    </div>
+    <div class="d-body">
+      <div class="d-label">키 모드</div>
+      <div class="seg" id="keyseg">${[4, 5, 6, 7].map((k) => `<button data-k="${k}" class="${k === S.keys ? 'on' : ''}">${k}K</button>`).join('')}</div>
+      <div class="d-keys">${KEYMAPS[S.keys].map((c) => `<kbd>${esc(keyName(c))}</kbd>`).join('')}</div>
+      <div class="d-label">난이도 <small>음원을 분석해서 만든 채보</small></div>
+      <div class="diffs">${['easy', 'normal', 'hard', 'extreme'].map((df) => {
+        const pk = pickedImport(s.id, imps, df), n = linkedImports(imps, df).length;
+        const badge = pk ? '<i class="dlink on" title="다른 사람 채보로 쳐요">osu</i>'
+          : n ? `<i class="dlink" title="비슷한 다른 사람 채보 ${n}개">+${n}</i>` : '';
+        return `
+        <button class="diff ${df === S.diff ? 'on' : ''}" data-d="${df}">${badge}
+          <span class="dn">${DIFF_NAMES[df]}</span>
+          <span class="dl">${pk ? pk.level : levels ? levels[df].level : '–'}</span>
+          <span class="dc">${pk ? pk.notes + '노트' : levels ? levels[df].notes + '노트' : '&nbsp;'}</span>
+        </button>`;
+      }).join('')}</div>
+      ${linked.length ? `<div class="d-label">${DIFF_NAMES[S.diff]}에서 칠 채보 <small>레벨과 노트 수가 비슷한 채보를 이 난이도에 묶었어요</small></div>
+      <div class="variants" style="--c:${DIFF_COLORS[S.diff]}">
+        <button class="var ${pick ? '' : 'on'}" data-iid=""><span class="vn">자동 생성</span><span class="vs">${lv ? `Lv.${lv.level}, ${lv.notes}노트` : '음원 분석 채보'}</span></button>
+        ${linked.map((r) => `<button class="var ${pick === r ? 'on' : ''}" data-iid="${esc(r.id)}" title="${esc(r.version)}"><span class="vn">${esc(r.version)}</span><span class="vs">Lv.${r.level}, ${r.notes}노트, ${esc(r.creator || 'osu!mania')}</span></button>`).join('')}
+      </div>` : ''}
+      ${s.stale ? '<div class="stale-box"><b>멜로디 노트가 아직 없어요</b><span>드럼과 베이스만 분석했던 예전 곡이에요. 다시 분석하면 기타, 피아노, 보컬 라인도 노트로 들어가요. 다운로드 없이 몇 초면 끝나요.</span><button class="primary" id="btn-reanalyze">멜로디 분석 추가</button></div>' : ''}
+      ${pick ? `<div class="d-label">채보 정보</div>
+      <div class="patterns"><span class="pat">만든 사람<b>${esc(pick.creator || '알 수 없음')}</b></span><span class="pat">롱노트<b>${pick.longs}</b></span><span class="pat">초당 노트<b>${pick.nps}</b></span></div>` : `
+      ${lv && lv.sources ? sourceMix(lv) : ''}
+      <div class="d-label">패턴</div>
+      <div class="patterns">${lv ? (pats.length ? pats.map(([k, v]) => `<span class="pat">${PAT_KO[k] || k}<b>${v}</b></span>`).join('') : '<span class="muted">단순 리듬 위주</span>') : '<span class="muted">계산 중</span>'}
+        ${lv ? `<span class="pat">롱노트<b>${lv.longs}</b></span><span class="pat">초당 노트<b>${lv.nps_avg}</b></span>` : ''}</div>`}
+      ${importsBlock(s, imps)}
+      ${S.calibrated ? '' : '<div class="calib-hint"><span>처음이라면 싱크 보정부터 해 보세요</span><button id="btn-hint-calib">보정하기</button></div>'}
+      <div class="d-best">${best ? `최고 기록 <b>${best.score.toLocaleString()}</b> (${best.rate.toFixed(2)}%, ${best.rank}${best.fc ? ', 풀 콤보' : ''})` : '아직 기록이 없어요'}</div>
+    </div>
+    <div class="d-actions">
+      <button class="primary" id="btn-play">${icon('play')}플레이</button>
+      <button class="btn-del" id="btn-del" title="곡 삭제" aria-label="곡 삭제">${icon('trash')}</button>
+    </div>`;
+  d.scrollTop = keep;
+  $$('#keyseg button', d).forEach((b) => b.addEventListener('click', () => { S.keys = +b.dataset.k; saveSettings(); selectSong(s.id); }));
+  $$('.diff', d).forEach((b) => b.addEventListener('click', () => { S.diff = b.dataset.d; saveSettings(); renderDetail(); }));
+  $$('.var', d).forEach((b) => b.addEventListener('click', () => {
+    const k = pickKey(s.id, S.keys, S.diff);
+    if (b.dataset.iid) S.picks[k] = b.dataset.iid; else delete S.picks[k];
+    saveSettings(); renderDetail();
+  }));
+  $('#btn-play', d).addEventListener('click', () => {
+    if (pick) game.open(s, pick.keys, 'osu:' + pick.id);
+    else game.open(s, S.keys, isImport(S.diff) ? 'normal' : S.diff);
+  });
+  discImg($('#d-disc', d), s);
+  $('#cover-file', d).addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    if (!f) return;
+    try {
+      await api.upload(`${API}/api/songs/${s.id}/cover`, f);
+      s.has_cover = true;
+      coverVer[s.id] = Date.now();
+      discImg($('#d-disc', d), s);
+      const card = $(`.card[data-id="${CSS.escape(s.id)}"] img`);
+      if (card) discImg(card, s);
+      Wall.set(s);
+      toast('앨범 커버를 바꿨어요');
+    } catch (err) { toast('커버를 바꾸지 못했어요: ' + err.message); }
+  });
+  const ra = $('#btn-reanalyze', d);
+  if (ra) ra.addEventListener('click', () => { ra.disabled = true; reanalyze(s); });
+  const hint = $('#btn-hint-calib', d);
+  if (hint) hint.addEventListener('click', () => Calib.open('audio'));
+  $('#btn-find', d).addEventListener('click', () => OsuSearch.open(s));
+  $$('.imp', d).forEach((row) => {
+    const r = (imps || []).find((x) => String(x.id) === row.dataset.iid);
+    if (!r) return;
+    $('[data-act=play]', row).addEventListener('click', () => game.open(s, r.keys, 'osu:' + r.id));
+    const tier = $('[data-act=tier]', row);
+    if (tier) tier.addEventListener('click', () => {
+      const k = pickKey(s.id, r.keys, r.tier);
+      const was = S.keys;
+      if (S.picks[k] === String(r.id) && S.diff === r.tier && was === r.keys) delete S.picks[k];
+      else { S.picks[k] = String(r.id); S.keys = r.keys; S.diff = r.tier; }
+      saveSettings();
+      if (was !== S.keys) selectSong(s.id); else renderDetail();
+    });
+    $('[data-act=del]', row).addEventListener('click', async () => {
+      if (!confirm(`"${r.version}" 채보를 지울까요?`)) return;
+      try { await api.del(`${API}/api/songs/${s.id}/imports/${encodeURIComponent(r.id)}`); } catch (err) { toast(err.message); return; }
+      detailState.imps = detailState.imps.filter((x) => x !== r);
+      renderDetail();
+      toast('채보를 지웠어요');
+    });
+    $$('[data-act=off]', row).forEach((b) => b.addEventListener('click', async () => {
+      const ms = clamp((r.user_offset || 0) + +b.dataset.d, -300, 300);
+      try {
+        const o = await api.post(`${API}/api/songs/${s.id}/imports/${encodeURIComponent(r.id)}/offset`, { ms });
+        r.user_offset = o.user_offset;
+        renderDetail();
+      } catch (err) { toast(err.message); }
+    }));
+  });
+  $('#btn-del', d).addEventListener('click', async () => {
+    if (!confirm(`"${songTitle(s)}"을(를) 보관함에서 지울까요? 분석 데이터와 가져온 채보도 함께 지워져요.`)) return;
+    try { await api.del(`${API}/api/songs/${s.id}`); } catch (err) { toast(err.message); return; }
+    selected = null;
+    loadLibrary();
+  });
+}
+
+function sourceMix(lv) {
+  const src = lv.sources, voc = src.vocals || 0, tot = Math.max(1, voc + src.melody + src.bass + src.drums);
+  const parts = [['보컬', voc, SRC.v.mid], ['악기', src.melody, SRC.g.mid], ['베이스', src.bass, SRC.b.mid], ['드럼', src.drums, SRC.k.mid]];
+  const seg = ([k, n, col]) => n ? `<i style="flex:${n};background:${col}" title="${k} ${n}"></i>` : '';
+  const leg = ([k, n, col]) => n ? `<span><i style="background:${col}"></i>${k} ${Math.round(100 * n / tot)}%</span>` : '';
+  const leads = (lv.leads || []).map((st) => `<span class="lead-chip" style="--c:${SRC[STEM_SRC[st]]?.mid || '#fff'}">${STEM_KO[st] || st}</span>`).join('');
+  return `<div class="d-label">노트 구성</div>
+    <div class="mix-bar">${parts.map(seg).join('')}</div>
+    <div class="mix-legend">${parts.map(leg).join('')}</div>
+    ${leads ? `<div class="leads">이끄는 파트 ${leads}</div>` : ''}`;
+}
+
+function reanalyze(s) {
+  trackJob(api.post(`${API}/api/songs/${s.id}/reanalyze`, {}), s.title);
+}
+
+/* ------------------------------------------------------------------ jobs */
+function jobCard(title) {
+  const el = document.createElement('div');
+  el.className = 'job glass';
+  el.innerHTML = `<div class="job-head"><div class="job-title">${esc(title)}</div><div class="job-pct">0%</div></div>
+    <div class="job-bar"><i></i></div><div class="job-stages"></div><div class="job-msg" style="margin-top:8px">순서를 기다리는 중</div>`;
+  $('#jobs').prepend(el);
+  return el;
+}
+
+async function trackJob(promise, title) {
+  const el = jobCard(title);
+  let jobId;
+  try { ({ job_id: jobId } = await promise); } catch (e) {
+    el.classList.add('error');
+    $('.job-msg', el).textContent = e.message;
+    setTimeout(() => el.remove(), 8000);
+    return;
+  }
+  const tick = async () => {
+    let j;
+    try { j = await api.get(API + '/api/jobs/' + jobId); } catch (e) { setTimeout(tick, 1500); return; }
+    if (j.title) $('.job-title', el).textContent = j.title;
+    $('.job-pct', el).textContent = Math.round(j.progress * 100) + '%';
+    $('.job-bar i', el).style.width = (j.progress * 100).toFixed(1) + '%';
+    $('.job-msg', el).textContent = j.message || '';
+    $('.job-stages', el).innerHTML = j.stage_names.map(([k, name]) => {
+      const p = j.stages[k];
+      const cls = p >= 1 ? 'done' : (j.stage === k ? 'active' : '');
+      return `<div class="job-stage ${cls}">${name}</div>`;
+    }).join('');
+    if (j.status === 'done') {
+      $('.job-pct', el).textContent = '100%';
+      $('.job-bar i', el).style.width = '100%';
+      toast(j.kind === 'osu' ? (j.message || '채보를 가져왔어요') : `"${j.title}" 채보가 준비됐어요`);
+      await loadLibrary(j.song_id);
+      if (j.kind === 'osu' && j.imported && j.imported.length) linkImported(j.song_id, j.imported);
+      setTimeout(() => el.remove(), 3500);
+    } else if (j.status === 'error') {
+      el.classList.add('error');
+      const x = document.createElement('button');
+      x.textContent = '닫기';
+      x.style.marginTop = '10px';
+      x.onclick = () => el.remove();
+      el.appendChild(x);
+    } else setTimeout(tick, 600);
+  };
+  tick();
+}
+
+/* the one box takes a song name (searches YouTube) or a link (makes the chart right away) */
+const isLink = (v) => /^https?:\/\//i.test(v) || /^(www\.|m\.|music\.)?(youtube\.com|youtu\.be)\//i.test(v);
+const YtSearch = {
+  seq: 0,
+  async run(q) {
+    const box = $('#yt-results'), my = ++this.seq;
+    box.classList.remove('hidden');
+    box.innerHTML = '<div class="yt-note">유튜브에서 찾는 중</div>';
+    let res;
+    try { res = await api.get(`${API}/api/yt/search?q=${encodeURIComponent(q)}`); } catch (e) {
+      if (my === this.seq) box.innerHTML = `<div class="yt-note">검색하지 못했어요: ${esc(e.message)}<br>잠시 뒤에 다시 찾거나 유튜브 링크를 붙여 넣어 보세요.</div>`;
+      return;
+    }
+    if (my !== this.seq) return;
+    const head = `<div class="yt-head"><span>"${esc(res.query)}" 검색 결과</span><button type="button" class="yt-close">닫기</button></div>`;
+    if (!res.items.length) {
+      box.innerHTML = head + `<div class="yt-note">찾은 영상이 없어요. 가수 이름을 빼거나 원래 제목으로 다시 찾아보세요.</div>`;
+    } else {
+      box.innerHTML = head + res.items.map((it, i) => `<div class="yt-row" data-i="${i}">
+        <div class="yt-thumb"><img src="${esc(it.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">${it.duration ? `<span>${fmtTime(it.duration)}</span>` : ''}</div>
+        <div class="yt-ttl"><div class="yt-title" title="${esc(it.title)}">${esc(it.title)}</div><div class="yt-ch">${esc(it.channel)}</div></div>
+        ${it.have ? '<button type="button" class="yt-go" data-act="open">보관함에서 열기</button>'
+          : it.too_long ? '<button type="button" class="yt-go" disabled>12분 넘는 영상</button>'
+          : '<button type="button" class="primary yt-go" data-act="make">채보 만들기</button>'}
+      </div>`).join('');
+    }
+    $('.yt-close', box).addEventListener('click', () => this.close());
+    $$('.yt-row', box).forEach((row) => {
+      const it = res.items[+row.dataset.i], b = $('.yt-go', row);
+      b.addEventListener('click', () => {
+        if (b.dataset.act === 'open') {
+          selectSong(it.id);
+          if (matchMedia('(max-width: 1100px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (b.dataset.act === 'make') {
+          b.disabled = true;
+          b.textContent = '만드는 중';
+          trackJob(api.post(API + '/api/analyze', { url: it.url }), it.title);
+        }
+      });
+    });
+  },
+  close() {
+    this.seq++;
+    const box = $('#yt-results');
+    box.classList.add('hidden');
+    box.innerHTML = '';
+  },
+};
+const syncAddButton = () => { $('#btn-analyze').textContent = isLink($('#url-input').value.trim()) ? '채보 만들기' : '검색'; };
+$('#url-input').addEventListener('input', syncAddButton);
+$('#url-input').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#yt-results').classList.contains('hidden')) { YtSearch.close(); e.stopPropagation(); } });
+$('#url-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const v = $('#url-input').value.trim();
+  if (!v) return;
+  if (isLink(v)) {
+    trackJob(api.post(API + '/api/analyze', { url: /^https?:/i.test(v) ? v : 'https://' + v }), v);
+    $('#url-input').value = '';
+    syncAddButton();
+    YtSearch.close();
+  } else YtSearch.run(v);
+});
+$('#file-input').addEventListener('change', (e) => {
+  const f = e.target.files[0];
+  if (!f) return;
+  trackJob(api.upload(`${API}/api/upload?name=${encodeURIComponent(f.name)}`, f), f.name);
+  e.target.value = '';
+});
+
+/* ------------------------------------------------------------------ charts made by people (osu!mania) */
+const OSU_STATUS = { ranked: '랭크', approved: '랭크', loved: '러브드', qualified: '랭크 대기', pending: '미등록', wip: '미등록', graveyard: '미등록' };
+const OsuSearch = {
+  song: null, sets: [],
+  open(song) {
+    this.song = song;
+    $('#osu-q').value = '';
+    $('#osu-modal').classList.remove('hidden');
+    this.search('');
+  },
+  close() { $('#osu-modal').classList.add('hidden'); },
+  async search(q) {
+    const box = $('#osu-results'), sid = this.song.id;
+    box.innerHTML = '<div class="osu-note">찾는 중</div>';
+    let res;
+    try { res = await api.get(`${API}/api/songs/${sid}/osu/search?q=${encodeURIComponent(q)}&keys=${S.keys}&vocals=${S.vocals}`); } catch (e) {
+      box.innerHTML = `<div class="osu-note">검색하지 못했어요: ${esc(e.message)}<br>잠시 뒤에 다시 하거나 검색어를 바꿔 보세요.</div>`;
+      return;
+    }
+    if (!this.song || this.song.id !== sid) return;
+    if (!q) $('#osu-q').value = res.query;
+    this.tiers = res.tiers || null;
+    // same BPM / length first, then the original artist over covers, then ranked sets
+    const artist = songArtist(this.song).toLowerCase().trim();
+    const rank = (st) => {
+      const a = `${st.artist} ${st.artist_unicode}`.toLowerCase();
+      const cover = /cover|covered|remix|nightcore|sped|speed up/i.test(`${st.artist} ${st.title}`);
+      return st.match * 10 + (artist && a.includes(artist) && !cover ? 6 : 0) - (cover ? 4 : 0)
+        + (['ranked', 'approved', 'loved'].includes(st.status) ? 2 : 0);
+    };
+    this.sets = res.sets.map((st, i) => [rank(st), -i, st]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).map((x) => x[2]);
+    res.sets = this.sets;
+    if (!res.sets.length) {
+      box.innerHTML = `<div class="osu-note">"${esc(res.query)}"(으)로 찾은 4~7키 채보가 없어요.<br>원래 제목(일본어나 영어)이나 아티스트 이름만 넣어서 다시 찾아보세요.</div>`;
+      return;
+    }
+    const hint = this.tiers ? `<div class="osu-hint">지금 고른 <b style="color:${DIFF_COLORS[S.diff]}">${S.keys}K ${DIFF_NAMES[S.diff]}</b> 난이도와 노트 수가 가장 비슷한 채보에 미리 체크해 뒀어요. 가져오면 레벨과 노트 수가 비슷한 난이도에 자동으로 연결돼요.</div>` : '';
+    box.innerHTML = hint + res.sets.map((st, i) => this.row(st, i)).join('');
+    $$('.oset', box).forEach((el) => {
+      const st = this.sets[+el.dataset.i];
+      const upd = () => {
+        const n = $$('.omap.on', el).length;
+        const go = $('.oset-go', el);
+        go.disabled = !n;
+        go.textContent = n > 1 ? `${n}개 가져오기` : '가져오기';
+      };
+      $$('.omap', el).forEach((b) => b.addEventListener('click', () => { b.classList.toggle('on'); upd(); }));
+      $('.oset-go', el).addEventListener('click', () => {
+        const ids = $$('.omap.on', el).map((b) => +b.dataset.id);
+        if (ids.length) this.importSet(st, ids);
+      });
+      upd();
+    });
+  },
+  row(st, i) {
+    const maps = st.beatmaps;
+    const pick = maps.filter((b) => b.bpm_match);
+    let cands = pick.length ? pick : [maps.reduce((a, b) => (Math.abs((b.length_ratio || 9) - 1) < Math.abs((a.length_ratio || 9) - 1) ? b : a))];
+    // of those, the one whose note density is closest to the difficulty chosen in the panel
+    const goal = this.tiers && this.tiers[S.diff];
+    if (goal && cands.some((b) => b.nps)) {
+      const sameK = cands.filter((b) => b.keys === S.keys && b.nps);
+      const pool = sameK.length ? sameK : cands.filter((b) => b.nps);
+      const gap = (b) => Math.abs(Math.log(b.nps / goal));
+      cands = [pool.reduce((a, b) => (gap(b) < gap(a) ? b : a))];
+    }
+    const on = new Set(cands.map((b) => b.id));
+    const anyBpm = maps.some((b) => b.bpm_match);
+    const anyLen = maps.some((b) => b.length_ratio && b.length_ratio > 0.85 && b.length_ratio < 1.15);
+    const tags = [
+      `<span class="tag">${OSU_STATUS[st.status] || esc(st.status)}</span>`,
+      anyBpm ? '<span class="tag good">BPM 맞음</span>' : '<span class="tag meh">BPM 다름</span>',
+      anyLen ? '<span class="tag good">길이 비슷</span>' : '<span class="tag meh">길이 다름</span>',
+    ];
+    if (/cover|covered|remix|nightcore|sped|speed up/i.test(`${st.artist} ${st.title}`)) tags.push('<span class="tag meh">다른 버전일 수 있음</span>');
+    if (st.imported) tags.push('<span class="tag">가져옴</span>');
+    const ver = (v) => (v.length > 26 ? v.slice(0, 25) + '…' : v);
+    return `<div class="oset" data-i="${i}">
+      <div class="oset-head"><div class="oset-ttl">
+        <div class="oset-title" title="${esc(st.title)}">${esc(st.title_unicode || st.title)}</div>
+        <div class="oset-sub">${esc(st.artist_unicode || st.artist)}, ${esc(st.creator)} 채보</div>
+        <div class="oset-tags">${tags.join('')}</div></div>
+        <button class="primary oset-go">가져오기</button></div>
+      <div class="oset-maps">${maps.map((b) => `<button class="omap ${on.has(b.id) ? 'on' : ''} ${b.bpm_match ? 'bpm' : ''}" data-id="${b.id}" title="${esc(b.version)}${b.notes ? `, ${b.notes}노트` : ''}${b.tier ? `, ${tierText(b)}` : ''}${b.bpm_match ? ' (BPM 맞음)' : ''}"><b>${b.keys}K</b>${(b.stars || 0).toFixed(1)}★ ${esc(ver(b.version))}${b.tier ? `<span class="otier" style="--c:${DIFF_COLORS[b.tier]}">${tierText(b)}</span>` : ''}</button>`).join('')}</div>
+    </div>`;
+  },
+  importSet(st, ids) {
+    const stars = {};
+    for (const b of st.beatmaps) if (ids.includes(b.id)) stars[b.id] = Math.round((b.stars || 0) * 100) / 100;
+    const title = `${st.title_unicode || st.title} (${st.creator})`;
+    trackJob(api.post(`${API}/api/songs/${this.song.id}/osu/import`, { set_id: st.set_id, title, stars, beatmap_ids: ids }), title);
+    this.close();
+    if (matchMedia('(max-width: 1100px)').matches) $('#jobs').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  },
+};
+$('#osu-form').addEventListener('submit', (e) => { e.preventDefault(); OsuSearch.search($('#osu-q').value.trim()); });
+$('#btn-osu-close').addEventListener('click', () => OsuSearch.close());
+$('#osu-modal').addEventListener('click', (e) => { if (e.target.id === 'osu-modal') OsuSearch.close(); });
+addEventListener('keydown', (e) => {
+  // in the installed app window (pywebview) F11 is ours: full screen
+  if (e.key === 'F11' && window.pywebview && window.pywebview.api) { e.preventDefault(); window.pywebview.api.fullscreen(); return; }
+  if (e.key !== 'Escape') return;
+  for (const id of ['osu-modal', 'mobile-modal']) {
+    if (!$('#' + id).classList.contains('hidden')) { $('#' + id).classList.add('hidden'); e.stopPropagation(); return; }
+  }
+  if (!$('#settings').classList.contains('hidden')) { closeSettings(); e.stopPropagation(); }
+});
+
+/* ------------------------------------------------------------------ settings modal */
+function bindRange(id, key, fmt) {
+  const el = $(id), v = $(id + '-v');
+  el.value = S[key];
+  const upd = () => { S[key] = +el.value; v.textContent = fmt(S[key]); saveSettings(); };
+  el.addEventListener('input', upd);
+  v.textContent = fmt(S[key]);
+}
+function bindSeg(id, key) {
+  const box = $(id);
+  const upd = () => $$('button', box).forEach((b) => b.classList.toggle('on', +b.dataset.v === S[key]));
+  $$('button', box).forEach((b) => b.addEventListener('click', () => { S[key] = +b.dataset.v; saveSettings(); upd(); }));
+  upd();
+}
+bindRange('#set-speed', 'speed', (x) => x.toFixed(1));
+bindRange('#set-offset', 'offset', fmtMs);
+bindRange('#set-voffset', 'voffset', fmtMs);
+bindRange('#set-music', 'music', (x) => Math.round(x * 100) + '%');
+bindRange('#set-hit', 'hit', (x) => Math.round(x * 100) + '%');
+bindRange('#set-dim', 'dim', (x) => Math.round(x * 100) + '%');
+bindSeg('#set-fx', 'fx');
+bindSeg('#set-shake', 'shake');
+bindSeg('#set-auto', 'auto');
+bindSeg('#set-vocals', 'vocals');
+bindSeg('#set-yt', 'yt');
+bindSeg('#set-mv', 'mv');
+/* skins: pick one, add a .qs file, remove one */
+// built-in looks of the STEMRUSH gear; their ids start with @, which an imported skin's id never does
+const GEARS = { '@v2': '버전 2 (유리 키)' };
+const SkinUI = {
+  async fill() {
+    const list = await Skins.refresh();
+    if (S.skin && !GEARS[S.skin] && !list.some((m) => m.id === S.skin)) { S.skin = ''; saveSettings(); }
+    $('#set-skin').innerHTML = '<option value="">기본 (STEMRUSH)</option>'
+      + Object.entries(GEARS).map(([id, name]) => `<option value="${id}">${name}</option>`).join('')
+      + list.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}${m.author ? ` (${esc(m.author)})` : ''}</option>`).join('');
+    $('#set-skin').value = S.skin;
+    this.info();
+  },
+  info() {
+    const m = Skins.list.find((x) => x.id === S.skin), box = $('#skin-info');
+    $('#skin-del').classList.toggle('hidden', !m);
+    box.classList.toggle('hidden', !m && S.skin !== '@v2');
+    if (S.skin === '@v2') {
+      box.innerHTML = '<div><b>버전 2</b>기본 기어에 정사각형 유리 키가 더해져요. 판정선 아래에 떠 있고, 누르면 곡 색으로 빛나요.</div>';
+      return;
+    }
+    if (!m) return;
+    const modes = m.modes || [];
+    const other = modes.includes(7) ? '5K와 6K는 7K 그림을 나눠 써요.' : '다른 키 수는 4K 그림을 나눠 써요.';
+    box.innerHTML = `${m.preview ? `<img alt="" src="${API}/api/skins/${encodeURIComponent(m.id)}/f/${esc(m.preview)}">` : ''}
+      <div><b>${esc(m.name)}</b>${m.author ? `${esc(m.author)} 제작. ` : ''}${modes.map((k) => `${k}K`).join(', ')} 그림이 들어 있어요. ${other}</div>`;
+  },
+  async add(file) {
+    const btn = $('.btn-file');
+    btn.classList.add('busy');
+    toast('스킨을 불러오는 중…', 8000);
+    try {
+      const m = await api.upload(API + '/api/skins', file);
+      Skins.forget(m.id);
+      S.skin = m.id; saveSettings();
+      await this.fill();
+      toast(`"${m.name}" 스킨을 불러왔어요. 다음 판부터 이 스킨으로 쳐요`, 3500);
+    } catch (e) {
+      toast(e.message, 4500);
+    } finally {
+      btn.classList.remove('busy');
+    }
+  },
+  async remove() {
+    const m = Skins.list.find((x) => x.id === S.skin);
+    if (!m || !confirm(`"${m.name}" 스킨을 지울까요? 같은 .qs 파일로 언제든 다시 불러올 수 있어요.`)) return;
+    try {
+      await api.del(`${API}/api/skins/${encodeURIComponent(m.id)}`);
+      Skins.forget(m.id);
+      S.skin = ''; saveSettings();
+      await this.fill();
+      toast('스킨을 지웠어요. 기본 기어로 돌아갔어요');
+    } catch (e) { toast(e.message, 4000); }
+  },
+};
+$('#set-skin').addEventListener('change', (e) => { S.skin = e.target.value; saveSettings(); SkinUI.info(); });
+$('#skin-file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) SkinUI.add(f); });
+$('#skin-del').addEventListener('click', () => SkinUI.remove());
+
+const RESERVED = new Set(['Escape', 'Enter', 'NumpadEnter', 'Tab', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'MetaLeft', 'MetaRight', 'ContextMenu']);
+const KeyBind = {
+  wait: null,
+  fill() {
+    $('#keybind').innerHTML = [4, 5, 6, 7].map((K) => `<div class="kb-row"><b>${K}K</b><div class="kb-keys">${keymap(K).map((c, i) =>
+      `<button type="button" class="kb-key" data-k="${K}" data-i="${i}" aria-label="${K}키 ${i + 1}번 레인: ${esc(keyName(c))}">${esc(keyName(c))}</button>`).join('')}</div></div>`).join('')
+      + `<div class="kb-foot"><span>바꿀 칸을 누르고 새 키를 누르세요. Esc는 취소예요.</span><button type="button" id="kb-reset">기본값으로</button></div>`;
+    $$('.kb-key').forEach((b) => b.addEventListener('click', () => this.listen(b)));
+    $('#kb-reset').addEventListener('click', () => { S.keymaps = {}; saveSettings(); this.fill(); if (selected) selectSong(selected.id); toast('키를 기본값으로 돌렸어요'); });
+  },
+  listen(b) {
+    this.stop();
+    this.wait = { K: +b.dataset.k, i: +b.dataset.i };
+    const el = $(`.kb-key[data-k="${this.wait.K}"][data-i="${this.wait.i}"]`);
+    el.classList.add('on'); el.textContent = '키 입력';
+  },
+  stop() { if (this.wait) { this.wait = null; this.fill(); } },
+  key(e) {
+    if (!this.wait) return false;
+    e.preventDefault(); e.stopPropagation();
+    if (e.code === 'Escape') { this.stop(); return true; }
+    if (RESERVED.has(e.code) || !e.code) { toast(`${e.code || e.key} 키는 게임 조작에 쓰여서 레인 키로 못 써요`); return true; }
+    const { K, i } = this.wait, map = [...keymap(K)], j = map.indexOf(e.code);
+    if (j >= 0 && j !== i) map[j] = map[i];   // already on another lane: the two swap
+    map[i] = e.code;
+    S.keymaps = Object.assign({}, S.keymaps, { [K]: map });
+    saveSettings();
+    this.wait = null; this.fill();
+    if (selected) selectSong(selected.id);
+    return true;
+  },
+};
+addEventListener('keydown', (e) => { KeyBind.key(e); }, true);
+
+let vocalsAtOpen = S.vocals;
+$('#btn-settings').addEventListener('click', () => {
+  SkinUI.fill();
+  ['speed', 'offset', 'voffset', 'music', 'hit', 'dim'].forEach((k) => { $('#set-' + k).value = S[k]; $('#set-' + k).dispatchEvent(new Event('input')); });
+  vocalsAtOpen = S.vocals;
+  KeyBind.fill();
+  $('#settings').classList.remove('hidden');
+});
+function closeSettings() {
+  KeyBind.stop();
+  $('#settings').classList.add('hidden');
+  if (S.vocals !== vocalsAtOpen && selected) selectSong(selected.id);
+  vocalsAtOpen = S.vocals;
+}
+$('#btn-settings-close').addEventListener('click', closeSettings);
+$('#settings').addEventListener('click', (e) => { if (e.target.id === 'settings') closeSettings(); });
+
+/* ------------------------------------------------------------------ audio */
+const AudioSys = {
+  ctx: null, music: null, sfx: null, analyser: null, freq: null, buffers: new Map(), hitBuf: null,
+  init() {
+    if (this.ctx) return;
+    const ctx = (this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' }));
+    this.music = ctx.createGain();
+    this.sfx = ctx.createGain();
+    this.analyser = ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.analyser.smoothingTimeConstant = 0.72;
+    this.freq = new Uint8Array(this.analyser.frequencyBinCount);
+    this.music.connect(this.analyser);
+    this.analyser.connect(ctx.destination);
+    this.sfx.connect(ctx.destination);
+    const sr = ctx.sampleRate, n = Math.floor(sr * 0.045);
+    const b = ctx.createBuffer(1, n, sr), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) {
+      const t = i / sr;
+      d[i] = (Math.sin(2 * Math.PI * 2200 * t) * 0.45 + (Math.random() * 2 - 1) * 0.35) * Math.exp(-t * 110);
+    }
+    this.hitBuf = b;                      // plain click until the hi-hat below is rendered
+    this.makeHat(sr).then((hat) => { this.hitBuf = hat; }).catch(() => {});
+  },
+  /* closed hi-hat, 808 style: six square waves at inharmonic pitches (the metallic ring)
+     plus noise, band-passed around 10 kHz, with a short tick-and-sizzle envelope */
+  async makeHat(sr) {
+    const len = Math.floor(sr * 0.085);
+    const oc = new (window.OfflineAudioContext || window.webkitOfflineAudioContext)(1, len, sr);
+    const mix = oc.createGain();
+    for (const f of [205.3, 304.4, 369.6, 522.7, 540, 800]) {
+      const o = oc.createOscillator(), og = oc.createGain();
+      o.type = 'square'; o.frequency.value = f * 1.5; og.gain.value = 0.12;
+      o.connect(og).connect(mix); o.start(0);
+    }
+    const nb = oc.createBuffer(1, len, sr), nd = nb.getChannelData(0);
+    for (let i = 0; i < len; i++) nd[i] = Math.random() * 2 - 1;
+    const ns = oc.createBufferSource(), ng = oc.createGain();
+    ns.buffer = nb; ng.gain.value = 0.5;
+    ns.connect(ng).connect(mix); ns.start(0);
+    const bp = oc.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 10500; bp.Q.value = 0.9;
+    const hp = oc.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 7200; hp.Q.value = 0.7;
+    const env = oc.createGain();
+    env.gain.setValueAtTime(0, 0);
+    env.gain.linearRampToValueAtTime(1, 0.0008);
+    env.gain.exponentialRampToValueAtTime(0.28, 0.014);
+    env.gain.exponentialRampToValueAtTime(0.001, 0.07);
+    mix.connect(bp).connect(hp).connect(env).connect(oc.destination);
+    const buf = await oc.startRendering();
+    const d = buf.getChannelData(0);
+    let pk = 0;
+    for (let i = 0; i < d.length; i++) pk = Math.max(pk, Math.abs(d[i]));
+    if (pk > 0) for (let i = 0; i < d.length; i++) d[i] *= 0.9 / pk;
+    return buf;
+  },
+  async load(id) {
+    if (this.buffers.has(id)) return this.buffers.get(id);
+    const ab = await (await fetch(`${API}/api/songs/${id}/audio`)).arrayBuffer();
+    const buf = await this.ctx.decodeAudioData(ab);
+    this.buffers.set(id, buf);
+    while (this.buffers.size > 3) this.buffers.delete(this.buffers.keys().next().value);
+    return buf;
+  },
+  hit() {
+    if (S.hit <= 0) return;
+    const s = this.ctx.createBufferSource();
+    s.buffer = this.hitBuf;
+    s.playbackRate.value = 0.97 + Math.random() * 0.06;   // a real drummer never hits twice the same
+    const g = this.ctx.createGain();
+    g.gain.value = S.hit;
+    s.connect(g).connect(this.sfx);
+    s.start();
+  },
+};
+
+/* ------------------------------------------------------------------ youtube
+   The song's video through YouTube's own embedded player (IFrame API). It lies blurred
+   behind the field as a music-video backdrop; in YouTube mode it is also where the sound
+   comes from, so only the chart has to come from this PC. */
+const withTimeout = (p, ms, msg) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(msg)), ms))]);
+function ytIdOf(song) {
+  if (!song) return null;
+  const m = /(?:[?&]v=|youtu\.be\/|\/shorts\/|\/embed\/)([\w-]{11})/.exec(song.url || '');
+  if (m) return m[1];
+  return song.source === 'youtube' && /^[\w-]{11}$/.test(song.id) ? song.id : null;
+}
+const Tube = {
+  api: null, player: null, vid: null, waiter: null, failed: new Map(), onError: null,
+  loadApi() {
+    if (this.api) return this.api;
+    this.api = new Promise((res, rej) => {
+      if (window.YT && window.YT.Player) { res(); return; }
+      const prev = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { if (prev) prev(); res(); };
+      const sc = document.createElement('script');
+      sc.src = 'https://www.youtube.com/iframe_api';
+      sc.onerror = () => { this.api = null; rej(new Error('유튜브에 연결하지 못했어요')); };
+      document.head.appendChild(sc);
+    });
+    return this.api;
+  },
+  // cue a video at 0, paused; resolves once it can play
+  async prepare(vid, muted) {
+    if (this.failed.has(vid)) throw new Error(this.failed.get(vid));
+    await withTimeout(this.loadApi(), 12000, '유튜브에 연결하지 못했어요');
+    const ready = new Promise((res, rej) => { this.waiter = { res, rej }; });
+    if (!this.player) {
+      this.vid = vid;
+      this.player = new YT.Player('mv-player', {
+        videoId: vid, width: 640, height: 360,
+        playerVars: { autoplay: 0, controls: 0, disablekb: 1, fs: 0, iv_load_policy: 3, playsinline: 1, rel: 0, origin: location.origin },
+        events: {
+          onReady: () => {
+            const f = this.player.getIframe();
+            f.tabIndex = -1; f.setAttribute('aria-hidden', 'true');
+            this.settle(true);
+          },
+          onStateChange: (e) => { if (e.data === 5) this.settle(true); },
+          onError: (e) => this.settle(false, e.data),
+        },
+      });
+    } else if (this.vid !== vid) {
+      this.vid = vid;
+      this.player.cueVideoById(vid);
+    } else {
+      this.player.pauseVideo();
+      this.player.seekTo(0, true);
+      this.settle(true);
+    }
+    await withTimeout(ready, 15000, '유튜브 영상을 불러오지 못했어요');
+    if (muted) this.player.mute(); else this.player.unMute();
+    this.player.setVolume(Math.round(S.music * 100));
+  },
+  settle(ok, code) {
+    if (!ok) {
+      const why = [101, 150, 153].includes(code) ? '이 영상은 유튜브에서 다른 곳 재생을 막아 뒀어요'
+        : code === 100 ? '영상을 찾을 수 없어요 (비공개이거나 삭제됨)' : '유튜브 영상을 재생할 수 없어요';
+      this.failed.set(this.vid, why);
+      if (!this.waiter && this.onError) this.onError(why);
+    }
+    const w = this.waiter;
+    if (!w) return;
+    this.waiter = null;
+    if (ok) w.res(); else w.rej(new Error(this.failed.get(this.vid)));
+  },
+  play() { this.player?.playVideo?.(); },
+  pause() { this.player?.pauseVideo?.(); },
+  seek(t) { this.player?.seekTo?.(Math.max(0, t), true); },
+  time() { return this.player?.getCurrentTime?.() || 0; },
+  state() { return this.player?.getPlayerState?.() ?? -1; },
+  show(on) { $('#mv').classList.toggle('on', !!on); },
+};
+
+/* ------------------------------------------------------------------ clock
+   Maps performance.now()-style timestamps (rAF, key events) onto AudioContext time
+   *as heard* (getOutputTimestamp already accounts for the output latency the browser
+   knows about). The two user offsets then cover what it can't know:
+     S.offset  (키 딜레이)  -> shifts judgement: input time - offset
+     S.voffset (화면 싱크)  -> shifts drawing:   note positions use time - voffset   */
+const Clock = {
+  diff: null,
+  reset() { this.diff = null; },
+  sync() {
+    const ctx = AudioSys.ctx;
+    let s = null;
+    if (ctx.getOutputTimestamp) {
+      const ts = ctx.getOutputTimestamp();
+      if (ts.contextTime > 0 && ts.performanceTime > 0) s = ts.contextTime - ts.performanceTime / 1000;
+    }
+    if (s === null) s = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0) - performance.now() / 1000;
+    if (this.diff === null || Math.abs(s - this.diff) > 0.04) this.diff = s;
+    else this.diff += (s - this.diff) * 0.03;
+  },
+  at(perfMs) { if (this.diff === null) this.sync(); return perfMs / 1000 + this.diff; },
+};
+
+function exitFull() { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
+
+/* ------------------------------------------------------------------ game */
+/* ------------------------------------------------------------------ skins (Quaver .qs)
+   A skin replaces the gear: stage, notes, receptors, lighting, judgement, combo and score
+   pictures, laid out from its skin.ini (Quaver's 1366x768 units, scaled to the window height).
+   Quaver skins come in 4K and 7K; 5K and 6K borrow the 7K pictures (4K ones if that is all
+   there is). Everything else (song card, instrument flow, background effects) stays. */
+function tintImage(img, color) {
+  const c = document.createElement('canvas');
+  c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d');
+  g.drawImage(img, 0, 0);
+  g.globalCompositeOperation = 'multiply'; g.fillStyle = color; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'destination-in'; g.drawImage(img, 0, 0);
+  return c;
+}
+function laneCols(K, N) {
+  if (K === N) return Array.from({ length: K }, (_, i) => i + 1);
+  const fixed = { '7>6': [1, 2, 3, 5, 6, 7], '7>5': [2, 3, 4, 5, 6], '7>4': [2, 3, 5, 6], '4>5': [1, 2, 2, 3, 4], '4>6': [1, 2, 1, 4, 3, 4], '4>7': [1, 2, 1, 2, 4, 3, 4] };
+  return fixed[`${N}>${K}`] || Array.from({ length: K }, (_, i) => 1 + Math.round(i * (N - 1) / (K - 1)));
+}
+const Skins = {
+  list: [], metas: {}, sets: {},
+  async refresh() { try { this.list = await api.get(API + '/api/skins'); } catch (_) { this.list = []; } return this.list; },
+  forget(id) {
+    delete this.metas[id];
+    for (const k of Object.keys(this.sets)) if (k.startsWith(id + '|')) delete this.sets[k];
+  },
+  forKeys(id, K) {
+    const k = `${id}|${K}`;
+    if (!this.sets[k]) this.sets[k] = this.build(id, K).catch((e) => { delete this.sets[k]; throw e; });
+    return this.sets[k];
+  },
+  async build(id, K) {
+    const m = this.metas[id] || (this.metas[id] = await api.get(`${API}/api/skins/${encodeURIComponent(id)}`));
+    const files = new Set(m.files);
+    const modes = (m.modes || []).filter((n) => files.has(`${n}k/hitobjects/note-hitobject-1.png`));
+    if (!modes.length) throw new Error('이 스킨에는 노트 그림이 없어요');
+    const N = modes.includes(K) ? K : K <= 4 ? (modes.includes(4) ? 4 : 7) : (modes.includes(7) ? 7 : 4);
+    const dir = `${N}k`, ini = m.ini[dir] || {}, cols = laneCols(K, N);
+    const base = `${API}/api/skins/${encodeURIComponent(id)}/f/`;
+    const load = (p) => (p && files.has(p) ? new Promise((res) => {
+      const im = new Image(); im.crossOrigin = 'anonymous';
+      im.onload = () => res(im); im.onerror = () => res(null);
+      im.src = base + p;
+    }) : Promise.resolve(null));
+    // a picture or a sprite sheet ("name@ROWSxCOLS.png")
+    const sheet = async (prefix) => {
+      const f = m.files.find((x) => x.startsWith(prefix) && /^(@\d+x\d+)?\.(png|jpe?g)$/.test(x.slice(prefix.length)));
+      const img = f && await load(f);
+      if (!img) return null;
+      const mm = f.match(/@(\d+)x(\d+)\./), rows = mm ? +mm[1] : 1, cs = mm ? +mm[2] : 1;
+      return { img, rows, cols: cs, n: rows * cs };
+    };
+    const per = (fn) => Promise.all(cols.map((c) => load(fn(c))));
+    const num = (k, d) => { const v = parseFloat(ini[k]); return Number.isFinite(v) ? v : d; };
+    const flag = (k, d) => (ini[k] == null ? d : /^true$/i.test(String(ini[k]).trim()));
+    const rgb = (k, d) => {
+      const p = String(ini[k] || '').split(',').map((x) => parseInt(x, 10));
+      return p.length >= 3 && p.slice(0, 3).every(Number.isFinite) ? `rgb(${p[0]},${p[1]},${p[2]})` : d;
+    };
+    const ho = `${dir}/hitobjects/`;
+    const [note, lnHead, lnBody, lnEnd, recUp, recDown, bg, left, right, hitpos, timing, colImg, hit, hold, hbBg, hbFg] = await Promise.all([
+      per((c) => `${ho}note-hitobject-${c}.png`), per((c) => `${ho}note-holdhitobject-${c}.png`),
+      per((c) => `${ho}note-holdbody-${c}.png`), per((c) => `${ho}note-holdend-${c}.png`),
+      per((c) => `${dir}/receptors/receptor-up-${c}.png`), per((c) => `${dir}/receptors/receptor-down-${c}.png`),
+      load(`${dir}/stage/stage-bgmask.png`), load(`${dir}/stage/stage-left-border.png`), load(`${dir}/stage/stage-right-border.png`),
+      load(`${dir}/stage/stage-hitposition-overlay.png`), load(`${dir}/stage/stage-timingbar.png`),
+      load(`${dir}/lighting/column-lighting.png`), sheet(`${dir}/lighting/hitlighting`), sheet(`${dir}/lighting/holdlighting`),
+      load('health/health-background.png'), load('health/health-foreground.png'),
+    ]);
+    const judges = {};
+    await Promise.all(['marv', 'perf', 'great', 'good', 'okay', 'miss'].map(async (k) => { judges[k] = await sheet(`judgements/judge-${k}`); }));
+    const digits = async (p) => {
+      const a = await Promise.all(Array.from({ length: 10 }, (_, i) => load(`numbers/${p}-${i}.png`)));
+      return a.every(Boolean) ? a : null;
+    };
+    const [combo, score] = await Promise.all([digits('combo'), digits('score')]);
+    if (score) [score.dot, score.pct] = await Promise.all([load('numbers/score-decimal.png'), load('numbers/score-percent.png')]);
+    const colColor = cols.map((c) => rgb(`columncolor${c}`, 'rgb(255,255,255)'));
+    const tinted = {};   // the grey column light, coloured per column
+    const colLight = colColor.map((c) => (colImg ? (tinted[c] || (tinted[c] = tintImage(colImg, c))) : null));
+    return {
+      name: m.name, N, cols, note, lnHead, lnBody, lnEnd, recUp, recDown, bg, left, right, hitpos, timing, colLight, colColor,
+      hit, hold, judges, combo, score, hbBg, hbFg,
+      colSize: num('columnsize', N === 4 ? 85 : 60), hitPos: num('hitposoffsety', 0), recOff: num('receptorposoffsety', 0),
+      wNote: num('widthfornoteheightscale', 0),
+      notePad: num('notepadding', 0), recOver: flag('receptorsoverhitobjects', true), drawEnd: flag('drawlongnoteend', true),
+      bgAlpha: clamp(num('bgmaskalpha', 1), 0, 1), colLightScale: num('columnlightingscale', 1), colLightOff: num('columnlightingoffsety', 0),
+      hlX: num('hitlightingx', 0), hlY: num('hitlightingy', 0), hlFps: num('hitlightingfps', 60) || 60, hlScale: num('hitlightingscale', 100),
+      holdFps: num('holdlightingfps', 60) || 60, holdScale: num('holdlightingscale', 100),
+      burstY: num('judgementburstposy', 0), burstScale: num('judgementhitburstscale', 150), burstFps: num('judgementhitburstfps', 60) || 60,
+      comboX: num('comboposx', 0), comboY: num('comboposy', 0), comboScale: num('combodisplayscale', 100),
+      scoreX: num('scoredisplayposx', 10), scoreY: num('scoredisplayposy', 5), scoreScale: num('scoredisplayscale', 100),
+      accX: num('accuracydisplayposx', -10), accY: num('accuracydisplayposy', 5), accScale: num('accuracydisplayscale', 100),
+      hbType: ini.healthbartype || 'Vertical', hbAlign: ini.healthbarkeysalignment || 'LeftStage',
+      hbX: num('healthbarposoffsetx', 0), hbY: num('healthbarposoffsety', 0), hbScale: num('healthbarscale', 100),
+      timingPx: num('timingbarpixelsize', 2), timingColor: rgb('timinglinecolor', 'rgb(255,255,255)'),
+      progA: rgb('songtimeprogressactivecolor', 'rgb(255,255,255)'), progI: rgb('songtimeprogressinactivecolor', 'rgb(90,90,90)'),
+    };
+  },
+};
+
+class Game {
+  constructor() {
+    this.cv = $('#game-canvas');
+    this.g = this.cv.getContext('2d');
+    this.keyBox = $('#gear-keys');   // the glass key tiles under the judgement line (built-in gear only)
+    this.keyEls = [];
+    this.keyOn = [];
+    this.bg = document.createElement('canvas');
+    this.thumb = null;
+    this.running = false;
+    this.paused = false;
+    this.raf = 0;
+    addEventListener('resize', () => this.resize());
+    addEventListener('keydown', (e) => this.onKeyDown(e));
+    addEventListener('keyup', (e) => this.onKeyUp(e));
+    addEventListener('blur', () => { if (this.running && !this.paused && !this.finished) this.pause(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.running && !this.paused && !this.finished) this.pause(); });
+    // touch / pen / mouse: every lane is a touch pad over its whole height
+    this.ptrLane = new Map();
+    for (const [ev, kind] of [['pointerdown', 'down'], ['pointermove', 'move'], ['pointerup', 'up'], ['pointercancel', 'up']]) {
+      this.cv.addEventListener(ev, (e) => this.onPointer(e, kind), { passive: false });
+    }
+    this.cv.addEventListener('contextmenu', (e) => e.preventDefault());
+    $('#btn-pause').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.running && !this.finished) (this.paused ? this.resume() : this.pause()); });
+    $$('#pause-overlay [data-act]').forEach((b) => b.addEventListener('click', () => this.action(b.dataset.act)));
+    $('#yt-tap').addEventListener('click', () => { Tube.play(); $('#yt-tap').classList.add('hidden'); });
+    Tube.onError = (why) => {
+      if (!this.running) return;
+      toast(why, 4000);
+      if (this.yt) this.quit(); else { this.mvOn = false; Tube.show(false); }
+    };
+    $$('#pause-overlay [data-tune]').forEach((b) => b.addEventListener('click', () => {
+      const k = b.dataset.tune, d = +b.dataset.d;
+      if (k === 'speed') S.speed = clamp(+(S.speed + d).toFixed(1), 1, 10);
+      else S[k] = clamp(S[k] + d, -OFFSET_LIMIT, OFFSET_LIMIT);
+      saveSettings(); this.tuneInfo();
+    }));
+  }
+
+  async open(song, keys, diff) {
+    this.song = song; this.keys = keys; this.diff = diff;
+    if (TOUCH && document.fullscreenEnabled && !document.fullscreenElement) {
+      document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+    }
+    if (document.activeElement) document.activeElement.blur();
+    show('game');
+    $('#loading-overlay').classList.remove('hidden');
+    $('#pause-overlay').classList.add('hidden');
+    const vid = ytIdOf(song);
+    const useYt = !!(S.yt && vid), wantMv = !!(S.mv && vid);
+    $('#loading-text').textContent = useYt ? '채보와 유튜브 영상을 불러오는 중…' : '채보와 음원을 불러오는 중…';
+    Tube.show(false);
+    try {
+      AudioSys.init();
+      await AudioSys.ctx.resume();
+      let tubeErr = null;
+      const tube = useYt || wantMv
+        ? Tube.prepare(vid, !useYt).then(() => true, (e) => { tubeErr = e.message; return false; })
+        : Promise.resolve(false);
+      const [chart, buf, tubeOk, skin] = await Promise.all([
+        api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}`),
+        useYt ? Promise.resolve(null) : AudioSys.load(song.id),
+        tube,
+        S.skin && !GEARS[S.skin] ? Skins.forKeys(S.skin, keys).catch((e) => { toast(`스킨을 못 불러와서 기본 기어로 쳐요: ${e.message}`, 3500); return null; }) : null,
+      ]);
+      this.chart = chart;
+      this.sk = skin;
+      this.gearV = S.skin === '@v2' ? 2 : 1;
+      this.buffer = buf;
+      this.yt = useYt && tubeOk;
+      if (useYt && !tubeOk) {   // YouTube said no: play the file on this PC instead
+        toast(`${tubeErr}. 이번 판은 내 PC 음원으로 틀어요`, 4500);
+        this.buffer = await AudioSys.load(song.id);
+      } else if (wantMv && !tubeOk) {
+        toast(`뮤비 배경을 못 틀어요: ${tubeErr}`, 3500);
+      }
+      this.mvOn = tubeOk && !!S.mv;
+      this.dur = this.buffer ? this.buffer.duration : (chart.meta.duration || song.duration || 0);
+      this.cover = await loadCover(song);
+      this.tint = pickTint(this.cover) || DEFAULT_TINT;
+      this.dName = diffName(diff, chart.meta);
+      this.disc = null;
+      this.thumb = null;
+      if (song.has_thumb) {
+        const img = new Image(); img.crossOrigin = 'anonymous';
+        img.src = `${API}/api/songs/${song.id}/thumb`;
+        await img.decode().catch(() => null);
+        if (img.naturalWidth) this.thumb = img;
+      }
+    } catch (e) {
+      toast('불러오기 실패: ' + e.message, 4000);
+      show('home');
+      return;
+    }
+    $('#loading-overlay').classList.add('hidden');
+    this.resize();
+    this.start();
+  }
+
+  /* ---------------- setup */
+  build() {
+    const K = this.keys;
+    this.notes = this.chart.notes.map((n, i) => ({ id: i, t: n.t, lane: n.l, end: n.e, src: n.k, state: 0, res: null }));
+    this.lanes = Array.from({ length: K }, () => []);
+    for (const n of this.notes) this.lanes[n.lane].push(n);
+    this.ptr = new Array(K).fill(0);
+    this.laneHold = new Array(K).fill(0);
+    this.ptrLane.clear();
+    this.drawStart = 0;
+    this.total = this.chart.meta.judgements || 1;
+    this.counts = { perfect: 0, great: 0, good: 0, miss: 0 };
+    this.sum = 0; this.judged = 0;
+    this.combo = 0; this.maxCombo = 0;
+    this.fast = 0; this.slow = 0;
+    this.timeline = [];
+    this.pressed = new Array(K).fill(false);
+    this.beam = new Array(K).fill(0);
+    this.laneFlash = new Array(K).fill(0);
+    this.holding = new Array(K).fill(null);
+    this.skHit = new Array(K).fill(null);
+    this.particles = [];
+    this.rings = [];
+    this.pillars = [];
+    this.glows = [];
+    this.judgeFx = null;
+    this.comboT = -9;
+    this.groove = { gauge: 0, level: 1, flash: 0 };
+    this.shake = 0; this.pulse = 0; this.flash = 0; this.bassGlow = 0; this.bassHue = 30; this.zoom = 0;
+    this.spec = new Float32Array(40); this.mvZ = 0;
+    this.fxPtr = { drums: 0, bass: 0, impacts: 0, callouts: 0, beats: 0, melody: 0, leads: 0 };
+    this.melTrail = []; this.lead = null; this.leadT = -9;
+    this.callout = null;
+    this.milestone = null;
+    this.displayScore = 0;
+    this.lastNoteEnd = this.notes.reduce((m, n) => Math.max(m, n.end ?? n.t), 0);
+    this.finished = false;
+    this.auto = !!S.auto;
+    this.now = -LEAD_IN;
+    this.view = -LEAD_IN;
+    this.drawBackground();
+  }
+
+  start() {
+    this.build();
+    this.stopSource();
+    Clock.reset();
+    $('#yt-tap').classList.add('hidden');
+    if (this.yt) {
+      // the video is the clock: count in on our own, then follow the player
+      Tube.player.setVolume(Math.round(S.music * 100));
+      Tube.seek(0);
+      const now = performance.now();
+      this.yc = { mode: 'lead', lead0: now, t: -LEAD_IN, perf: now, played: false, wait0: 0, kick: 0, pausedAt: 0 };
+    } else {
+      const ctx = AudioSys.ctx;
+      AudioSys.music.gain.value = S.music;
+      const src = ctx.createBufferSource();
+      src.buffer = this.buffer;
+      src.connect(AudioSys.music);
+      this.startCtx = ctx.currentTime + LEAD_IN;
+      src.start(this.startCtx);
+      this.source = src;
+      if (this.mvOn) { Tube.seek(0); this.mvs = { kick: 0, check: 0, seek: 0 }; }
+    }
+    Tube.show(this.mvOn);
+    this.running = true;
+    this.paused = false;
+    if (!this.raf) this.raf = requestAnimationFrame((t) => this.frame(t));
+  }
+
+  stopSource() {
+    if (this.source) { try { this.source.stop(); } catch (_) { /* empty */ } this.source.disconnect(); this.source = null; }
+    if (this.yt || this.mvOn) Tube.pause();
+  }
+
+  /* ---------------- song time: judgement clock (키 딜레이) and display clock (화면 싱크).
+     YouTube mode adds 유튜브 싱크 to both: it moves the whole song, as heard. */
+  baseTime(perfMs) {
+    if (!this.yt) return Clock.at(perfMs) - this.startCtx;
+    const c = this.yc;
+    if (c.mode === 'lead') return Math.min(0, -LEAD_IN + (perfMs - c.lead0) / 1000);
+    if (c.mode === 'run') return c.t + (perfMs - c.perf) / 1000;
+    return c.t;   // waiting for the video (buffering, ad, paused)
+  }
+  ytShift() { return this.yt ? S.yoff : 0; }
+  songTime(perfMs) { return this.baseTime(perfMs) - (S.offset + this.ytShift()) / 1000; }
+  viewTime(perfMs) { return this.baseTime(perfMs) - (S.voffset + this.ytShift()) / 1000; }
+
+  /* The player only reports its position every so often (and extrapolates in between), so
+     the game keeps its own smooth clock and steers it toward the video a few ms per frame,
+     the whole song long. A big gap (seek, stall) snaps straight to the video. */
+  ytTick(perf) {
+    const c = this.yc, st = Tube.state();
+    if (c.mode === 'lead') {
+      const t = -LEAD_IN + (perf - c.lead0) / 1000;
+      if (!c.played && t >= -0.3) { Tube.play(); c.played = true; c.wait0 = perf; }
+      if (c.played && st === 1 && Tube.time() > 0.02) this.ytAnchor(perf, Tube.time() - (performance.now() - perf) / 1000);
+      else if (c.played && perf - c.wait0 > 3500 && st !== 3) $('#yt-tap').classList.remove('hidden');
+      return;
+    }
+    if (c.mode === 'hold') {
+      if (st === 1) this.ytAnchor(perf, Tube.time() - (performance.now() - perf) / 1000);
+      else if (st === 2 && perf - c.kick > 1500) { c.kick = perf; Tube.play(); }
+      if (st !== 1 && st !== 3 && perf - c.perf > 3500) $('#yt-tap').classList.remove('hidden');
+      return;
+    }
+    const est = c.t + (perf - c.perf) / 1000;
+    c.perf = perf;
+    if (st === 3 || st === 2 || st === -1) { c.t = est; c.mode = 'hold'; return; }
+    if (st === 0) { c.t = est; return; }   // the video is over: let the clock run out
+    // the player extrapolates its time to the moment we ask, a little after this frame began
+    const vt = Tube.time() - (performance.now() - perf) / 1000;
+    const err = vt - est;
+    c.err = err;
+    c.t = Math.abs(err) > 0.25 ? vt : est + clamp(err * 0.06, -0.004, 0.004);
+  }
+  ytAnchor(perf, t) {
+    const c = this.yc;
+    c.t = t; c.perf = perf; c.mode = 'run';
+    $('#yt-tap').classList.add('hidden');
+  }
+  // file mode with the video as a backdrop: the sound is the clock, the video follows loosely
+  mvTick(t, perf) {
+    const m = this.mvs, st = Tube.state();
+    if (t < 0) return;
+    if (st !== 1 && st !== 3) {
+      if (perf - m.kick > 1200) { m.kick = perf; Tube.seek(t + 0.2); Tube.play(); }
+      return;
+    }
+    if (st === 1 && perf - m.check > 400) {
+      m.check = perf;
+      if (Math.abs(Tube.time() - t) > 0.3 && perf - m.seek > 2500) { m.seek = perf; Tube.seek(t + 0.15); }
+    }
+  }
+
+  /* ---------------- input */
+  onKeyDown(e) {
+    if (!$('#game').classList.contains('active')) {
+      if ($('#result').classList.contains('active')) {
+        if (e.code === 'KeyR') { e.preventDefault(); this.retry(); }
+        if (e.code === 'Enter' || e.code === 'Escape') { e.preventDefault(); this.backToList(); }
+      }
+      return;
+    }
+    if (!this.running) return;
+    if (e.code === 'Escape') { e.preventDefault(); this.paused ? this.resume() : this.pause(); return; }
+    if (e.code === 'F3' || e.code === 'F4') { e.preventDefault(); S.speed = clamp(+(S.speed + (e.code === 'F4' ? 0.1 : -0.1)).toFixed(1), 1, 10); saveSettings(); this.tuneInfo(); return; }
+    if (e.code === 'F7' || e.code === 'F8') {  // F7/F8 키 딜레이, Shift 화면 싱크, Ctrl 유튜브 싱크
+      e.preventDefault();
+      const k = e.shiftKey ? 'voffset' : e.ctrlKey && this.yt ? 'yoff' : 'offset';
+      S[k] = clamp(S[k] + (e.code === 'F8' ? 5 : -5), -OFFSET_LIMIT, OFFSET_LIMIT);
+      saveSettings(); this.tuneInfo(); return;
+    }
+    if (this.paused) {
+      if (e.code === 'KeyR') this.action('restart');
+      if (e.code === 'KeyQ') this.action('quit');
+      return;
+    }
+    if (e.code === 'Enter' && this.notesDone()) { e.preventDefault(); this.finish(); return; }
+    const lane = KEYMAPS[this.keys].indexOf(e.code);
+    if (lane < 0) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    this.laneDown(lane, e.timeStamp);
+  }
+  onKeyUp(e) {
+    if (!this.running || !this.notes) return;
+    const lane = KEYMAPS[this.keys].indexOf(e.code);
+    if (lane < 0) return;
+    this.laneUp(lane, e.timeStamp);
+  }
+
+  laneAt(x) { return clamp(Math.floor((x - this.fieldX) / this.laneW), 0, this.keys - 1); }
+  onPointer(e, kind) {
+    if (!this.running || !this.notes) return;
+    e.preventDefault();
+    if (kind === 'down') {
+      if (e.pointerType !== 'mouse') TOUCH = true;
+      if (this.paused) return;
+      if (this.notesDone() && !this.finished && this.now > this.lastNoteEnd + 1) { this.finish(); return; }
+      try { this.cv.setPointerCapture(e.pointerId); } catch (_) { /* empty */ }
+      const l = this.laneAt(e.clientX);
+      this.ptrLane.set(e.pointerId, l);
+      this.laneDown(l, e.timeStamp);
+    } else if (kind === 'move') {
+      const old = this.ptrLane.get(e.pointerId);
+      if (old === undefined || this.paused) return;
+      const l = this.laneAt(e.clientX);
+      if (l === old) return;
+      // sliding a finger onto the next lane taps it (rolls / trills on glass)
+      this.ptrLane.set(e.pointerId, l);
+      this.laneUp(old, e.timeStamp);
+      this.laneDown(l, e.timeStamp);
+    } else {
+      const l = this.ptrLane.get(e.pointerId);
+      if (l === undefined) return;
+      this.ptrLane.delete(e.pointerId);
+      this.laneUp(l, e.timeStamp);
+    }
+  }
+  laneDown(lane, ts) {
+    this.laneHold[lane]++;
+    this.pressed[lane] = true;
+    this.beam[lane] = 1;
+    AudioSys.hit();
+    if (this.auto) return;
+    Clock.sync();
+    this.press(lane, this.songTime(ts || performance.now()));
+  }
+  laneUp(lane, ts) {
+    this.laneHold[lane] = Math.max(0, this.laneHold[lane] - 1);
+    if (this.laneHold[lane] > 0) return;  // another finger / key still on this lane
+    this.pressed[lane] = false;
+    if (this.auto || this.paused) return;
+    const n = this.holding[lane];
+    if (n) this.release(n, lane, this.songTime(ts || performance.now()));
+  }
+
+  press(lane, t) {
+    const list = this.lanes[lane];
+    let i = this.ptr[lane];
+    while (i < list.length && list[i].state === 2) i++;
+    let best = null, bd = 1e9;
+    for (let j = i; j < Math.min(list.length, i + 3); j++) {
+      const n = list[j];
+      if (n.state !== 0) continue;
+      const d = t - n.t;
+      if (Math.abs(d) < Math.abs(bd)) { best = n; bd = d; }
+    }
+    if (!best || bd < -EARLY_MISS || bd > JUDGES[2].win) return; // ghost tap
+    const jd = JUDGES.find((J) => Math.abs(bd) <= J.win) || MISS;
+    this.judge(jd, bd, best, lane);
+    if (best.end != null && jd !== MISS) { best.state = 1; this.holding[lane] = best; }
+    else {
+      best.state = 2;
+      if (best.end != null) this.judge(MISS, 0, best, lane, true);
+    }
+  }
+
+  release(n, lane, t) {
+    this.holding[lane] = null;
+    n.state = 2;
+    const d = t - n.end;
+    if (d >= -0.09) this.judge(JUDGES[0], 0, n, lane, true);
+    else if (d >= -0.2) this.judge(JUDGES[1], 0, n, lane, true);
+    else this.judge(MISS, 0, n, lane, true);
+  }
+
+  judge(jd, d, note, lane, tail = false) {
+    this.counts[jd.id]++;
+    this.sum += jd.val;
+    this.judged++;
+    if (jd === MISS) {
+      this.combo = 0;
+      this.groove.gauge = 0;
+      if (this.groove.level > 1) { this.groove.level = 1; this.groove.flash = -1; }
+      this.shakeBy(3);
+    } else {
+      this.combo++;
+      this.maxCombo = Math.max(this.maxCombo, this.combo);
+      this.comboT = this.now;
+      this.groove.gauge += jd.id === 'perfect' ? 0.045 : jd.id === 'great' ? 0.028 : 0.01;
+      if (this.groove.gauge >= 1) {
+        this.groove.gauge = 0;
+        if (this.groove.level < 5) { this.groove.level++; this.groove.flash = 1; this.grooveUp(); }
+      }
+      if (!tail && jd.id !== 'perfect') { if (d < 0) this.fast++; else this.slow++; }
+      this.hitFx(lane, note, jd, tail);
+      if (this.combo > 0 && this.combo % 100 === 0) this.milestone = { n: this.combo, t: this.now };
+    }
+    if (!tail) this.timeline.push([note.t, jd === MISS ? null : d]);
+    this.judgeFx = { jd, d, t: this.now, tail };
+  }
+
+  notesDone() { return this.notes && this.judged >= this.total; }
+
+  /* ---------------- pause / flow */
+  pause() {
+    if (!this.running || this.paused) return;
+    this.paused = true;
+    AudioSys.ctx.suspend();
+    if (this.yt) {
+      const now = performance.now(), c = this.yc;
+      if (c.mode === 'lead') c.pausedAt = now;
+      else { c.t = this.baseTime(now); c.perf = now; c.mode = 'hold'; }
+    }
+    if (this.yt || this.mvOn) Tube.pause();
+    this.pressed.fill(false);
+    this.laneHold.fill(0);
+    this.ptrLane.clear();
+    this.tuneInfo();
+    $('#pause-overlay').classList.remove('hidden');
+  }
+  resume() {
+    if (!this.paused) return;
+    $('#pause-overlay').classList.add('hidden');
+    for (let l = 0; l < this.keys; l++) {
+      const n = this.holding[l];
+      if (n) { this.holding[l] = null; n.state = 2; this.judge(MISS, 0, n, l, true); }
+    }
+    AudioSys.ctx.resume().then(() => {
+      this.paused = false;
+      Clock.reset();
+      if (this.yt) {
+        const c = this.yc;
+        if (c.mode === 'lead') { c.lead0 += performance.now() - c.pausedAt; if (c.played) Tube.play(); }
+        else { c.perf = performance.now(); Tube.play(); }   // the clock waits until the video moves again
+      } else if (this.mvOn) this.mvs.kick = 0;
+    });
+  }
+  tuneInfo() {
+    $('#pause-speed').textContent = S.speed.toFixed(1);
+    $('#pause-offset').textContent = fmtMs(S.offset);
+    $('#pause-voffset').textContent = fmtMs(S.voffset);
+    $('#pause-yoffset').textContent = fmtMs(S.yoff);
+    $('#tune-yt').classList.toggle('hidden', !this.yt);
+    this.tuneT = this.now;
+  }
+  action(a) {
+    if (a === 'resume') this.resume();
+    if (a === 'restart') { $('#pause-overlay').classList.add('hidden'); AudioSys.ctx.resume(); this.start(); }
+    if (a === 'quit') { this.quit(); }
+  }
+  quit() {
+    this.running = false;
+    this.stopSource();
+    Tube.show(false);
+    AudioSys.ctx.resume();
+    $('#pause-overlay').classList.add('hidden');
+    exitFull();
+    show('home');
+    if (selected) selectSong(selected.id);
+  }
+  retry() { show('game'); this.resize(); AudioSys.ctx.resume(); this.start(); }
+  backToList() { Tube.show(false); exitFull(); show('home'); if (selected) selectSong(selected.id); }
+
+  /* ---------------- frame */
+  frame(ts) {
+    this.raf = 0;
+    if (!this.running) return;
+    if (!this.paused) {
+      if (this.yt) this.ytTick(ts); else Clock.sync();
+      const t = this.songTime(ts);
+      const dt = clamp(t - this.now, 0, 0.1);
+      this.now = t;
+      this.view = this.viewTime(ts);
+      this.update(t, dt);
+      this.updateVisual(this.view);
+      if (this.mvOn && !this.yt) this.mvTick(this.view, ts);
+    }
+    this.render(this.view);
+    if (this.running) this.raf = requestAnimationFrame((x) => this.frame(x));
+  }
+
+  update(t, dt) {
+    const K = this.keys;
+    const lateWin = JUDGES[2].win;
+    for (let l = 0; l < K; l++) {
+      const list = this.lanes[l];
+      if (this.auto) {
+        // press every note that is due (frames can be late, e.g. in a background tab)
+        for (let i = this.ptr[l]; i < list.length; i++) {
+          const n = list[i];
+          if (n.t > t) break;
+          if (n.state === 0) { this.beam[l] = 1; this.press(l, n.t); }
+          if (n.state === 1 && t >= n.end) { this.holding[l] = null; n.state = 2; this.judge(JUDGES[0], 0, n, l, true); }
+        }
+      }
+      const h = this.holding[l];
+      if (h) {
+        if (t >= h.end) { this.holding[l] = null; h.state = 2; this.judge(JUDGES[0], 0, h, l, true); }
+        else if (S.fx > 0 && !this.sk && Math.random() < 0.6) this.spark(l, SRC[h.src]?.mid || '#fff', 1);
+        if (this.auto) this.beam[l] = 1;
+      }
+      for (let i = this.ptr[l]; i < list.length; i++) {
+        const n = list[i];
+        if (n.state === 2) continue;
+        if (n.state === 0 && t - n.t > lateWin) {
+          n.state = 2;
+          this.judge(MISS, lateWin, n, l);
+          if (n.end != null) this.judge(MISS, 0, n, l, true);
+          continue;
+        }
+        break;
+      }
+      while (this.ptr[l] < list.length && list[this.ptr[l]].state === 2) this.ptr[l]++;
+      if (!this.pressed[l] && !(this.auto && this.holding[l])) this.beam[l] = Math.max(0, this.beam[l] - dt * 7);
+      this.laneFlash[l] = Math.max(0, this.laneFlash[l] - dt * 4);
+    }
+
+    const p = this.fxPtr;
+    const co = this.chart.callouts;
+    while (p.callouts < co.length && co[p.callouts].t - 0.5 <= t) this.callout = { ...co[p.callouts++], shown: t };
+
+    this.pulse = Math.max(0, this.pulse - dt * 5);
+    this.zoom = Math.max(0, this.zoom - dt * 3.5);
+    this.flash = Math.max(0, this.flash - dt * 4);
+    this.bassGlow = Math.max(0, this.bassGlow - dt * 1.6);
+    if (this.yt) for (let i = 0; i < 40; i++) this.spec[i] = Math.max(0, this.spec[i] - dt * 1.7);
+    this.shake = Math.max(0, this.shake - dt * 18);
+    if (this.groove.flash > 0) this.groove.flash = Math.max(0, this.groove.flash - dt * 1.2);
+    if (this.groove.flash < 0) this.groove.flash = Math.min(0, this.groove.flash + dt * 1.5);
+    const target = Math.floor(1e6 * this.sum / this.total);
+    this.displayScore = this.displayScore + (target - this.displayScore) * Math.min(1, dt * 12);
+
+    // particles
+    for (const q of this.particles) {
+      q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += q.g * dt; q.vx *= 0.985;
+    }
+    this.particles = this.particles.filter((q) => q.life > 0);
+    for (const r of this.rings) { r.life -= dt; r.r += r.vr * dt; }
+    this.rings = this.rings.filter((r) => r.life > 0);
+    for (const e of this.pillars) e.life -= dt;
+    this.pillars = this.pillars.filter((e) => e.life > 0);
+    for (const e of this.glows) e.life -= dt;
+    this.glows = this.glows.filter((e) => e.life > 0);
+
+    if (!this.finished) {
+      const dur = this.dur;
+      if (t > dur + 0.3 || (this.notesDone() && t > this.lastNoteEnd + 1.5 && t > dur - 0.1)) this.finish();
+    }
+  }
+
+  // music-driven effects from the extracted stems, on the display clock so they
+  // line up with what is heard/seen (화면 싱크)
+  updateVisual(t) {
+    const fx = this.chart.fx, p = this.fxPtr, shakeOn = S.shake && S.fx > 0;
+    while (p.drums < fx.drums.length && fx.drums[p.drums].t <= t) {
+      const h = fx.drums[p.drums++];
+      if (t - h.t > 0.2) continue;
+      if (this.yt) {
+        if (h.k > 0.2) this.specHit(0, 7, h.k);
+        if (h.s > 0.2) this.specHit(9, 22, h.s * 0.85);
+        if (h.h > 0.2) this.specHit(25, 40, h.h * 0.6);
+        if (h.c) this.specHit(16, 40, 0.8);
+      }
+      if (h.k > 0.3) { this.pulse = Math.max(this.pulse, h.k); this.zoom = Math.max(this.zoom, h.k * 0.6); if (shakeOn) this.shake = Math.max(this.shake, h.k * 2.2 * (S.fx === 2 ? 1.6 : 1)); }
+      if (h.s > 0.3) this.flash = Math.max(this.flash, h.s * 0.55);
+      if (h.c) this.flash = Math.max(this.flash, 0.9);
+    }
+    while (p.bass < fx.bass.length && fx.bass[p.bass].t <= t) {
+      const b = fx.bass[p.bass++];
+      this.bassGlow = Math.max(this.bassGlow, b.s);
+      if (this.yt) this.specHit(2, 10, b.s * 0.9);
+      if (b.pitch != null) {
+        const [lo, hi] = fx.pitch_range;
+        this.bassHue = 200 + clamp((b.pitch - lo) / (hi - lo + 1e-6), 0, 1) * 160;
+      }
+    }
+    while (p.impacts < fx.impacts.length && fx.impacts[p.impacts] <= t) {
+      const it = fx.impacts[p.impacts++];
+      if (t - it < 0.2) this.impact();
+    }
+    // lead melody: ribbons on the field edges at the note's pitch height
+    const mel = fx.melody || [], lds = fx.leads || [];
+    while (p.leads < lds.length && lds[p.leads].t <= t) {
+      const ld = lds[p.leads++];
+      if (ld.stem !== this.lead) { this.lead = ld.stem; this.leadT = t; }
+    }
+    while (p.melody < mel.length && mel[p.melody].t <= t) {
+      const m = mel[p.melody++];
+      if (this.yt) { const c = 12 + Math.round(m.pn * 16); this.specHit(c - 3, c + 4, m.s * 0.8); }
+      if (t - m.t > 0.2 || S.fx === 0) continue;
+      this.melTrail.push({ pn: m.pn, src: m.src, s: m.s, t0: m.t, end: Math.max(m.end, m.t + 0.25) });
+    }
+    if (this.melTrail.length) this.melTrail = this.melTrail.filter((r) => t < r.end + 0.4).slice(-24);
+  }
+
+  // YouTube mode can't read the sound, so the side bars are rebuilt from the song's analysis
+  specHit(lo, hi, v) {
+    for (let i = Math.max(0, lo); i < Math.min(40, hi); i++) this.spec[i] = Math.max(this.spec[i], v * (0.7 + 0.3 * Math.random()));
+  }
+
+  drawMelody(g, t) {
+    if (!this.melTrail.length) return;
+    const H = this.H, x0 = this.edgeL - 3, x1 = this.edgeR + 3;
+    g.save();
+    g.globalCompositeOperation = 'lighter';
+    for (const r of this.melTrail) {
+      const age = t - r.t0, fade = t <= r.end ? 1 : clamp(1 - (t - r.end) / 0.4, 0, 1);
+      const y = H * 0.14 + (1 - r.pn) * H * 0.56;
+      const len0 = (34 + 90 * clamp(r.s, 0, 1)) * (S.fx === 2 ? 1.3 : 1) * clamp(age / 0.08, 0.25, 1);
+      const col = SRC[r.src] || SRC.o;
+      const th = 2 + (age < 0.1 ? 3 * (1 - age / 0.1) : 0);
+      for (const [xa, dir] of [[x0, -1], [x1, 1]]) {
+        const len = dir > 0 && this.panel ? Math.min(len0, 44) : len0;  // keep clear of the song panel
+        const lg = g.createLinearGradient(xa, 0, xa + dir * len, 0);
+        lg.addColorStop(0, col.hi); lg.addColorStop(0.35, col.mid); lg.addColorStop(1, 'rgba(0,0,0,0)');
+        g.globalAlpha = 0.85 * fade;
+        g.fillStyle = lg;
+        g.fillRect(Math.min(xa, xa + dir * len), y - th / 2, len, th);
+        if (age < 0.12) { g.globalAlpha = (1 - age / 0.12) * 0.9; g.fillStyle = col.hi; g.beginPath(); g.arc(xa, y, 5, 0, 7); g.fill(); }
+      }
+    }
+    g.restore();
+  }
+
+  /* ---------------- effects */
+  shakeBy(a) { if (S.shake && S.fx > 0) this.shake = Math.max(this.shake, a); }
+  laneX(l) { return this.fieldX + l * this.laneW; }
+  spark(l, color, n = 1) {
+    const x = this.laneX(l) + this.laneW / 2, y = this.judgeY;
+    for (let i = 0; i < n; i++) {
+      this.particles.push({ x: x + (Math.random() - 0.5) * this.laneW * 0.6, y, vx: (Math.random() - 0.5) * 60, vy: -180 - Math.random() * 260, g: 300, life: 0.35 + Math.random() * 0.25, max: 0.6, size: 1.5 + Math.random() * 2, color });
+    }
+  }
+  hitFx(l, note, jd, tail) {
+    if (this.sk) { this.laneFlash[l] = 1; this.skHit[l] = this.now; return; }   // the skin's hit lighting
+    const lvl = S.fx;
+    const col = SRC[note.src] || SRC.c;
+    const x = this.laneX(l) + this.laneW / 2, y = this.judgeY;
+    this.laneFlash[l] = 1;
+    const n = [6, 14, 26][lvl] * (jd.id === 'perfect' ? 1 : 0.6) * (tail ? 0.6 : 1) * (1 + (this.groove.level - 1) * 0.15);
+    for (let i = 0; i < n; i++) {
+      const a = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.1;
+      const sp = 220 + Math.random() * 520 * (lvl === 2 ? 1.3 : 1);
+      this.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 900, life: 0.35 + Math.random() * 0.35, max: 0.7, size: 1.5 + Math.random() * 2.8, color: Math.random() < 0.3 ? '#ffffff' : col.mid });
+    }
+    if (lvl > 0) this.rings.push({ x, y, r: this.laneW * 0.25, vr: this.laneW * (lvl === 2 ? 4.2 : 3), life: 0.32, max: 0.32, color: jd.id === 'perfect' ? col.hi : jd.color, w: 3 });
+    if (lvl === 2 && jd.id === 'perfect' && !tail) this.rings.push({ x, y, r: 4, vr: this.laneW * 1.6, life: 0.22, max: 0.22, color: '#ffffff', w: 6 });
+    const perfect = jd.id === 'perfect';
+    // bloom at the hit point, a column of light up the lane, a flat shock wave along the line, fast streaks
+    this.glows.push({ x, y, r: this.laneW * (perfect ? 1.3 : 0.95), life: 0.2, max: 0.2, color: perfect ? col.hi : jd.color, a: tail ? 0.5 : 0.9 });
+    if (lvl > 0 && !tail) this.pillars.push({ l, life: 0.3, max: 0.3, color: perfect ? col.mid : jd.color, a: perfect ? 1 : 0.6 });
+    if (lvl > 0 && !tail) this.rings.push({ x, y, r: this.laneW * 0.3, vr: this.laneW * (perfect ? 6 : 4), life: 0.26, max: 0.26, color: perfect ? '#ffffff' : jd.color, w: 2.5, flat: 0.22 });
+    if (lvl > 0) {
+      const ns = Math.round((perfect ? 7 : 4) * (lvl === 2 ? 1.5 : 1) * (tail ? 0.5 : 1));
+      for (let i = 0; i < ns; i++) {
+        const a = -Math.PI / 2 + (Math.random() - 0.5) * 0.9;
+        const sp = 600 + Math.random() * 700;
+        this.particles.push({ x: x + (Math.random() - 0.5) * this.laneW * 0.5, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 1400,
+          life: 0.16 + Math.random() * 0.14, max: 0.3, size: 1.5 + Math.random() * 1.5, color: Math.random() < 0.5 ? '#ffffff' : col.hi, streak: true });
+      }
+    }
+  }
+  impact() {
+    const x = this.fieldX + this.fieldW / 2, y = this.judgeY;
+    this.flash = 1;
+    this.zoom = 1.2;
+    this.shakeBy(7);
+    if (S.fx === 0 || this.sk) return;
+    this.rings.push({ x, y, r: 10, vr: this.H * 1.6, life: 0.6, max: 0.6, color: '#ffffff', w: 10 });
+    this.rings.push({ x, y, r: 10, vr: this.H * 1.1, life: 0.7, max: 0.7, color: this.tc(1), w: 5 });
+    const n = S.fx === 2 ? 90 : 40;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 300 + Math.random() * 900;
+      this.particles.push({ x, y: this.H * 0.45, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 200, life: 0.6 + Math.random() * 0.5, max: 1.1, size: 2 + Math.random() * 3, color: i % 2 ? '#ffffff' : this.tc(1) });
+    }
+  }
+  grooveUp() {
+    if (S.fx === 0 || this.sk) return;
+    const x = this.fieldX + this.fieldW / 2;
+    this.rings.push({ x, y: this.H * 0.3, r: 20, vr: this.fieldW * 2.2, life: 0.5, max: 0.5, color: this.tc(1), w: 6 });
+  }
+
+  /* ---------------- layout */
+  // a skin sets the lane width, the receptors at the bottom and the hit position above them
+  skinLayout(W, H, K) {
+    const sk = this.sk, s = H / 768;
+    this.laneW = Math.max(TOUCH ? 44 : 20, Math.round(Math.min(sk.colSize * s, (W - 12) / K)));
+    this.fieldW = this.laneW * K;
+    this.fieldX = Math.round((W - this.fieldW) / 2);
+    const ref = sk.note.find(Boolean), rec = sk.recUp.find(Boolean);
+    // WidthForNoteHeightScale, when the skin sets it, sizes note heights instead of the lane width
+    this.noteHW = sk.wNote > 0 ? sk.wNote * s : 0;
+    this.noteH = ref ? Math.max(4, Math.round((this.noteHW || this.laneW) * ref.height / ref.width)) : Math.max(12, Math.round(this.laneW * 0.24));
+    this.recH = rec ? Math.round(this.laneW * rec.height / rec.width) : 0;
+    this.recTop = H - this.recH - sk.recOff * s;
+    // the hit line, as Quaver places it: a due note's BOTTOM edge sits on it, the hit-position
+    // picture sits right above it, bar lines cross it
+    this.hitY = Math.round(this.recTop + sk.hitPos * s);
+    this.judgeY = this.hitY - this.noteH / 2;        // a due note's centre
+    this.topH = 0;
+    this.skPx = this.laneW / (ref || rec || { width: this.laneW }).width;   // skin picture px -> screen px
+    const bw = (im) => (im ? Math.round(im.width * H / im.height) : 0);
+    this.edgeL = this.fieldX - bw(sk.left);
+    this.edgeR = this.fieldX + this.fieldW + bw(sk.right);
+  }
+
+  resize() {
+    const dpr = Math.min(2, devicePixelRatio || 1);
+    const W = innerWidth, H = innerHeight;
+    this.W = W; this.H = H; this.dpr = dpr;
+    this.cv.width = Math.round(W * dpr);
+    this.cv.height = Math.round(H * dpr);
+    const K = this.keys || 6;
+    // phones (either orientation) get a wide, thumb-sized field and a compact HUD
+    this.compact = W < 760 || H < 520;
+    if (this.compact) {
+      const fw = W > H ? Math.min(W * 0.62, 640) : W - 12;
+      this.laneW = Math.floor(fw / K);
+      this.judgeY = Math.round(H * (W > H ? 0.7 : 0.72));
+    } else {
+      const f = { 4: 0.105, 5: 0.094, 6: 0.086, 7: 0.077 }[K] || 0.086;
+      this.laneW = Math.round(clamp(H * f, 48, 112));
+      // judgement line well up the screen; under it only the deck with the score
+      this.judgeY = Math.round(H * 0.7);
+    }
+    this.fieldW = this.laneW * K;
+    this.fieldX = Math.round((W - this.fieldW) / 2);
+    this.topH = this.compact ? 0 : Math.round(clamp(H * 0.082, 74, 100));
+    this.noteH = Math.max(12, Math.round(this.laneW * 0.24));
+    this.edgeL = this.fieldX; this.edgeR = this.fieldX + this.fieldW;   // outer edges of the gear
+    if (this.sk) this.skinLayout(W, H, K);
+    // "now playing" panel right of the gear: disc next to the lanes, info under it
+    const margin = W - this.edgeR;
+    this.panel = !this.compact && margin >= 260 ? { x: this.edgeR + 56, w: Math.min(340, margin - 84) } : null;
+    this.discR = this.panel ? Math.round(clamp(Math.min(this.panel.w * 0.36, H * 0.135), 46, 118)) : 20;
+    this.disc = null;
+    this.drawBackground();
+    this.layoutKeys();
+  }
+
+  // design version 2: square glass keys floating under the judgement line, one per lane. Page elements over
+  // the canvas so the browser can blur what is behind them (the lane light, the video) like real glass
+  layoutKeys() {
+    const box = this.keyBox, K = this.keys;
+    if (this.sk || this.gearV !== 2 || !K || !this.laneW) { box.classList.add('hidden'); return; }
+    const map = KEYMAPS[K] || [];
+    if (this.keyEls.length !== K) {
+      box.innerHTML = Array.from({ length: K }, () => '<div class="gkey"><b></b></div>').join('');
+      this.keyEls = [...box.children];
+      this.keyOn = new Array(K).fill(false);
+    }
+    const lw = this.laneW, room = this.H - this.judgeY;
+    const gap = Math.round(clamp(room * 0.16, 12, 56));
+    const pad = Math.max(4, Math.round(lw * 0.09));
+    const ks = Math.max(16, Math.min(lw - pad * 2, room - gap - 12));
+    this.keyEls.forEach((el, l) => {
+      el.style.cssText = `left:${this.laneX(l) + (lw - ks) / 2}px;top:${this.judgeY + gap}px;width:${ks}px;height:${ks}px;--r:${Math.round(ks * 0.24)}px`;
+      el.firstChild.textContent = TOUCH || ks < 34 ? '' : keyLabel(map[l] || '');
+      el.classList.remove('on');
+      this.keyOn[l] = false;
+    });
+    box.classList.remove('hidden');
+  }
+
+  drawBackground() {
+    const W = this.W || innerWidth, H = this.H || innerHeight;
+    const b = this.bg;
+    b.width = Math.round(W / 2); b.height = Math.round(H / 2);
+    const g = b.getContext('2d');
+    g.fillStyle = '#05050b'; g.fillRect(0, 0, b.width, b.height);
+    if (this.thumb) {
+      const img = this.thumb;
+      const sc = Math.max(b.width / img.naturalWidth, b.height / img.naturalHeight) * 1.15;
+      const w = img.naturalWidth * sc, h = img.naturalHeight * sc;
+      g.filter = 'blur(26px) saturate(.9) brightness(.72)';
+      g.drawImage(img, (b.width - w) / 2, (b.height - h) / 2, w, h);
+      g.filter = 'none';
+    } else {
+      const grd = g.createRadialGradient(b.width / 2, b.height / 2, 10, b.width / 2, b.height / 2, b.width * 0.7);
+      grd.addColorStop(0, '#2a2c3a'); grd.addColorStop(1, '#0c0c10');
+      g.fillStyle = grd; g.fillRect(0, 0, b.width, b.height);
+    }
+  }
+
+  /* ---------------- render */
+  render(t) {
+    const g = this.g, W = this.W, H = this.H, K = this.keys;
+    const fxl = S.fx;
+    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.save();
+    if (this.shake > 0.05) g.translate((Math.random() - 0.5) * this.shake * 2, (Math.random() - 0.5) * this.shake * 2);
+
+    // background: the blurred music video (a layer under the canvas), or the blurred cover
+    const z = 1.04 + this.zoom * 0.025 * (fxl ? 1 : 0);
+    const shade = 1 - S.dim * (0.75 + this.pulse * 0.25 * (fxl ? 1 : 0));
+    if (this.mvOn) {
+      g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height); g.restore();
+      if (Math.abs(z - this.mvZ) > 0.002) { this.mvZ = z; $('#mv').style.setProperty('--mvz', z.toFixed(3)); }
+    } else {
+      g.save();
+      g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-W / 2, -H / 2);
+      g.globalAlpha = 1;
+      g.drawImage(this.bg, -20, -20, W + 40, H + 40);
+      g.restore();
+    }
+    g.fillStyle = `rgba(3,3,8,${this.mvOn ? shade * 0.82 : shade})`;
+    g.fillRect(-20, -20, W + 40, H + 40);
+    if (fxl) {
+      const cx = this.fieldX + this.fieldW / 2;
+      const rg = g.createRadialGradient(cx, this.judgeY, 20, cx, this.judgeY, H * (0.6 + this.bassGlow * 0.4));
+      rg.addColorStop(0, this.tc(0.03 + this.bassGlow * 0.1));
+      rg.addColorStop(1, 'hsla(0,0%,0%,0)');
+      g.fillStyle = rg;
+      g.fillRect(0, 0, W, H);
+    }
+    this.drawSpectrum(g);
+
+    if (this.sk) this.renderSkin(g, t); else this.renderGear(g, t);
+
+    // flash overlay
+    if (this.flash > 0.02 && fxl) {
+      g.fillStyle = `rgba(255,255,255,${this.flash * (fxl === 2 ? 0.16 : 0.09)})`;
+      g.fillRect(-20, -20, W + 40, H + 40);
+    }
+    g.restore();
+
+    this.drawHud(g, t);
+  }
+
+  // the built-in gear: lanes, notes, judgement line and particle effects
+  renderGear(g, t) {
+    const H = this.H, K = this.keys, fxl = S.fx;
+    // playfield
+    const fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW, jy = this.judgeY;
+    g.fillStyle = 'rgba(14,14,18,0.74)';
+    g.fillRect(fx0, 0, fw, jy);
+    const gl = this.groove.level;
+    const edge = gl >= 3 ? this.tc(1) : gl === 2 ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)';
+    g.fillStyle = edge;
+    g.globalAlpha = 0.6 + this.pulse * 0.4;
+    g.fillRect(fx0 - 3, 0, 3, jy); g.fillRect(fx0 + fw, 0, 3, jy);
+    g.globalAlpha = 1;
+    if (fxl && !this.compact) this.drawMelody(g, t);
+    for (let l = 1; l < K; l++) { g.fillStyle = 'rgba(255,255,255,0.055)'; g.fillRect(fx0 + l * lw, 0, 1, jy); }
+
+    // beams + lane flashes
+    for (let l = 0; l < K; l++) {
+      const a = Math.max(this.beam[l] * 0.9, this.laneFlash[l] * 0.6);
+      if (a <= 0.01) continue;
+      const x = this.laneX(l);
+      const lg = g.createLinearGradient(0, jy, 0, jy - H * 0.55);
+      lg.addColorStop(0, `rgba(255,255,255,${0.3 * a})`);
+      lg.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = lg;
+      g.fillRect(x + 1, jy - H * 0.55, lw - 1, H * 0.55);
+    }
+
+    // light pillars: a hit shoots a column of light up its lane
+    for (const pl of this.pillars) {
+      const k = clamp(pl.life / pl.max, 0, 1), x = this.laneX(pl.l), ph = jy * (0.35 + 0.4 * (1 - k)) * pl.a;
+      const pg = g.createLinearGradient(0, jy, 0, jy - ph);
+      pg.addColorStop(0, pl.color); pg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.globalCompositeOperation = 'lighter';
+      g.globalAlpha = k * 0.55 * pl.a;
+      g.fillStyle = pg;
+      const inset = lw * 0.5 * (1 - k);
+      g.fillRect(x + 1 + inset * 0.5, jy - ph, lw - 1 - inset, ph);
+      g.globalAlpha = 1;
+      g.globalCompositeOperation = 'source-over';
+    }
+
+    // bar lines
+    // scroll speed is measured against the visible lane (judge line up to the score cap), so the reading time stays put
+    const pps = S.speed * (jy - this.topH) * (0.3 / 0.82);
+    const yOf = (tt) => jy - (tt - t) * pps;
+    g.fillStyle = 'rgba(255,255,255,0.14)';
+    for (const bt of this.chart.bars) {
+      const y = yOf(bt);
+      if (y > jy) continue;
+      if (y < -10) break;
+      g.fillRect(fx0, Math.round(y), fw, 1);
+    }
+
+    // notes
+    this.drawNotes(g, t, yOf);
+
+    // judge line
+    const beatPh = this.beatPhase(t);
+    if (fxl) {
+      const jg = g.createLinearGradient(0, jy - 12, 0, jy + 12);
+      jg.addColorStop(0, this.tc(0)); jg.addColorStop(0.5, this.tc(0.5)); jg.addColorStop(1, this.tc(0));
+      g.fillStyle = jg;
+      g.globalAlpha = 0.35 + 0.65 * (1 - beatPh);
+      g.fillRect(fx0, jy - 12, fw, 24);
+    }
+    g.fillStyle = '#ffffff';
+    g.globalAlpha = 0.92;
+    g.fillRect(fx0, jy - 1.5, fw, 3);
+    g.globalAlpha = 1;
+    if (fxl) {   // the hit lane's piece of the line flares
+      g.globalCompositeOperation = 'lighter';
+      for (let l = 0; l < K; l++) {
+        const f = this.laneFlash[l];
+        if (f <= 0.02) continue;
+        const x = this.laneX(l);
+        const lg2 = g.createLinearGradient(0, jy - 16, 0, jy + 16);
+        lg2.addColorStop(0, 'rgba(255,255,255,0)'); lg2.addColorStop(0.5, `rgba(255,255,255,${0.75 * f})`); lg2.addColorStop(1, 'rgba(255,255,255,0)');
+        g.fillStyle = lg2;
+        g.fillRect(x - lw * 0.15 * f, jy - 16, lw * (1 + 0.3 * f), 32);
+      }
+      g.globalCompositeOperation = 'source-over';
+    }
+
+    // under the line: see-through (the video or cover shows) with the glass keys floating in it
+    // (page elements, see layoutKeys). A pressed lane glows down into it, blurred by the glass
+    if (this.compact) {   // phones: faint dividers so the touch lanes stay readable
+      for (let l = 1; l < K; l++) { g.fillStyle = 'rgba(255,255,255,0.04)'; g.fillRect(fx0 + l * lw, jy + 2, 1, H - jy - 2); }
+    }
+    for (let l = 0; l < K; l++) {
+      const on = !!(this.pressed[l] || (this.auto && this.beam[l] > 0.6));
+      if (on !== this.keyOn[l] && this.keyEls[l]) { this.keyOn[l] = on; this.keyEls[l].classList.toggle('on', on); }
+      const a = on ? 1 : this.beam[l] * 0.5;
+      if (a <= 0.02) continue;
+      const x = this.laneX(l), dh = Math.min(90, (H - jy) * 0.5);
+      const dg = g.createLinearGradient(0, jy, 0, jy + dh);
+      dg.addColorStop(0, `rgba(255,255,255,${0.34 * a})`);
+      dg.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = dg;
+      g.fillRect(x + 1, jy + 2, lw - 1, dh);
+    }
+
+    // particles + rings (additive)
+    g.globalCompositeOperation = 'lighter';
+    for (const gl of this.glows) {
+      const k = clamp(gl.life / gl.max, 0, 1), r = gl.r * (1.25 - 0.25 * k);
+      const rg2 = g.createRadialGradient(gl.x, gl.y, 0, gl.x, gl.y, r);
+      rg2.addColorStop(0, gl.color); rg2.addColorStop(0.35, gl.color); rg2.addColorStop(1, 'rgba(0,0,0,0)');
+      g.globalAlpha = k * gl.a;
+      g.fillStyle = rg2;
+      g.fillRect(gl.x - r, gl.y - r, r * 2, r * 2);
+    }
+    if (fxl) {   // a held long note keeps glowing at the line
+      for (let l = 0; l < K; l++) {
+        if (!this.holding[l]) continue;
+        const x = this.laneX(l) + lw / 2, c = (SRC[this.holding[l].src] || SRC.c).mid;
+        const r = lw * (0.75 + 0.12 * Math.sin(this.now * 30 + l));
+        const rg3 = g.createRadialGradient(x, jy, 0, x, jy, r);
+        rg3.addColorStop(0, c); rg3.addColorStop(1, 'rgba(0,0,0,0)');
+        g.globalAlpha = 0.55;
+        g.fillStyle = rg3;
+        g.fillRect(x - r, jy - r, r * 2, r * 2);
+      }
+    }
+    for (const r of this.rings) {
+      g.globalAlpha = clamp(r.life / r.max, 0, 1);
+      g.strokeStyle = r.color; g.lineWidth = r.w * (r.life / r.max) + 0.5;
+      g.beginPath();
+      if (r.flat) g.ellipse(r.x, r.y, r.r, r.r * r.flat, 0, 0, Math.PI * 2);
+      else g.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      g.stroke();
+    }
+    for (const q of this.particles) {
+      g.globalAlpha = clamp(q.life / q.max, 0, 1);
+      if (q.streak) {
+        g.strokeStyle = q.color; g.lineWidth = q.size;
+        g.beginPath(); g.moveTo(q.x, q.y); g.lineTo(q.x - q.vx * 0.035, q.y - q.vy * 0.035); g.stroke();
+      } else {
+        g.fillStyle = q.color;
+        g.fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
+      }
+    }
+    g.globalAlpha = 1;
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  // the gear drawn from a skin
+  renderSkin(g, t) {
+    const sk = this.sk, H = this.H, K = this.keys, fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW, jy = this.judgeY, s = H / 768;
+    if (sk.bg) { g.globalAlpha = sk.bgAlpha; g.drawImage(sk.bg, fx0, 0, fw, H); g.globalAlpha = 1; }
+    if (sk.left) g.drawImage(sk.left, this.edgeL, 0, fx0 - this.edgeL, H);
+    if (sk.right) g.drawImage(sk.right, fx0 + fw, 0, this.edgeR - fx0 - fw, H);
+    if (S.fx && !this.compact) this.drawMelody(g, t);
+    // a pressed lane lights up above its receptor, in the skin's column colour
+    for (let l = 0; l < K; l++) {
+      const c = sk.colLight[l];
+      const a = this.pressed[l] || (this.auto && this.beam[l] > 0.6) ? 1 : this.beam[l];
+      if (!c || a <= 0.01) continue;
+      const h = c.height * lw / c.width * sk.colLightScale, bot = this.recTop - sk.colLightOff * s;
+      g.globalAlpha = a;
+      g.drawImage(c, this.laneX(l), bot - h, lw, h);
+    }
+    g.globalAlpha = 1;
+    const pps = S.speed * jy * (0.3 / 0.82);
+    const yOf = (tt) => jy - (tt - t) * pps;
+    // bar lines: the skin's timing bar picture (a see-through one turns them off)
+    const th = Math.max(1, Math.round(sk.timingPx * s * 0.5)), down = this.noteH / 2;
+    if (!sk.timing) { g.fillStyle = sk.timingColor; g.globalAlpha = 0.35; }
+    for (const bt of this.chart.bars) {
+      const y = yOf(bt) + down;   // on the hit line when due, like a note's bottom edge
+      if (y > this.hitY) continue;
+      if (y < -10) break;
+      if (sk.timing) g.drawImage(sk.timing, fx0, Math.round(y - th / 2), fw, th);
+      else g.fillRect(fx0, Math.round(y - th / 2), fw, th);
+    }
+    g.globalAlpha = 1;
+    if (sk.hitpos) { const oh = sk.hitpos.height * fw / sk.hitpos.width; g.drawImage(sk.hitpos, fx0, this.hitY - oh, fw, oh); }
+    if (!sk.recOver) this.drawReceptors(g);
+    this.drawSkinNotes(g, t, yOf);
+    if (sk.recOver) this.drawReceptors(g);
+    // hit lighting plays once per hit; hold lighting loops while a long note is held
+    for (let l = 0; l < K; l++) {
+      const cx = this.laneX(l) + lw / 2 + sk.hlX * s, cy = this.recTop + this.recH / 2 + sk.hlY * s;
+      if (this.holding[l] && sk.hold) this.drawFrame(g, sk.hold, Math.floor(this.now * sk.holdFps) % sk.hold.n, cx, cy, sk.holdScale);
+      else if (sk.hit && this.skHit[l] != null) {
+        const f = Math.floor((this.now - this.skHit[l]) * sk.hlFps);
+        if (f >= 0 && f < sk.hit.n) this.drawFrame(g, sk.hit, f, cx, cy, sk.hlScale);
+      }
+    }
+  }
+  drawReceptors(g) {
+    const sk = this.sk;
+    for (let l = 0; l < this.keys; l++) {
+      const down = this.pressed[l] || (this.auto && this.beam[l] > 0.6);
+      const im = (down && sk.recDown[l]) || sk.recUp[l];
+      if (im) g.drawImage(im, this.laneX(l), this.recTop, this.laneW, this.recH);
+    }
+  }
+  drawFrame(g, sh, f, cx, cy, scale) {
+    const fw = sh.img.width / sh.cols, fh = sh.img.height / sh.rows;
+    const w = fw * this.skPx * scale / 100, h = fh * this.skPx * scale / 100;
+    g.drawImage(sh.img, (f % sh.cols) * fw, Math.floor(f / sh.cols) * fh, fw, fh, cx - w / 2, cy - h / 2, w, h);
+  }
+  drawSkinNotes(g, t, yOf) {
+    const sk = this.sk, lw = this.laneW, nh = this.noteH, jy = this.judgeY, H = this.H;
+    const pad = sk.notePad * H / 768, w = lw - pad;
+    const notes = this.notes;
+    while (this.drawStart < notes.length && notes[this.drawStart].state === 2 && (notes[this.drawStart].end ?? notes[this.drawStart].t) < t - 1) this.drawStart++;
+    for (let i = this.drawStart; i < notes.length; i++) {
+      const n = notes[i];
+      const yh = yOf(n.t);
+      if (yh < -nh * 2) break;
+      if (n.state === 2 && n.res !== 'held') continue;
+      const l = n.lane, x = this.laneX(l) + pad / 2;
+      if (n.end != null) {
+        const ye = yOf(n.end), holding = n.state === 1, headY = holding ? jy : yh;
+        if (ye > jy) continue;
+        const top = Math.max(-10, ye), bot = Math.min(headY, H);
+        if (bot > top) {
+          const body = sk.lnBody[l];
+          if (body) g.drawImage(body, x, top, w, bot - top);
+          else { g.globalAlpha = 0.6; g.fillStyle = sk.colColor[l]; g.fillRect(x + w * 0.2, top, w * 0.6, bot - top); g.globalAlpha = 1; }
+        }
+        const end = sk.lnEnd[l];
+        if (sk.drawEnd && end) { const eh = end.height * w / end.width; g.drawImage(end, x, ye + nh / 2 - eh, w, eh); }
+        if (!holding && yh > jy + nh) continue;
+        this.skinCap(g, sk.lnHead[l] || sk.note[l], x, headY, w, n);
+      } else {
+        if (yh > H + nh) continue;
+        this.skinCap(g, sk.note[l], x, yh, w, n);
+      }
+    }
+  }
+  skinCap(g, im, x, y, w, n) {
+    if (!im) { this.drawCap(g, this.laneX(n.lane), y, this.laneW, this.noteH, SRC[n.src] || SRC.c, 1); return; }
+    // y is the note's centre on the track; like Quaver the picture stands on its bottom edge, so a
+    // taller head or note still touches the hit line when due
+    const h = im.height * (this.noteHW || w) / im.width;
+    g.drawImage(im, x, y + this.noteH / 2 - h, w, h);
+  }
+
+  tc(a) { const c = this.tint || DEFAULT_TINT; return `rgba(${c[0]},${c[1]},${c[2]},${a})`; }
+  glassCard(g, x, y, w, h, r) {
+    g.save();
+    this.rrect(g, x, y, w, h, r);
+    const lg = g.createLinearGradient(0, y, 0, y + h);
+    lg.addColorStop(0, 'rgba(255,255,255,0.13)'); lg.addColorStop(1, 'rgba(255,255,255,0.05)');
+    g.fillStyle = lg; g.fill();
+    const rim = g.createLinearGradient(x, y, x + w * 0.7, y + h);
+    rim.addColorStop(0, 'rgba(255,255,255,0.55)'); rim.addColorStop(0.35, 'rgba(255,255,255,0.08)'); rim.addColorStop(1, 'rgba(255,255,255,0.24)');
+    g.strokeStyle = rim; g.lineWidth = 1; g.stroke();
+    g.restore();
+  }
+
+  beatPhase(t) {
+    const b = this.chart.beats, p = this.fxPtr;
+    while (p.beats + 1 < b.length && b[p.beats + 1] <= t) p.beats++;
+    while (p.beats > 0 && b[p.beats] > t) p.beats--;
+    const a = b[p.beats], c = b[p.beats + 1] ?? a + 0.5;
+    return t < a ? 1 : clamp((t - a) / (c - a), 0, 1);
+  }
+
+  rrect(g, x, y, w, h, r) {
+    r = Math.min(r, w / 2, h / 2);
+    g.beginPath();
+    g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+  }
+
+  drawNotes(g, t, yOf) {
+    const lw = this.laneW, nh = this.noteH, jy = this.judgeY;
+    const notes = this.notes;
+    while (this.drawStart < notes.length && notes[this.drawStart].state === 2 && (notes[this.drawStart].end ?? notes[this.drawStart].t) < t - 1) this.drawStart++;
+    for (let i = this.drawStart; i < notes.length; i++) {
+      const n = notes[i];
+      const yh = yOf(n.t);
+      if (yh < -nh * 2) break;
+      if (n.state === 2 && n.res !== 'held') continue;
+      const c = SRC[n.src] || SRC.c;
+      const x = this.laneX(n.lane);
+      if (n.end != null) {
+        const ye = yOf(n.end);
+        const holding = n.state === 1;
+        const headY = holding ? jy : yh;
+        if (ye > jy) continue;
+        const bw = lw * 0.62, bx = x + (lw - bw) / 2;
+        const top = Math.max(-10, ye), bot = Math.min(headY, this.H);
+        if (bot > top) {
+          const lg = g.createLinearGradient(0, top, 0, bot);
+          lg.addColorStop(0, holding ? c.hi : c.mid);
+          lg.addColorStop(1, c.lo);
+          g.globalAlpha = holding ? 0.75 + Math.sin(t * 40) * 0.12 : 0.45;
+          g.fillStyle = lg;
+          g.fillRect(bx, top, bw, bot - top);
+          g.globalAlpha = 0.9;
+          g.fillStyle = c.hi;
+          g.fillRect(bx, top, 2, bot - top); g.fillRect(bx + bw - 2, top, 2, bot - top);
+          g.globalAlpha = 1;
+        }
+        this.drawCap(g, x, ye, lw, Math.max(6, nh * 0.45), c, 0.8);
+        if (!holding && yh > jy + nh) continue;
+        this.drawCap(g, x, headY, lw, nh, c, 1);
+      } else {
+        if (yh > this.H + nh) continue;
+        this.drawCap(g, x, yh, lw, nh, c, 1);
+      }
+    }
+  }
+
+  drawCap(g, x, y, lw, h, c, a) {
+    const px = x + 3, w = lw - 6, top = y - h / 2;
+    const r = Math.min(h / 2, 9);
+    if (S.fx > 0) {
+      g.globalAlpha = 0.16 * a;
+      g.fillStyle = c.mid;
+      this.rrect(g, px - 2, top - 2, w + 4, h + 4, r + 2); g.fill();
+    }
+    g.globalAlpha = a;
+    const lg = g.createLinearGradient(0, top, 0, top + h);
+    lg.addColorStop(0, c.hi); lg.addColorStop(0.45, c.mid); lg.addColorStop(1, c.lo);
+    g.fillStyle = lg;
+    this.rrect(g, px, top, w, h, r); g.fill();
+    g.fillStyle = 'rgba(255,255,255,0.7)';
+    g.fillRect(px + r, top + 1.5, w - 2 * r, 1.5);
+    if (c.mel && h >= 10) {
+      const cx = x + lw / 2, cy = y + 1, r = Math.min(h * 0.32, 6);
+      g.fillStyle = 'rgba(10,12,30,0.55)';
+      g.beginPath(); g.moveTo(cx, cy - r); g.lineTo(cx + r, cy); g.lineTo(cx, cy + r); g.lineTo(cx - r, cy); g.closePath(); g.fill();
+    }
+    g.globalAlpha = 1;
+  }
+
+  drawSpectrum(g) {
+    const an = AudioSys.analyser, f = AudioSys.freq;
+    if (this.yt) for (let i = 0; i < 40; i++) f[Math.floor(Math.pow(i / 40, 1.9) * 220) + 2] = this.spec[i] * 255;
+    else an.getByteFrequencyData(f);
+    const H = this.H, n = 40, gap = 4;
+    const side = Math.min(this.edgeL - 40, 420);
+    if (side < 80) return;
+    const bw = (side - gap * n) / n;
+    g.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < n; i++) {
+      const bin = Math.floor(Math.pow(i / n, 1.9) * 220) + 2;
+      const v = f[bin] / 255;
+      const h = v * v * H * 0.32;
+      g.fillStyle = `rgba(255,255,255,${0.04 + v * 0.12})`;
+      const xl = this.edgeL - 24 - (i + 1) * (bw + gap);
+      const xr = this.edgeR + 24 + i * (bw + gap);
+      g.fillRect(xl, H - h, bw, h);
+      g.fillRect(xr, H - h, bw, h);
+    }
+    g.globalCompositeOperation = 'source-over';
+  }
+
+  drawHud(g, t) {
+    const W = this.W, H = this.H, fx0 = this.fieldX, fw = this.fieldW, cx = fx0 + fw / 2;
+    const song = this.chart.song || this.song;
+    const dur = this.dur;
+
+    const sk = this.sk;
+    if (!this.compact) { if (sk) this.drawSkinScore(g); else this.drawTopPlate(g); }
+    // progress: along the top of the gear (PC), across the screen (phones)
+    const px0 = this.compact ? 0 : fx0, pw = this.compact ? W : fw, ph = this.compact ? 3 : 4;
+    g.fillStyle = sk ? sk.progI : 'rgba(255,255,255,0.12)'; g.fillRect(px0, 0, pw, ph);
+    g.fillStyle = sk ? sk.progA : this.compact ? 'rgba(255,255,255,0.85)' : this.tc(1); g.fillRect(px0, 0, pw * clamp(t / dur, 0, 1), ph);
+
+    g.textBaseline = 'alphabetic';
+    if (!this.disc) this.makeDisc();
+    if (this.compact) this.drawCompactHud(g, t);
+    else if (this.panel) this.drawSongPanel(g, t);
+    else {
+      // title block (tablets): next to the pause button
+      g.textAlign = 'left';
+      g.fillStyle = '#fff'; g.font = `800 20px ${FF}`;
+      const tw0 = Math.max(120, fx0 - 86);
+      g.fillText(this.fit(g, songTitle(song), tw0), 70, 36);
+      g.font = `700 14px ${FF}`;
+      g.fillStyle = diffColor(this.diff);
+      const dtag = this.fit(g, `${this.keys}K ${this.dName} Lv.${this.chart.meta.level}`, tw0);
+      g.fillText(dtag, 70, 58);
+      g.fillStyle = 'rgba(255,255,255,0.5)';
+      g.fillText(`${Math.round(this.chart.meta.bpm)} BPM   ${fmtTime(Math.max(0, t))} / ${fmtTime(dur)}`, 70, 78);
+      if (this.auto) { g.fillStyle = '#fff'; g.fillText('오토 플레이', 70, 98); }
+    }
+
+
+    // combo
+    if (sk && sk.combo) this.drawSkinCombo(g);
+    else if (this.combo >= 3) {
+      const age = this.now - this.comboT;
+      const bump = 1 + Math.max(0, 0.18 - age) * 1.6;
+      g.save();
+      g.translate(cx, H * 0.3);
+      g.scale(bump, bump);
+      g.textAlign = 'center';
+      g.font = `700 ${Math.round(this.laneW * 0.95)}px ${FF}`;
+      g.fillStyle = this.groove.level >= 3 ? this.tc(1) : '#ffffff';
+      g.globalAlpha = 0.95;
+      if (S.fx > 0) { g.shadowColor = this.groove.level >= 2 ? this.tc(0.8) : 'rgba(0,0,0,0.35)'; g.shadowBlur = 16; }
+      g.fillText(String(this.combo), 0, 0);
+      g.shadowBlur = 0;
+      g.font = `700 14px ${FF}`;
+      g.fillStyle = 'rgba(255,255,255,0.55)';
+      if ('letterSpacing' in g) g.letterSpacing = '3px';
+      g.fillText('COMBO', 0, -Math.round(this.laneW * 0.72) - 8);
+      if ('letterSpacing' in g) g.letterSpacing = '0px';
+      g.restore();
+    }
+
+    // judgement
+    const j = this.judgeFx;
+    if (j && this.now - j.t < 0.5 && !(sk && this.drawSkinJudge(g, j))) {
+      const age = this.now - j.t;
+      const sc = age < 0.06 ? 1.35 - age * 5 : 1;
+      g.save();
+      g.translate(cx, H * 0.43);
+      g.scale(sc, sc);
+      g.globalAlpha = clamp(1 - (age - 0.32) / 0.18, 0, 1);
+      g.textAlign = 'center';
+      g.font = `800 ${Math.round(this.laneW * 0.46)}px ${FF}`;
+      if (S.fx > 0) { g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 12; }
+      g.fillStyle = j.jd.color;
+      g.fillText(j.jd.name, 0, 0);
+      g.shadowBlur = 0;
+      if (j.jd !== MISS && j.jd.id !== 'perfect' && !j.tail) {
+        g.font = `700 12px ${FF}`;
+        g.fillStyle = j.d < 0 ? '#64d2ff' : '#ff9f0a';
+        g.fillText(`${j.d < 0 ? 'FAST' : 'SLOW'} ${Math.round(Math.abs(j.d) * 1000)}ms`, 0, 20);
+      }
+      g.restore();
+    }
+
+    // groove meter (phones: a thin bar under the header)
+    const fill = this.groove.level >= 5 ? 1 : this.groove.gauge;
+    if (this.compact) {
+      const by = 62;
+      g.fillStyle = 'rgba(255,255,255,0.14)'; g.fillRect(fx0, by, fw, 3);
+      g.fillStyle = this.tc(1); g.fillRect(fx0, by, fw * fill, 3);
+      g.textAlign = 'right'; g.font = `700 10px ${FF}`;
+      g.fillStyle = this.groove.level >= 3 ? this.tc(1) : 'rgba(255,255,255,0.6)';
+      g.fillText(`GROOVE ×${this.groove.level}`, fx0 + fw, by + 15);
+    } else if (sk && sk.hbBg) {
+      this.drawSkinHealth(g, fill);
+    } else {
+    const gx = fx0 + fw + 10, gy = H * 0.1, gh = this.judgeY - gy;
+    g.fillStyle = 'rgba(255,255,255,0.12)'; this.rrect(g, gx, gy, 6, gh, 3); g.fill();
+    g.fillStyle = this.tc(1);
+    if (fill > 0.01) { this.rrect(g, gx, gy + gh * (1 - fill), 6, gh * fill, 3); g.fill(); }
+    g.save();
+    g.translate(gx + 22, gy + gh);
+    g.rotate(-Math.PI / 2);
+    g.textAlign = 'left';
+    g.font = `700 13px ${FF}`;
+    g.fillStyle = this.groove.level >= 3 ? this.tc(1) : 'rgba(255,255,255,0.7)';
+    g.fillText(`GROOVE ×${this.groove.level}`, 0, 0);
+    g.restore();
+    }
+    if (this.groove.flash > 0 && S.fx > 0) {
+      const a = this.groove.flash;
+      g.save();
+      g.textAlign = 'center';
+      g.globalAlpha = a;
+      g.font = `800 ${Math.round(28 + (1 - a) * 20)}px ${FF}`;
+      g.fillStyle = this.tc(1);
+      g.fillText(`GROOVE ×${this.groove.level}`, cx, H * 0.2);
+      g.restore();
+    }
+
+    // pattern callout
+    const co = this.callout;
+    if (co) {
+      const age = this.now - co.shown;
+      if (age < 2.2) {
+        const slide = clamp(age / 0.18, 0, 1), fade = clamp((2.2 - age) / 0.4, 0, 1);
+        // left of the field on PC (song card and instrument flow are on the right), centred on phones
+        const bw = 200, right = !this.compact;
+        const bx = right ? this.edgeL - 28 - bw - (1 - slide) * 40 : cx - bw / 2, by = this.compact ? 84 : H * 0.36;
+        g.save();
+        g.globalAlpha = fade * slide * (this.compact ? 0.8 : 1);
+        this.glassCard(g, bx, by, bw, 64, 22);
+        g.textAlign = right ? 'right' : 'left';
+        const tx = right ? bx + bw - 20 : bx + 20;
+        g.fillStyle = '#fff';
+        g.font = `800 24px ${FF}`;
+        g.fillText(co.ko, tx, by + 30);
+        g.font = `700 13px ${FF}`;
+        g.fillStyle = 'rgba(255,255,255,0.6)';
+        g.fillText(co.en, tx, by + 52);
+        g.restore();
+      }
+    }
+
+    this.drawStemMonitor(g, t);
+
+    // milestone
+    const m = this.milestone;
+    if (m && this.now - m.t < 1.1 && S.fx > 0) {
+      const age = this.now - m.t, a = clamp(1 - age / 1.1, 0, 1);
+      g.save();
+      g.globalAlpha = a;
+      g.textAlign = 'center';
+      g.font = `800 ${Math.round(40 + age * 30)}px ${FF}`;
+      g.strokeStyle = 'rgba(255,255,255,0.6)'; g.lineWidth = 1;
+      g.strokeText(`${m.n} COMBO`, cx, Math.max(H * 0.15, this.topH + 56));
+      g.restore();
+    }
+
+    // lead-in
+    if (t < 0) {
+      g.save();
+      g.textAlign = 'center';
+      const a = clamp(-t / 0.3, 0, 1);
+      g.globalAlpha = a;
+      g.font = `800 46px ${FF}`;
+      g.fillStyle = '#fff';
+      g.fillText(t > -0.8 ? 'GO!' : 'READY', cx, H * 0.43);
+      g.font = `600 14px ${FF}`;
+      g.fillStyle = 'rgba(255,255,255,0.65)';
+      g.fillText(TOUCH ? '레인을 터치해서 쳐요. 일시정지는 왼쪽 위 버튼'
+        : `${KEYMAPS[this.keys].map(keyLabel).join('  ')}      Esc 일시정지      F3 F4 속도`, cx, H * 0.5);
+      const used = new Set(this.notes.map((n) => n.src));
+      const items = LEGEND.filter((k) => used.has(k));
+      g.font = `700 12px ${FF}`;
+      const widths = items.map((k) => g.measureText(SRC[k].name).width + 30);
+      const rows = [[]];
+      let rw = 0;
+      items.forEach((k, i) => { if (rw + widths[i] > W - 32 && rows.at(-1).length) { rows.push([]); rw = 0; } rows.at(-1).push(i); rw += widths[i]; });
+      g.textAlign = 'left';
+      rows.forEach((row, r) => {
+        let lx = cx - row.reduce((a, i) => a + widths[i], 0) / 2;
+        const ly = H * 0.545 + r * 20;
+        for (const i of row) {
+          const c = SRC[items[i]];
+          g.fillStyle = c.mid; this.rrect(g, lx, ly - 6, 16, 12, 3); g.fill();
+          g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillText(c.name, lx + 21, ly + 4);
+          lx += widths[i];
+        }
+      });
+      g.restore();
+    }
+    if (this.tuneT !== undefined && this.now - this.tuneT < 1.5 && !this.paused) {
+      g.textAlign = 'center'; g.font = `700 15px ${FF}`; g.fillStyle = '#ffffff';
+      g.fillText(`속도 ${S.speed.toFixed(1)}    키 딜레이 ${fmtMs(S.offset)}    화면 싱크 ${fmtMs(S.voffset)}`, cx, H * 0.55);
+    }
+    if (this.notesDone() && !this.finished && t > this.lastNoteEnd + 1) {
+      g.textAlign = 'center'; g.font = `600 15px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.75)';
+      g.fillText(TOUCH ? '화면을 터치하면 결과 보기' : 'Enter 키로 결과 보기', cx, H * 0.55);
+    }
+  }
+
+  /* ---------------- skin HUD: numbers and judgements from the skin's pictures */
+  drawDigits(g, set, text, x, y, h, align) {
+    const pics = [...text].map((ch) => (ch === '.' ? set.dot : ch === '%' ? set.pct : set[+ch])).filter(Boolean);
+    const ws = pics.map((im) => im.width * h / im.height);
+    const total = ws.reduce((a, b) => a + b, 0);
+    let x0 = align === 'right' ? x - total : align === 'center' ? x - total / 2 : x;
+    pics.forEach((im, i) => { g.drawImage(im, x0, y, ws[i], h); x0 += ws[i]; });
+  }
+  // a skin x (Quaver's 1366-wide screen, stage in the middle) on this gear: scaled with the
+  // stage, so a 6K gear on 7K pictures keeps the score and rate on the gear
+  skX(xv) {
+    const wv = this.sk.N * this.sk.colSize;
+    return this.fieldX + (xv - (683 - wv / 2)) * (this.fieldW / wv);
+  }
+  drawSkinScore(g) {
+    // Quaver places the score from the top left and the accuracy from the top right
+    const sk = this.sk, s = this.H / 768;
+    const rate = this.judged ? (100 * this.sum / this.judged) : 100;
+    const score = String(Math.round(this.displayScore)).padStart(7, '0');
+    if (!sk.score) {
+      g.textAlign = 'right'; g.font = `700 26px ${FF}`; g.fillStyle = '#fff';
+      g.fillText(score, this.W - 24, 40);
+      g.font = `700 13px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.65)';
+      g.fillText(`${rate.toFixed(2)}%`, this.W - 24, 60);
+      return;
+    }
+    const dh = sk.score[0].height;
+    this.drawDigits(g, sk.score, score, this.skX(sk.scoreX), sk.scoreY * s, dh * sk.scoreScale / 100 * s, 'left');
+    this.drawDigits(g, sk.score, `${rate.toFixed(2)}%`, this.skX(1366 + sk.accX), sk.accY * s, dh * sk.accScale / 100 * s, 'right');
+  }
+  drawSkinCombo(g) {
+    if (this.combo < 1) return;
+    const sk = this.sk, s = this.H / 768, h = sk.combo[0].height * sk.comboScale / 100 * s;
+    const age = this.now - this.comboT, bump = 1 + Math.max(0, 0.12 - age) * 1.2;
+    g.save();
+    g.translate(this.skX(683 + sk.comboX), this.H / 2 + sk.comboY * s);
+    g.scale(bump, bump);
+    this.drawDigits(g, sk.combo, String(this.combo), 0, -h / 2, h, 'center');
+    g.restore();
+  }
+  // our perfect (42 ms) is split the way Quaver splits it: within 18 ms is its best picture
+  drawSkinJudge(g, j) {
+    const sk = this.sk, a = Math.abs(j.d || 0) * 1000;
+    const want = j.jd === MISS ? 'miss' : j.jd.id === 'perfect' ? (a <= 18 ? 'marv' : 'perf') : j.jd.id === 'great' ? (a <= 76 ? 'great' : 'good') : 'okay';
+    const chain = { marv: ['marv', 'perf'], perf: ['perf', 'marv'], great: ['great', 'perf'], good: ['good', 'great'], okay: ['okay', 'good'], miss: ['miss'] }[want];
+    const sh = chain.map((k) => sk.judges[k]).find(Boolean);
+    if (!sh) return false;
+    const s = this.H / 768, age = this.now - j.t;
+    const fw = sh.img.width / sh.cols, fh = sh.img.height / sh.rows, h = sk.burstScale * s, w = fw * h / fh;
+    const f = sh.n > 1 ? Math.min(sh.n - 1, Math.floor(age * sk.burstFps)) : 0;
+    const sc = age < 0.05 ? 1.12 - age * 2.4 : 1;
+    const cx = this.fieldX + this.fieldW / 2, cy = this.H / 2 + sk.burstY * s;
+    g.save();
+    g.globalAlpha = clamp(1 - (age - 0.3) / 0.2, 0, 1);
+    g.translate(cx, cy); g.scale(sc, sc);
+    g.drawImage(sh.img, (f % sh.cols) * fw, Math.floor(f / sh.cols) * fh, fw, fh, -w / 2, -h / 2, w, h);
+    if (j.jd !== MISS && j.jd.id !== 'perfect' && !j.tail) {
+      g.textAlign = 'center'; g.font = `700 12px ${FF}`;
+      g.fillStyle = j.d < 0 ? '#64d2ff' : '#ff9f0a';
+      g.fillText(`${j.d < 0 ? 'FAST' : 'SLOW'} ${Math.round(Math.abs(j.d) * 1000)}ms`, 0, h * 0.1 + 14);
+    }
+    g.restore();
+    return true;
+  }
+  // the groove gauge in the skin's health bar pictures
+  drawSkinHealth(g, fill) {
+    const sk = this.sk, s = this.H / 768, bg = sk.hbBg, fg = sk.hbFg || bg;
+    const k = sk.hbScale / 100 * s, w = bg.width * k, h = bg.height * k;
+    const al = String(sk.hbAlign).toLowerCase();
+    const x = al === 'rightstage' ? this.fieldX + this.fieldW + sk.hbX * s : al === 'leftstage' ? this.fieldX - w - sk.hbX * s : sk.hbX * s;
+    const y = al.endsWith('stage') ? this.H - h + sk.hbY * s : sk.hbY * s;
+    g.drawImage(bg, x, y, w, h);
+    if (fill <= 0.002) return;
+    if (/horizontal/i.test(sk.hbType)) g.drawImage(fg, 0, 0, fg.width * fill, fg.height, x, y, w * fill, h);
+    else g.drawImage(fg, 0, fg.height * (1 - fill), fg.width, fg.height * fill, x, y + h * (1 - fill), w, h * fill);
+  }
+
+  /* ---------------- score cap on top of the gear (PC): notes come out from under it */
+  drawTopPlate(g) {
+    const fx0 = this.fieldX, fw = this.fieldW, cx = fx0 + fw / 2, h = this.topH;
+    const rate = this.judged ? (100 * this.sum / this.judged) : 100;
+    const score = Math.round(this.displayScore).toLocaleString('en-US');
+    g.fillStyle = '#08080c';
+    g.fillRect(fx0, 0, fw, h);
+    g.fillStyle = 'rgba(255,255,255,0.14)';
+    g.fillRect(fx0, h - 1, fw, 1);
+    const small = Math.round(clamp(h * 0.12, 10, 12));
+    const big = Math.round(clamp(h * 0.4, 26, 40));
+    const yL = 12 + small, yD = yL + big * 0.92 + 4;
+    g.textBaseline = 'alphabetic';
+    g.font = `700 ${small}px ${FF}`;
+    if ('letterSpacing' in g) g.letterSpacing = '2px';
+    g.fillStyle = 'rgba(255,255,255,0.42)';
+    g.textAlign = 'center'; g.fillText('SCORE', cx, yL);
+    g.textAlign = 'left'; g.fillText('SPEED', fx0 + 14, yL);
+    g.textAlign = 'right'; g.fillText(this.auto ? 'AUTO' : 'RATE', fx0 + fw - 14, yL);
+    if ('letterSpacing' in g) g.letterSpacing = '0px';
+    const mid = Math.round(clamp(big * 0.5, 14, 19));
+    g.font = `800 ${mid}px ${FF}`;
+    g.fillStyle = 'rgba(255,255,255,0.85)';
+    g.textAlign = 'left'; g.fillText(S.speed.toFixed(1), fx0 + 14, yD - 4);
+    g.textAlign = 'right'; g.fillText(`${rate.toFixed(2)}%`, fx0 + fw - 14, yD - 4);
+    // fixed-width digits so the number doesn't wobble while it counts up
+    g.font = `800 ${big}px ${FF}`;
+    g.fillStyle = '#fff';
+    g.textAlign = 'center';
+    const dw = g.measureText('0').width, cw = g.measureText(',').width;
+    let x = cx - [...score].reduce((a, ch) => a + (ch === ',' ? cw : dw), 0) / 2;
+    for (const ch of score) {
+      const w = ch === ',' ? cw : dw;
+      g.fillText(ch, x + w / 2, yD);
+      x += w;
+    }
+  }
+
+  /* ---------------- now playing: spinning album cover + song info */
+  fit(g, text, maxW) {
+    if (g.measureText(text).width <= maxW) return text;
+    let s = text;
+    while (s.length > 1 && g.measureText(s + '…').width > maxW) s = s.slice(0, -1);
+    return s + '…';
+  }
+  wrap(g, text, maxW, maxLines) {
+    const out = [];
+    let line = '';
+    for (const ch of text) {
+      if (g.measureText(line + ch).width > maxW && line) {
+        out.push(line);
+        line = '';
+        if (out.length === maxLines) break;
+      }
+      line += ch;
+    }
+    if (out.length < maxLines) out.push(line);
+    else out[maxLines - 1] = this.fit(g, out[maxLines - 1] + line + '…', maxW);
+    return out.map((l) => l.trim());
+  }
+  makeDisc() {
+    if (!this.cover) return;
+    const px = Math.ceil(this.discR * 2 * this.dpr);
+    const c = document.createElement('canvas');
+    c.width = c.height = px;
+    const g = c.getContext('2d');
+    const src = this.cover, iw = src.naturalWidth || src.width, ih = src.naturalHeight || src.height, s = Math.min(iw, ih);
+    g.save();
+    g.beginPath(); g.arc(px / 2, px / 2, px / 2, 0, Math.PI * 2); g.clip();
+    g.drawImage(src, (iw - s) / 2, (ih - s) / 2, s, s, 0, 0, px, px);
+    g.restore();
+    // spindle hole
+    g.fillStyle = 'rgba(28,28,32,0.95)';
+    g.beginPath(); g.arc(px / 2, px / 2, px * 0.075, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = 'rgba(255,255,255,0.4)'; g.lineWidth = Math.max(1, px * 0.01);
+    g.beginPath(); g.arc(px / 2, px / 2, px * 0.075, 0, Math.PI * 2); g.stroke();
+    this.disc = c;
+  }
+  drawDisc(g, cx, cy, R, t, mini = false) {
+    if (!this.disc) return;
+    const dur = this.dur, bpm = this.chart.meta.bpm || 120;
+    const ang = Math.max(0, t) * Math.PI * 2 * (bpm / 60) / 16;   // one turn every 4 bars
+    const sc = 1 + (S.fx ? this.pulse * (mini ? 0.04 : 0.025) : 0);
+    g.save();
+    if (S.fx && !mini) { g.shadowColor = this.tc(0.3 + this.bassGlow * 0.4); g.shadowBlur = 26 + this.pulse * 24; }
+    g.fillStyle = '#000';
+    g.beginPath(); g.arc(cx, cy, R * sc, 0, Math.PI * 2); g.fill();
+    g.shadowBlur = 0;
+    g.translate(cx, cy); g.rotate(ang); g.scale(sc, sc);
+    g.drawImage(this.disc, -R, -R, R * 2, R * 2);
+    g.restore();
+    // fixed light: the cover turns under it
+    const sh = g.createLinearGradient(cx - R, cy - R, cx + R, cy + R);
+    sh.addColorStop(0, 'rgba(255,255,255,0.2)'); sh.addColorStop(0.42, 'rgba(255,255,255,0)'); sh.addColorStop(1, 'rgba(0,0,0,0.25)');
+    g.fillStyle = sh;
+    g.beginPath(); g.arc(cx, cy, R * sc, 0, Math.PI * 2); g.fill();
+    // progress ring
+    const pr = clamp(t / dur, 0, 1), rr = R + (mini ? 4 : 10), a0 = -Math.PI / 2;
+    g.lineWidth = mini ? 2 : 3;
+    g.strokeStyle = 'rgba(255,255,255,0.14)';
+    g.beginPath(); g.arc(cx, cy, rr, 0, Math.PI * 2); g.stroke();
+    if (pr > 0) {
+      g.strokeStyle = 'rgba(255,255,255,0.9)'; g.lineCap = 'round';
+      g.beginPath(); g.arc(cx, cy, rr, a0, a0 + pr * Math.PI * 2); g.stroke();
+      g.lineCap = 'butt';
+      if (!mini) {
+        const ea = a0 + pr * Math.PI * 2;
+        g.fillStyle = '#fff';
+        g.beginPath(); g.arc(cx + Math.cos(ea) * rr, cy + Math.sin(ea) * rr, 3.5, 0, Math.PI * 2); g.fill();
+      }
+    }
+  }
+  drawSongPanel(g, t) {
+    // a glass card right of the field: spinning cover, then the song and chart
+    const P = this.panel, song = this.chart.song || this.song, m = this.chart.meta;
+    const R = this.discR, x0 = P.x, cy = 64 + R, pad = 18;
+    g.font = `800 19px ${FF}`;
+    const lines = this.wrap(g, songTitle(song), P.w, 2);
+    const lead = this.lead ? SRC[STEM_SRC[this.lead]] : null;
+    const creator = m.imported && m.creator ? `${m.creator} 채보` : '';
+    const h = 2 * R + 44 + lines.length * 25 + 30 + 30 + 24 + (creator ? 20 : 0) + (lead ? 22 : 0) + (this.auto ? 20 : 0) + 2 * pad - 8;
+    this.glassCard(g, x0 - pad, cy - R - pad - 4, P.w + 2 * pad, h, 26);
+    this.cardBottom = cy - R - pad - 4 + h;
+    this.drawDisc(g, x0 + R + 10, cy, R, t);
+    let y = cy + R + 44;
+    g.textAlign = 'left';
+    g.fillStyle = '#fff';
+    for (const line of lines) { g.fillText(line, x0, y); y += 25; }
+    g.font = `500 13px ${FF}`;
+    g.fillStyle = 'rgba(255,255,255,0.6)';
+    g.fillText(this.fit(g, songArtist(song), P.w), x0, y); y += 30;
+    // chart pill
+    g.font = `700 13px ${FF}`;
+    const col = diffColor(this.diff);
+    const tag = this.fit(g, `${this.keys}K  ${this.dName}  Lv.${m.level}`, P.w - 26);
+    const tw = g.measureText(tag).width + 26;
+    g.fillStyle = col + '2e'; this.rrect(g, x0, y - 16, tw, 24, 12); g.fill();
+    g.fillStyle = col; g.fillText(tag, x0 + 13, y + 1); y += 30;
+    g.font = `600 12px ${FF}`;
+    g.fillStyle = 'rgba(255,255,255,0.55)';
+    g.fillText(`${Math.round(m.bpm)} BPM     ${fmtTime(Math.max(0, t))} / ${fmtTime(this.dur)}`, x0, y); y += 24;
+    if (creator) { g.fillText(this.fit(g, creator, P.w), x0, y - 4); y += 20; }
+    if (lead) {
+      const fresh = clamp(1 - (t - this.leadT) / 0.6, 0, 1);
+      g.globalAlpha = 0.75 + fresh * 0.25;
+      g.fillStyle = lead.mid;
+      g.beginPath(); g.arc(x0 + 4, y - 4, 3.5 + fresh * 2, 0, Math.PI * 2); g.fill();
+      g.fillText(`리드 ${lead.name}`, x0 + 15, y);
+      g.globalAlpha = 1;
+      y += 22;
+    }
+    if (this.auto) { g.fillStyle = '#fff'; g.fillText('오토 플레이', x0, y); }
+  }
+  drawCompactHud(g, t) {
+    const W = this.W, H = this.H, song = this.chart.song || this.song, m = this.chart.meta;
+    const rate = this.judged ? (100 * this.sum / this.judged) : 100;
+    g.textAlign = 'right';
+    g.font = `700 23px ${FF}`;
+    g.fillStyle = '#fff';
+    const score = Math.round(this.displayScore).toLocaleString();
+    g.fillText(score, W - 14, 32);
+    const sw = Math.max(g.measureText('0,000,000').width, g.measureText(score).width);
+    g.font = `600 11px ${FF}`;
+    g.fillStyle = 'rgba(255,255,255,0.6)';
+    g.fillText(`${rate.toFixed(2)}%`, W - 14, 48);
+    const dtag = `${this.keys}K ${this.dName} Lv.${m.level}`;
+    const side = this.fieldX;
+    if (W > H && side >= 110) {
+      // landscape phone: cover + info stacked in the left margin, clear of the lanes
+      const R = Math.round(clamp(side * 0.2, 20, 34)), x0 = 14, mw = side - 26;
+      this.drawDisc(g, x0 + R + 4, 64 + R, R, t, true);
+      let y = 64 + 2 * R + 26;
+      g.textAlign = 'left';
+      g.fillStyle = '#fff';
+      g.font = `800 13px ${FF}`;
+      for (const line of this.wrap(g, songTitle(song), mw, 2)) { g.fillText(line, x0, y); y += 17; }
+      g.font = `500 11px ${FF}`;
+      g.fillStyle = 'rgba(255,255,255,0.55)';
+      g.fillText(this.fit(g, songArtist(song), mw), x0, y); y += 19;
+      g.font = `700 11px ${FF}`;
+      g.fillStyle = diffColor(this.diff);
+      g.fillText(this.fit(g, dtag, mw), x0, y);
+      if (this.auto) { g.fillStyle = '#fff'; g.fillText('오토 플레이', x0, y + 16); }
+      return;
+    }
+    // portrait phone: one header row next to the pause button
+    const R = 19, dcx = 66 + R, dcy = 31;
+    this.drawDisc(g, dcx, dcy, R, t, true);
+    const tx = dcx + R + 12, maxW = W - 14 - sw - 12 - tx;
+    g.textAlign = 'left';
+    g.fillStyle = '#fff';
+    g.font = `800 14px ${FF}`;
+    g.fillText(this.fit(g, songTitle(song), maxW), tx, 28);
+    g.font = `700 11px ${FF}`;
+    g.fillStyle = diffColor(this.diff);
+    const dt = this.fit(g, dtag, maxW - (this.auto ? 40 : 0));
+    g.fillText(dt, tx, 45);
+    if (this.auto) { g.fillStyle = '#fff'; g.fillText('오토', tx + g.measureText(dt).width + 8, 45); }
+  }
+
+  drawStemMonitor(g, t) {
+    // right of the gear, under the song card (same column)
+    const H = this.H;
+    const x = this.panel ? this.panel.x - 18 : this.fieldX + this.fieldW + 40;
+    const w = this.panel ? this.panel.w + 36 : Math.min(320, this.W - x - 28);
+    const h = 148, y = H - h - 28;
+    if (this.compact || w < 160 || y < (this.cardBottom || 0) + 12) return;
+    const win = 2.0;
+    g.save();
+    this.glassCard(g, x, y, w, h, 22);
+    g.font = `600 11px ${FF}`;
+    g.textAlign = 'left';
+    g.fillStyle = 'rgba(255,255,255,0.55)';
+    g.fillText('악기별 흐름', x + 14, y + 17);
+    const lx = x + 62, lw2 = w - 74;
+    const nowX = lx + lw2 * 0.35;
+    const xOf = (tt) => nowX + (tt - t) / win * lw2 * 0.65;
+    const rowD = y + 44, rowB = y + 84, rowM = y + 124;
+    g.font = `700 11px ${FF}`;
+    g.fillStyle = SRC.k.mid; g.fillText('드럼', x + 14, rowD + 4);
+    g.fillStyle = SRC.b.mid; g.fillText('베이스', x + 14, rowB + 4);
+    const lead = this.lead ? SRC[STEM_SRC[this.lead]] : null;
+    g.fillStyle = lead ? lead.mid : 'rgba(255,255,255,0.35)';
+    g.fillText('멜로디', x + 14, rowM);
+    g.font = `600 10px ${FF}`;
+    g.globalAlpha = lead ? clamp(0.55 + (1 - (t - this.leadT)) * 0.45, 0.55, 1) : 0.6;
+    g.fillText(lead ? lead.name : '없음', x + 14, rowM + 13);
+    g.globalAlpha = 1;
+    g.font = `700 10px ${FF}`;
+
+    g.save();
+    g.beginPath(); g.rect(lx, y + 22, lw2, h - 28); g.clip();
+    g.fillStyle = 'rgba(0,0,0,0.16)';
+    this.rrect(g, lx, rowD - 14, lw2, 28, 8); g.fill(); this.rrect(g, lx, rowB - 14, lw2, 28, 8); g.fill(); this.rrect(g, lx, rowM - 14, lw2, 28, 8); g.fill();
+    // drums
+    const dr = this.chart.fx.drums;
+    let i0 = this.lowerBound(dr, t - win * 0.6);
+    for (let i = i0; i < dr.length; i++) {
+      const d = dr[i];
+      if (d.t > t + win) break;
+      const xx = xOf(d.t);
+      const past = d.t <= t;
+      const near = Math.abs(d.t - t) < 0.08;
+      if (d.k > 0) { g.fillStyle = SRC.k.mid; g.globalAlpha = past ? 0.35 : 0.95; g.beginPath(); g.arc(xx, rowD + 6, 3 + d.k * 4 + (near ? 3 : 0), 0, 7); g.fill(); }
+      if (d.s > 0) { g.fillStyle = SRC.s.mid; g.globalAlpha = past ? 0.35 : 0.95; g.fillRect(xx - 3, rowD - 10, 6, 8 + (near ? 3 : 0)); }
+      if (d.h > 0) { g.fillStyle = SRC.h.mid; g.globalAlpha = past ? 0.3 : 0.8; g.fillRect(xx - 1, rowD - 13, 2, 4); }
+    }
+    // bass
+    const bs = this.chart.fx.bass, [lo, hi] = this.chart.fx.pitch_range;
+    i0 = this.lowerBound(bs, t - win * 2.5);
+    for (let i = i0; i < bs.length; i++) {
+      const b = bs[i];
+      if (b.t > t + win) break;
+      const x1 = xOf(b.t), x2 = Math.max(x1 + 3, xOf(b.end));
+      const py = b.pitch == null ? 0.5 : clamp((b.pitch - lo) / (hi - lo + 1e-6), 0, 1);
+      const yy = rowB + 10 - py * 20;
+      const active = b.t <= t && t <= b.end;
+      g.globalAlpha = b.end < t ? 0.3 : active ? 1 : 0.8;
+      g.fillStyle = SRC.b.mid;
+      g.fillRect(x1, yy - 2, x2 - x1, active ? 5 : 4);
+    }
+    // melody (lead instrument only)
+    const ms = this.chart.fx.melody || [];
+    i0 = this.lowerBound(ms, t - win * 2.5);
+    for (let i = i0; i < ms.length; i++) {
+      const m = ms[i];
+      if (m.t > t + win) break;
+      const x1 = xOf(m.t), x2 = Math.max(x1 + 3, xOf(m.end));
+      const yy = rowM + 10 - m.pn * 20;
+      const active = m.t <= t && t <= m.end;
+      g.globalAlpha = m.end < t ? 0.3 : active ? 1 : 0.8;
+      g.fillStyle = (SRC[m.src] || SRC.o).mid;
+      g.fillRect(x1, yy - 2, x2 - x1, active ? 5 : 3);
+    }
+    g.globalAlpha = 1;
+    g.restore();
+    g.fillStyle = 'rgba(255,255,255,0.7)';
+    g.fillRect(nowX, y + 24, 1.5, h - 32);
+    g.restore();
+  }
+
+  lowerBound(arr, t) {
+    let a = 0, b = arr.length;
+    while (a < b) { const m = (a + b) >> 1; if (arr[m].t < t) a = m + 1; else b = m; }
+    return a;
+  }
+
+  /* ---------------- results */
+  finish() {
+    if (this.finished) return;
+    this.finished = true;
+    this.running = false;
+    this.stopSource();
+    // anything still pending counts as a miss
+    for (const n of this.notes) {
+      if (n.state === 0) { this.judge(MISS, 0, n, n.lane); if (n.end != null) this.judge(MISS, 0, n, n.lane, true); }
+      else if (n.state === 1) this.judge(JUDGES[0], 0, n, n.lane, true);
+      n.state = 2;
+    }
+    const score = Math.floor(1e6 * this.sum / this.total);
+    const rate = 100 * this.sum / this.total;
+    const rank = rate >= 98.5 ? 'S+' : rate >= 96 ? 'S' : rate >= 92 ? 'A' : rate >= 85 ? 'B' : rate >= 75 ? 'C' : 'D';
+    const fc = this.counts.miss === 0;
+    const ap = fc && this.counts.great === 0 && this.counts.good === 0;
+    const key = `${this.song.id}|${this.keys}|${this.diff}`;
+    const prev = BEST[key];
+    let newBest = false;
+    if (!this.auto && (!prev || score > prev.score)) { BEST[key] = { score, rate, rank, fc }; saveBest(); newBest = true; }
+
+    $('#res-rank').textContent = rank;
+    $('#res-rank').style.animation = 'none'; void $('#res-rank').offsetWidth; $('#res-rank').style.animation = '';
+    const badge = $('#res-badge');
+    badge.className = 'res-badge' + (ap ? ' ap' : fc ? ' fc' : '');
+    badge.textContent = this.auto ? '오토 플레이' : ap ? '올 퍼펙트' : fc ? '풀 콤보' : '';
+    $('#res-song').textContent = songTitle(this.song);
+    discImg($('#res-cover'), this.song);
+    $('#res-chart').textContent = `${this.keys}K ${this.dName}, Lv.${this.chart.meta.level}, ${this.chart.meta.notes}노트`;
+    $('#res-best').textContent = newBest && prev ? '최고 기록' : newBest ? '첫 기록' : prev ? `최고 ${prev.score.toLocaleString()}` : '';
+    $('#res-rate').textContent = rate.toFixed(2) + '%';
+    for (const k of ['perfect', 'great', 'good', 'miss']) $('#res-' + k).textContent = this.counts[k];
+    $('#res-combo').textContent = this.maxCombo;
+    $('#res-fastslow').textContent = `${this.fast} / ${this.slow}`;
+    show('result');
+    const el = $('#res-score'), t0 = performance.now();
+    const roll = (now) => {
+      const p = clamp((now - t0) / 900, 0, 1);
+      el.textContent = Math.round(score * (1 - Math.pow(1 - p, 3))).toLocaleString();
+      if (p < 1) requestAnimationFrame(roll);
+    };
+    requestAnimationFrame(roll);
+    this.drawGraph();
+    this.showTiming();
+  }
+
+  /* average hit timing of this play -> offer to fold it into 키 딜레이 */
+  showTiming() {
+    const box = $('#res-timing');
+    const ds = this.timeline.filter((x) => x[1] !== null).map((x) => x[1] * 1000);
+    if (this.auto || ds.length < 20) { box.innerHTML = ds.length && !this.auto ? '<span>타이밍 분석은 20타 이상부터 보여줘요</span>' : ''; return; }
+    const sorted = [...ds].sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+    const kept = ds.filter((d) => Math.abs(d - med) <= 60);
+    const mean = kept.reduce((a, b) => a + b, 0) / kept.length;
+    const sd = Math.sqrt(kept.reduce((a, b) => a + (b - mean) ** 2, 0) / kept.length);
+    const adj = Math.round(mean);
+    const how = adj > 2 ? '늦게 치는 편' : adj < -2 ? '빠르게 치는 편' : '정확해요';
+    box.innerHTML = `<span>평균 타이밍 <b>${fmtMs(mean)}</b> (${how}), 흔들림 ±${Math.round(sd)}ms</span>`;
+    if (Math.abs(adj) >= 4) {
+      const key = this.yt ? 'yoff' : 'offset', label = this.yt ? '유튜브 싱크' : '키 딜레이';
+      const next = clamp(S[key] + adj, -OFFSET_LIMIT, OFFSET_LIMIT);
+      const b = document.createElement('button');
+      b.textContent = `${label} ${fmtMs(S[key])} → ${fmtMs(next)} 로 보정`;
+      b.onclick = () => {
+        S[key] = next; if (!this.yt) S.calibrated = 1; saveSettings();
+        b.disabled = true; b.textContent = `${label} ${fmtMs(next)} 적용됨`;
+        toast('다음 판부터 적용돼요. 다시 하기(R)로 확인해 보세요');
+      };
+      box.appendChild(b);
+    }
+  }
+
+  drawGraph() {
+    const cv = $('#res-graph'), g = cv.getContext('2d');
+    const W = cv.width, H = cv.height, dur = this.dur, lim = JUDGES[2].win;
+    g.clearRect(0, 0, W, H);
+    g.fillStyle = 'rgba(255,255,255,0.06)';
+    g.fillRect(0, H / 2 - (JUDGES[0].win / lim) * (H / 2 - 6), W, 2 * (JUDGES[0].win / lim) * (H / 2 - 6));
+    g.fillStyle = 'rgba(255,255,255,0.2)'; g.fillRect(0, H / 2, W, 1);
+    for (const [t, d] of this.timeline) {
+      const x = (t / dur) * W;
+      if (d === null) { g.fillStyle = 'rgba(255,69,58,0.8)'; g.fillRect(x, 0, 1.5, H); continue; }
+      const y = H / 2 + clamp(d / lim, -1, 1) * (H / 2 - 6);
+      const a = Math.abs(d);
+      g.fillStyle = a <= JUDGES[0].win ? JUDGES[0].color : a <= JUDGES[1].win ? JUDGES[1].color : JUDGES[2].color;
+      g.fillRect(x - 1, y - 1, 2.5, 2.5);
+    }
+    g.fillStyle = 'rgba(255,255,255,0.45)'; g.font = `10px ${FF}`;
+    g.fillText('빠름', 8, 14); g.fillText('느림', 8, H - 6);
+  }
+}
+
+/* ------------------------------------------------------------------ calibration
+   ① 소리 싱크: tap to a metronome you only hear -> the average lag (keyboard +
+      audio output + you) becomes the judgement offset S.offset.
+   ② 화면 싱크: tap when silent notes touch the judge line -> S.voffset is set so
+      that playing by eye lands on the same judgement as playing by ear:
+      a note is drawn on the line at raw time T + voffset, the player hits it
+      at T + voffset + b (b = measured bias vs. the visual), and judgement wants
+      that to equal T + offset  =>  voffset = offset - b.                       */
+const Calib = {
+  BPM: 90, COUNTIN: 4, MEASURE: { audio: 28, visual: 24 },
+  step: 'audio', state: 'idle', taps: [], nodes: [], raf: 0, flashT: -1e9,
+
+  open(step = 'audio') {
+    $('#settings').classList.add('hidden');
+    if (document.activeElement) document.activeElement.blur();
+    show('calib');
+    this.setStep(step);
+    if (!this.raf) this.raf = requestAnimationFrame(() => this.frame());
+  },
+  close() { this.stop(); this.state = 'idle'; show('home'); },
+
+  setStep(step) {
+    this.stop();
+    this.step = step;
+    this.state = 'idle';
+    this.taps = [];
+    this.applied = false;
+    $$('#calib-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.step === step));
+    $('#calib-desc').innerHTML = step === 'audio'
+      ? '메트로놈 <b>소리에 맞춰</b> 아무 키나 눌러 주세요. 휴대폰은 화면을 터치하면 돼요. 화면은 보지 말고 <b>소리만 듣고</b> 치면 가장 정확해요. 처음 4박은 준비 박자예요.<br>측정한 평균값이 <b>키 딜레이(판정 오프셋)</b>가 돼요. 키보드, 블루투스 이어폰, 오디오 출력 지연이 모두 들어가요.'
+      : '이번엔 <b>소리 없이</b> 노트만 내려와요 (처음 4박만 소리로 박자를 알려줘요). 노트가 판정선에 <b>닿는 순간</b> 키를 누르거나 화면을 터치해 주세요.<br>측정값으로 <b>화면 싱크</b>를 맞춰서, 화면을 보고 쳐도 소리에 맞춰 칠 때와 같은 판정이 나오게 해요. <b>소리 싱크를 먼저</b> 하는 걸 추천해요.';
+    this.renderStats();
+  },
+
+  start() {
+    AudioSys.init();
+    AudioSys.ctx.resume();
+    this.stop();
+    const ctx = AudioSys.ctx;
+    Clock.reset();
+    this.iv = 60 / this.BPM;
+    this.total = this.COUNTIN + this.MEASURE[this.step];
+    this.t0 = ctx.currentTime + 1.2;
+    this.voff0 = S.voffset;
+    this.center = this.step === 'audio' ? S.offset : 0; // where taps are expected (ms), for beat matching
+    this.taps = [];
+    this.applied = false;
+    this.state = 'running';
+    for (let k = 0; k < this.total; k++) {
+      if (this.step === 'audio' || k < this.COUNTIN) this.click(this.t0 + k * this.iv, k % 4 === 0);
+    }
+    this.renderStats();
+  },
+
+  click(at, accent) {
+    const ctx = AudioSys.ctx, o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.value = accent ? 1760 : 1175;
+    g.gain.setValueAtTime(0, at);
+    g.gain.linearRampToValueAtTime(0.5, at + 0.002);
+    g.gain.exponentialRampToValueAtTime(0.001, at + 0.09);
+    o.connect(g).connect(ctx.destination);
+    o.start(at);
+    o.stop(at + 0.1);
+    this.nodes.push(o);
+  },
+
+  stop() {
+    for (const o of this.nodes) { try { o.stop(); } catch (_) { /* empty */ } }
+    this.nodes = [];
+  },
+
+  onKey(e) {
+    if (!$('#calib').classList.contains('active')) return false;
+    if (e.code === 'Escape') { e.preventDefault(); this.close(); return true; }
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey || e.code === 'Tab' || /^F\d+$/.test(e.code)) return true;
+    e.preventDefault();
+    if (this.state !== 'running') {
+      if (e.code === 'Space' || e.code === 'Enter') this.start();
+      return true;
+    }
+    this.tap(e.timeStamp || performance.now());
+    return true;
+  },
+
+  tap(ts) {
+    this.flashT = performance.now();
+    Clock.sync();
+    const tc = Clock.at(ts);
+    const shift = (this.step === 'audio' ? this.center : this.voff0) / 1000;
+    const k = Math.round((tc - shift - this.t0) / this.iv);
+    if (k < this.COUNTIN || k >= this.total) return;
+    let dev = (tc - (this.t0 + k * this.iv)) * 1000;     // ms vs. the click / note time
+    if (this.step === 'visual') dev -= this.voff0;        // vs. the moment it was drawn on the line
+    if (Math.abs(dev - (this.step === 'audio' ? this.center : 0)) > this.iv * 450) return;
+    if (this.taps.some((x) => x.k === k)) return;
+    this.taps.push({ k, dev });
+    this.renderStats();
+  },
+
+  stats() {
+    const d = this.taps.map((x) => x.dev);
+    if (d.length < 3) return null;
+    const sorted = [...d].sort((a, b) => a - b), med = sorted[sorted.length >> 1];
+    const kept = d.filter((x) => Math.abs(x - med) <= 70);
+    const mean = kept.reduce((a, b) => a + b, 0) / kept.length;
+    const sd = Math.sqrt(kept.reduce((a, b) => a + (b - mean) ** 2, 0) / kept.length);
+    return { n: d.length, kept: kept.length, mean, sd };
+  },
+
+  suggestion() {
+    const st = this.stats();
+    if (!st) return null;
+    const v = this.step === 'audio' ? st.mean : S.offset - st.mean;
+    return clamp(Math.round(v), -OFFSET_LIMIT, OFFSET_LIMIT);
+  },
+
+  apply() {
+    const v = this.suggestion();
+    if (v === null || this.state !== 'done') return;
+    const key = this.step === 'audio' ? 'offset' : 'voffset';
+    S[key] = v;
+    S.calibrated = 1;
+    saveSettings();
+    this.applied = true;
+    toast(`${this.step === 'audio' ? '키 딜레이' : '화면 싱크'}를 ${fmtMs(v)}로 맞췄어요`);
+    this.renderStats();
+  },
+
+  renderStats() {
+    const st = this.stats(), sug = this.suggestion();
+    const need = this.MEASURE[this.step];
+    const cur = this.step === 'audio' ? S.offset : S.voffset;
+    const label = this.step === 'audio' ? '키 딜레이' : '화면 싱크';
+    let note = '';
+    if (this.state === 'done') {
+      if (!st || st.n < 8) note = '<div class="note warn">탭이 너무 적어요. 다시 측정해 주세요.</div>';
+      else if (st.sd > 30) note = `<div class="note warn">흔들림이 커요 (±${Math.round(st.sd)}ms). 한 번 더 측정하면 더 정확해져요.</div>`;
+      else note = `<div class="note ok">${st.sd < 15 ? '아주 안정적이에요.' : '좋아요.'} ${this.applied ? '적용했어요. 바로 플레이해 보세요.' : '추천값을 적용해 주세요.'}</div>`;
+    } else if (this.state === 'running') {
+      note = '<div class="note">측정하는 중이에요. 끝나면 추천값이 나와요. <kbd>Esc</kbd> 로 취소</div>';
+    }
+    $('#calib-stats').innerHTML = `
+      <div class="cs"><span>현재 ${label}</span><b>${fmtMs(cur)}</b></div>
+      <div class="cs"><span>탭</span><b>${this.taps.length} / ${need}</b></div>
+      <div class="cs"><span>${this.step === 'audio' ? '평균 지연' : '판정선 대비 평균'}과 흔들림</span><b>${st ? `${fmtMs(st.mean)} <small style="font-size:14px;color:var(--muted)">±${Math.round(st.sd)}</small>` : '—'}</b></div>
+      <div class="cs sugg"><span>추천 ${label}</span><b>${sug === null ? '—' : fmtMs(sug)}</b></div>
+      ${note}`;
+    $('#calib-start').innerHTML = `${this.state === 'idle' && !this.taps.length ? '시작' : '다시 측정'} <kbd>Space</kbd>`;
+    $('#calib-apply').disabled = !(this.state === 'done' && st && st.n >= 8) || this.applied;
+  },
+
+  frame() {
+    this.raf = 0;
+    if (!$('#calib').classList.contains('active')) return;
+    const cv = $('#calib-canvas'), dpr = Math.min(2, devicePixelRatio || 1);
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+
+    let now = null;
+    if (this.state !== 'idle' && AudioSys.ctx) { Clock.sync(); now = Clock.at(performance.now()); }
+    if (this.state === 'running' && now > this.t0 + (this.total - 1) * this.iv + 0.6) {
+      this.state = 'done';
+      this.renderStats();
+    }
+    const beat = now === null ? null : (now - this.t0) / this.iv;
+    const flash = clamp(1 - (performance.now() - this.flashT) / 250, 0, 1);
+    const cx = W / 2;
+
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    if (this.step === 'audio') {
+      // metronome face: deliberately does NOT pulse on the beat (listen, don't watch)
+      const r = 78;
+      g.lineWidth = 3;
+      g.strokeStyle = 'rgba(255,255,255,0.12)';
+      g.beginPath(); g.arc(cx, 140, r, 0, Math.PI * 2); g.stroke();
+      if (flash > 0) {
+        g.strokeStyle = `rgba(255,255,255,${flash})`;
+        g.lineWidth = 3 + flash * 4;
+        g.beginPath(); g.arc(cx, 140, r + (1 - flash) * 40, 0, Math.PI * 2); g.stroke();
+      }
+      this.centerText(g, cx, 140, beat);
+    } else {
+      this.drawLane(g, cx, now, flash);
+    }
+    this.drawAxis(g, W, H);
+    this.raf = requestAnimationFrame(() => this.frame());
+  },
+
+  centerText(g, x, y, beat) {
+    g.fillStyle = '#fff';
+    if (this.state === 'idle') {
+      g.font = `700 30px ${FF}`; g.fillText(TOUCH ? '탭' : 'Space', x, y - 10);
+      g.font = `600 14px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillText('눌러서 시작', x, y + 22);
+    } else if (this.state === 'running') {
+      if (beat < this.COUNTIN) {
+        g.font = `700 54px ${FF}`;
+        g.fillText(beat < 0 ? '…' : String(this.COUNTIN - Math.floor(beat)), x, y - 6);
+        g.font = `600 13px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.6)';
+        g.fillText('준비 박자', x, y + 32);
+      } else {
+        g.font = `700 50px ${FF}`;
+        g.fillText(String(this.taps.length), x, y - 8);
+        g.font = `700 13px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.5)';
+        g.fillText(`/ ${this.MEASURE[this.step]}번`, x, y + 30);
+      }
+    } else {
+      const sug = this.suggestion();
+      g.font = `700 44px ${FF}`; g.fillStyle = '#ffffff';
+      g.fillText(sug === null ? '—' : fmtMs(sug), x, y - 8);
+      g.font = `600 13px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.6)';
+      g.fillText('추천값', x, y + 30);
+    }
+  },
+
+  drawLane(g, cx, now, flash) {
+    const lw = 120, top = 16, jy = 236, x0 = cx - lw / 2;
+    g.fillStyle = 'rgba(0,0,0,0.3)'; g.fillRect(x0, top, lw, jy - top + 30);
+    g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(x0 - 1, top, 1, jy - top + 30); g.fillRect(x0 + lw, top, 1, jy - top + 30);
+    if (flash > 0) {
+      const lg = g.createLinearGradient(0, jy, 0, jy - 160);
+      lg.addColorStop(0, `rgba(255,255,255,${0.35 * flash})`); lg.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = lg; g.fillRect(x0, jy - 160, lw, 160);
+    }
+    if (this.state === 'running' && now !== null) {
+      const vt = now - this.t0 - this.voff0 / 1000;   // drawn with the current 화면 싱크
+      const pps = clamp(S.speed * 70, 160, 600);
+      for (let k = 0; k < this.total; k++) {
+        const y = jy - (k * this.iv - vt) * pps;
+        if (y < top - 20 || vt - k * this.iv > 0.12) continue;
+        const c = k < this.COUNTIN ? SRC.b : SRC.k;
+        const lg = g.createLinearGradient(0, y - 9, 0, y + 9);
+        lg.addColorStop(0, c.hi); lg.addColorStop(0.5, c.mid); lg.addColorStop(1, c.lo);
+        g.fillStyle = lg;
+        g.fillRect(x0 + 6, y - 9, lw - 12, 18);
+      }
+    }
+    g.fillStyle = '#ffffff'; g.fillRect(x0, jy - 1.5, lw, 3);
+    const sx = cx + lw / 2 + 90;
+    g.textAlign = 'center';
+    if (this.state === 'running') {
+      const beat = (now - this.t0 - this.voff0 / 1000) / this.iv;
+      g.font = `700 34px ${FF}`; g.fillStyle = '#fff';
+      g.fillText(beat < this.COUNTIN ? (beat < 0 ? '…' : String(this.COUNTIN - Math.floor(beat))) : String(this.taps.length), sx, 120);
+      g.font = `600 12px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.55)';
+      g.fillText(beat < this.COUNTIN ? '준비 박자 (소리 있음)' : `/ ${this.MEASURE.visual}번 (소리 없음)`, sx, 150);
+    } else if (this.state === 'done') {
+      const sug = this.suggestion();
+      g.font = `700 34px ${FF}`; g.fillStyle = '#ffffff';
+      g.fillText(sug === null ? '—' : fmtMs(sug), sx, 120);
+      g.font = `600 12px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillText('추천 화면 싱크', sx, 150);
+    } else {
+      g.font = `700 22px ${FF}`; g.fillStyle = '#fff'; g.fillText(TOUCH ? '탭' : 'Space', sx, 120);
+      g.font = `600 12px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillText('눌러서 시작', sx, 150);
+    }
+  },
+
+  drawAxis(g, W, H) {
+    const st = this.stats();
+    const span = Math.max(150, Math.ceil((Math.max(...this.taps.map((x) => Math.abs(x.dev)), Math.abs(S.offset), 0) + 30) / 50) * 50);
+    const x0 = 70, x1 = W - 70, y = H - 58;
+    const X = (ms) => x0 + (clamp(ms, -span, span) + span) / (2 * span) * (x1 - x0);
+    g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    g.fillStyle = 'rgba(255,255,255,0.07)';
+    g.fillRect(X(-42), y - 34, X(42) - X(-42), 44);
+    g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(x0, y, x1 - x0, 1);
+    g.font = `600 11px ${FF}`;
+    for (let ms = -span; ms <= span; ms += 50) {
+      g.fillStyle = ms === 0 ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.3)';
+      g.fillRect(X(ms), y - (ms === 0 ? 34 : 5), 1, ms === 0 ? 39 : 10);
+      g.fillStyle = 'rgba(255,255,255,0.45)';
+      g.fillText(ms === 0 ? '0' : `${ms > 0 ? '+' : ''}${ms}`, X(ms), y + 20);
+    }
+    g.font = `600 12px ${FF}`;
+    g.textAlign = 'left'; g.fillStyle = '#64d2ff'; g.fillText('빠르게 침', x0, y + 40);
+    g.textAlign = 'right'; g.fillStyle = '#ff9f0a'; g.fillText('늦게 침', x1, y + 40);
+    // target marker: in step ② taps should land where step ① put the judgement
+    const target = S.offset;
+    if (this.step === 'visual' || target !== 0) {
+      g.strokeStyle = 'rgba(255,255,255,0.6)'; g.setLineDash([4, 4]);
+      g.beginPath(); g.moveTo(X(target), y - 40); g.lineTo(X(target), y + 4); g.stroke(); g.setLineDash([]);
+      g.textAlign = 'center'; g.fillStyle = 'rgba(255,255,255,0.8)'; g.font = `600 11px ${FF}`;
+      g.fillText(this.step === 'audio' ? '현재 키 딜레이' : '목표(키 딜레이)', X(target), y - 44);
+    }
+    this.taps.forEach((tp, i) => {
+      const a = 0.35 + 0.65 * ((i + 1) / this.taps.length);
+      const ad = Math.abs(tp.dev - (st ? st.mean : 0));
+      g.fillStyle = ad < 15 ? JUDGES[0].color : ad < 35 ? JUDGES[1].color : JUDGES[2].color;
+      g.globalAlpha = a;
+      g.fillRect(X(tp.dev) - 1.5, y - 8 - (i % 4) * 6, 3, 5);
+    });
+    g.globalAlpha = 1;
+    if (st) {
+      g.fillStyle = '#ffffff';
+      g.fillRect(X(st.mean) - 1, y - 34, 3, 38);
+      g.textAlign = 'center'; g.font = `700 12px ${FF}`;
+      g.fillText(`평균 ${fmtMs(st.mean)}`, X(st.mean), y - 40 - (this.step === 'visual' || S.offset !== 0 ? 14 : 0));
+    }
+  },
+};
+
+$('#btn-calib').addEventListener('click', () => Calib.open('audio'));
+$('#btn-open-calib').addEventListener('click', () => Calib.open('audio'));
+$$('#calib-tabs button').forEach((b) => b.addEventListener('click', (e) => { e.currentTarget.blur(); Calib.setStep(b.dataset.step); }));
+$('#calib-start').addEventListener('click', (e) => { e.currentTarget.blur(); Calib.start(); });
+$('#calib-apply').addEventListener('click', (e) => { e.currentTarget.blur(); Calib.apply(); });
+$('#calib-close').addEventListener('click', () => Calib.close());
+addEventListener('keydown', (e) => { Calib.onKey(e); }, true);
+$('#calib-canvas').addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (Calib.state === 'running') Calib.tap(e.timeStamp);
+  else if (Calib.state === 'idle') Calib.start();
+});
+
+const game = new Game();
+$('#btn-retry').addEventListener('click', () => game.retry());
+$('#btn-back').addEventListener('click', () => game.backToList());
+
+/* ------------------------------------------------------------------ liquid glass edges
+   Glass surfaces bend what is behind them like a slab of thick glass with a rounded bevel.
+   Each element gets an SVG filter used as its backdrop-filter:
+   - a displacement map (made per size and corner radius) from a ray sent straight down
+     through a round bevel of glass (index 1.5): the picture is pulled inward and stretched
+     across the bevel, the way content smears toward the rim of Apple's Liquid Glass
+   - red, green and blue bend by slightly different amounts, which leaves the thin colour
+     fringe real glass has at its edge
+   - a light map puts a bright glint on the rim facing the light (top left) and a weaker
+     bounce on the opposite side
+   On the bevel the bent picture stays fairly sharp; the flat middle gets the frost.
+   SVG backdrop filters only work in Chromium (Chrome, Edge, Android); other browsers
+   keep the plain blur from style.css. */
+const LiquidGlass = {
+  SEL: '.glass, button.primary, .game-pause, .btn-del, .imp-act button, .omap.on, .cover-edit, .seg button.on, .diff.on, .var.on',
+  on: false, defs: null, made: new Map(), raf: 0, rt: 0, lut: null,
+  init() {
+    const ua = navigator.userAgentData;
+    this.on = !!(ua && ua.brands && ua.brands.some((b) => /Chromium/.test(b.brand)))
+      && !matchMedia('(prefers-reduced-transparency: reduce)').matches;
+    if (!this.on) return;
+    document.documentElement.classList.add('lg');
+    this.defs = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    this.defs.setAttribute('width', '0'); this.defs.setAttribute('height', '0');
+    this.defs.setAttribute('aria-hidden', 'true');
+    this.defs.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
+    document.body.appendChild(this.defs);
+    new MutationObserver((ms) => { if (ms.some((m) => m.target !== this.defs)) this.queue(); })
+      .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+    addEventListener('resize', () => { clearTimeout(this.rt); this.rt = setTimeout(() => this.queue(), 120); });
+    if (document.fonts) document.fonts.ready.then(() => this.queue());
+    this.queue();
+  },
+  queue() { if (this.on && !this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.scan(); }); },
+  scan() {
+    const els = new Set(document.querySelectorAll(this.SEL));
+    for (const el of document.querySelectorAll('[data-lg]')) {
+      if (!els.has(el)) { el.style.backdropFilter = ''; delete el.dataset.lg; }
+    }
+    for (const el of els) {
+      const w = el.offsetWidth, h = el.offsetHeight;
+      if (w < 12 || h < 12) continue;
+      const cs = getComputedStyle(el);
+      const num = (k, d) => { const v = parseFloat(cs.getPropertyValue(k)); return Number.isFinite(v) ? v : d; };
+      const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, w / 2, h / 2);
+      const band = Math.round(Math.min(num('--lg-rim', 16), Math.min(w, h) / 2));
+      const blur = num('--lg-blur', 4);
+      const p = [w, h, Math.round(r), blur, num('--lg-soft', Math.max(0.6, blur / 6)), band,
+        num('--lg-bend', 0.7), num('--lg-disp', 0), num('--lg-spec', 0.6), num('--lg-sat', 1.6)];
+      const key = p.map((v) => Math.round(v * 100) / 100).join('_').replace(/\./g, 'p');
+      if (el.dataset.lg === key) continue;
+      el.dataset.lg = key;
+      el.style.backdropFilter = `url(#lg${key})`;
+      if (!this.made.has(key)) this.made.set(key, this.filter(key, ...p));
+    }
+    if (this.made.size > 48) {   // drop filters for sizes no element has any more
+      const used = new Set([...document.querySelectorAll('[data-lg]')].map((e) => e.dataset.lg));
+      for (const [k, node] of this.made) if (!used.has(k)) { node.remove(); this.made.delete(k); }
+    }
+  },
+  filter(key, w, h, r, blur, soft, band, bend, disp, spec, sat) {
+    const m = this.maps(w, h, r, band, spec);
+    const scale = 2 * band * bend;   // the map spans -1..1, so a pixel moves at most scale/2
+    const dm = (src, k, res) => `<feDisplacementMap in="${src}" in2="map" scale="${(scale * k).toFixed(2)}" xChannelSelector="R" yChannelSelector="G" result="${res}"/>`;
+    const only = ['1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0 1', '0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 0 1', '0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 0 1'];
+    // Blue bends a touch more than red, as in real glass. The channels are split on an opaque
+    // copy (screen-adding see-through layers would thicken them), then given back the alpha.
+    const bent = disp > 0 ? `
+      <feColorMatrix in="soft" type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 0 1" result="solid"/>
+      ${dm('solid', 1 - disp, 'dr')}<feColorMatrix in="dr" type="matrix" values="${only[0]}" result="cr"/>
+      ${dm('solid', 1, 'dg')}<feColorMatrix in="dg" type="matrix" values="${only[1]}" result="cg"/>
+      ${dm('solid', 1 + disp, 'db')}<feColorMatrix in="db" type="matrix" values="${only[2]}" result="cb"/>
+      <feBlend in="cr" in2="cg" mode="screen" result="crg"/>
+      <feBlend in="crg" in2="cb" mode="screen" result="rgb"/>
+      <feComposite in="rgb" in2="soft" operator="in" result="bent"/>` : dm('soft', 1, 'bent');
+    const light = m.spec ? `
+      <feImage href="${m.spec}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="spec"/>
+      <feComposite in="spec" in2="glass" operator="over"/>` : '';
+    this.defs.insertAdjacentHTML('beforeend', `<filter id="lg${key}" x="0" y="0" width="${w}" height="${h}" filterUnits="userSpaceOnUse" primitiveUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="${blur}" edgeMode="duplicate" result="frost"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="${soft}" edgeMode="duplicate" result="soft"/>
+      <feImage href="${m.map}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="map"/>${bent}
+      <feColorMatrix in="map" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 1 0 0" result="rim"/>
+      <feComposite in="bent" in2="rim" operator="in" result="edge"/>
+      <feComposite in="frost" in2="rim" operator="out" result="flat"/>
+      <feComposite in="edge" in2="flat" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="mix"/>
+      <feColorMatrix in="mix" type="saturate" values="${sat}" result="glass"/>${light}
+    </filter>`);
+    return this.defs.lastElementChild;
+  },
+  // How far a ray going straight down is bent by a round glass bevel (index 1.5), from the
+  // outer edge (x = 0) to where the top goes flat (x = 1). 1 = the strongest bend.
+  lens() {
+    if (this.lut) return this.lut;
+    const N = 256, out = new Float32Array(N + 1), top = (x) => Math.sqrt(1 - (1 - x) ** 2);
+    let mx = 0;
+    for (let i = 0; i <= N; i++) {
+      const x = Math.min(Math.max(i / N, 0.003), 1);
+      const ti = Math.atan((1 - x) / top(x)), tt = Math.asin(Math.sin(ti) / 1.5);
+      out[i] = Math.tan(ti - tt) * (top(x) + 0.3);   // + 0.3: the glass floats a little above the page
+      mx = Math.max(mx, out[i]);
+    }
+    for (let i = 0; i <= N; i++) out[i] /= mx;
+    return (this.lut = out);
+  },
+  // map: R,G = where to sample (128 = here), B = how much of the bent picture shows.
+  // spec: white with the rim light in alpha.
+  maps(w, h, r, band, spec) {
+    const lut = this.lens(), hx = w / 2, hy = h / 2, ix = hx - r, iy = hy - r;
+    const sdf = (x, y) => {   // signed distance to the rounded rectangle, negative inside
+      const qx = Math.abs(x - hx) - ix, qy = Math.abs(y - hy) - iy;
+      return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+    };
+    const canvas = () => {
+      const c = document.createElement('canvas'); c.width = w; c.height = h;
+      const g = c.getContext('2d'); return { c, g, img: g.createImageData(w, h) };
+    };
+    const M = canvas(), md = M.img.data, S = spec > 0 ? canvas() : null, sd = S && S.img.data;
+    const lx = -0.6, ly = -0.8;   // light from above and a little to the left
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const i = (y * w + x) * 4, px = x + 0.5, py = y + 0.5;
+        const dist = -sdf(px, py);
+        let dx = 0, dy = 0, m = 0;
+        if (dist < band) {
+          const gx = sdf(px + 0.5, py) - sdf(px - 0.5, py), gy = sdf(px, py + 0.5) - sdf(px, py - 0.5);
+          const gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;   // outward normal
+          const t = clamp(dist / band, 0, 1), f = lut[Math.round(t * 256)];
+          dx = -nx * f; dy = -ny * f;
+          const s = clamp((t - 0.68) / 0.32, 0, 1);
+          m = 1 - s * s * (3 - 2 * s);
+          if (sd) {
+            const d0 = Math.max(dist, 0), facing = nx * lx + ny * ly;
+            const fall = Math.exp(-d0 / 1.4) + 0.22 * Math.exp(-d0 / (band * 0.3));
+            const v = (Math.max(0, facing) ** 2 + 0.45 * Math.max(0, -facing) ** 2) * fall * spec;
+            sd[i] = sd[i + 1] = sd[i + 2] = 255; sd[i + 3] = Math.min(1, v) * 255;
+          }
+        }
+        md[i] = 128 + dx * 127; md[i + 1] = 128 + dy * 127; md[i + 2] = m * 255; md[i + 3] = 255;
+      }
+    }
+    M.g.putImageData(M.img, 0, 0);
+    if (S) S.g.putImageData(S.img, 0, 0);
+    return { map: M.c.toDataURL(), spec: S ? S.c.toDataURL() : '' };
+  },
+};
+
+/* ------------------------------------------------------------------ boot */
+LiquidGlass.init();
+loadEngine();
+loadLibrary();

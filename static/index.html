@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#121216">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>STEMRUSH</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<!-- the font loads in the background (media=print until it's in): a slow or blocked CDN never holds the page blank -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- the selected song's cover, blurred: every glass surface sits on it -->
+<div id="wall" aria-hidden="true"><i></i><i></i></div>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="6.5" y="2.5" width="11" height="19" rx="3"/><path d="M10.5 18.5h3"/></symbol>
+  <symbol id="i-metro" viewBox="0 0 24 24"><path d="M9.4 3h5.2L19 21H5z"/><path d="M12 16.5l4.6-8.5"/><path d="M6.4 16.5h11.2"/></symbol>
+  <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.5"/><circle cx="8.5" cy="17" r="2.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.2v13.6l11-6.8z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></symbol>
+  <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19.5 8.5l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+</svg>
+
+<!-- ======================== HOME ======================== -->
+<section id="home" class="screen active">
+  <header class="topbar">
+    <div class="wordmark"><span class="wm-disc" aria-hidden="true"></span>STEMRUSH</div>
+    <nav class="toolbar glass" aria-label="도구">
+      <span id="engine-badge" class="badge">엔진 확인 중</span>
+      <button id="btn-mobile" class="tb" title="휴대폰으로 하기"><svg class="ic"><use href="#i-phone"/></svg><span class="lbl">휴대폰</span></button>
+      <button id="btn-calib" class="tb" title="싱크 보정"><svg class="ic"><use href="#i-metro"/></svg><span class="lbl">싱크 보정</span></button>
+      <button id="btn-settings" class="tb" title="설정"><svg class="ic"><use href="#i-sliders"/></svg><span class="lbl">설정</span></button>
+    </nav>
+  </header>
+
+  <main class="home-grid">
+    <div class="col-left">
+      <div class="add glass">
+        <h1>어떤 곡으로 칠까요?</h1>
+        <p class="sub">곡 제목으로 찾거나 유튜브 링크를 넣으면 보컬과 악기를 나눠 듣고, 노래 박자를 따라가는 채보를 만들어요.</p>
+        <form id="url-form" class="field" autocomplete="off">
+          <svg class="ic" aria-hidden="true"><use href="#i-music"/></svg>
+          <input id="url-input" type="search" enterkeyhint="search" placeholder="곡 제목, 가수 또는 유튜브 링크" required aria-label="곡 검색 또는 유튜브 링크">
+          <button type="submit" class="primary" id="btn-analyze">검색</button>
+        </form>
+        <div id="yt-results" class="yt-results hidden" aria-live="polite"></div>
+        <label class="file-label">음악 파일로 만들기<input id="file-input" type="file" accept="audio/*,video/*"></label>
+      </div>
+
+      <div id="jobs"></div>
+
+      <div class="lib-head">
+        <h2>보관함</h2>
+        <span id="lib-count" class="muted"></span>
+      </div>
+      <div id="library" class="library"></div>
+    </div>
+
+    <aside class="col-right glass">
+      <div id="detail" class="detail-scroll">
+        <div class="detail-empty"><p>곡을 고르면 여기서 난이도를 정하고 바로 플레이할 수 있어요.</p></div>
+      </div>
+    </aside>
+  </main>
+</section>
+
+<!-- ======================== GAME ======================== -->
+<section id="game" class="screen">
+  <div id="mv" aria-hidden="true"><div id="mv-player"></div></div>
+  <canvas id="game-canvas"></canvas>
+  <div id="gear-keys" class="gear-keys hidden" aria-hidden="true"></div>
+  <button id="yt-tap" class="yt-tap glass hidden">유튜브가 재생을 기다리고 있어요. 눌러서 시작</button>
+  <button id="btn-pause" class="game-pause" aria-label="일시정지"><i></i><i></i></button>
+  <div id="loading-overlay" class="overlay">
+    <div class="spinner"></div>
+    <p id="loading-text">채보 불러오는 중</p>
+  </div>
+  <div id="pause-overlay" class="overlay hidden">
+    <div class="pause-box glass">
+      <h2>일시정지</h2>
+      <button class="primary" data-act="resume">계속하기 <kbd>Esc</kbd></button>
+      <button data-act="restart">처음부터 <kbd>R</kbd></button>
+      <button data-act="quit">곡 목록으로 <kbd>Q</kbd></button>
+      <div class="pause-tune">
+        <div class="tune-row"><span>스크롤 속도</span><button class="mini" data-tune="speed" data-d="-0.1" aria-label="느리게">−</button><b id="pause-speed"></b><button class="mini" data-tune="speed" data-d="0.1" aria-label="빠르게">+</button><small class="kbd-hint"><kbd>F3</kbd> <kbd>F4</kbd></small></div>
+        <div class="tune-row"><span>키 딜레이</span><button class="mini" data-tune="offset" data-d="-5" aria-label="줄이기">−</button><b id="pause-offset"></b><button class="mini" data-tune="offset" data-d="5" aria-label="늘리기">+</button><small class="kbd-hint"><kbd>F7</kbd> <kbd>F8</kbd></small></div>
+        <div class="tune-row"><span>화면 싱크</span><button class="mini" data-tune="voffset" data-d="-5" aria-label="줄이기">−</button><b id="pause-voffset"></b><button class="mini" data-tune="voffset" data-d="5" aria-label="늘리기">+</button><small class="kbd-hint"><kbd>Shift</kbd>+<kbd>F7</kbd> <kbd>F8</kbd></small></div>
+        <div class="tune-row hidden" id="tune-yt"><span>유튜브 싱크</span><button class="mini" data-tune="yoff" data-d="-5" aria-label="줄이기">−</button><b id="pause-yoffset"></b><button class="mini" data-tune="yoff" data-d="5" aria-label="늘리기">+</button><small class="kbd-hint"><kbd>Ctrl</kbd>+<kbd>F7</kbd> <kbd>F8</kbd></small></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================== CALIBRATION ======================== -->
+<section id="calib" class="screen">
+  <div class="calib-wrap">
+    <div class="calib-top">
+      <h2>싱크 보정</h2>
+      <div class="seg calib-tabs" id="calib-tabs">
+        <button data-step="audio" class="on">소리 싱크 (키 딜레이)</button>
+        <button data-step="visual">화면 싱크</button>
+      </div>
+    </div>
+    <p id="calib-desc" class="calib-desc"></p>
+    <canvas id="calib-canvas" class="glass"></canvas>
+    <div id="calib-stats" class="calib-stats"></div>
+    <div class="calib-actions">
+      <button class="primary" id="calib-start">시작 <kbd>Space</kbd></button>
+      <button id="calib-apply" disabled>추천값 적용</button>
+      <button id="calib-close">닫기 <kbd>Esc</kbd></button>
+    </div>
+  </div>
+</section>
+
+<!-- ======================== RESULT ======================== -->
+<section id="result" class="screen">
+  <div class="result-wrap">
+    <div class="result-left">
+      <div id="res-rank" class="rank">S</div>
+      <div id="res-badge" class="res-badge"></div>
+    </div>
+    <div class="result-right glass">
+      <div class="res-head"><div class="disc res-disc"><img id="res-cover" alt=""></div>
+        <div class="res-ttl"><div class="res-song" id="res-song"></div>
+        <div class="res-chart" id="res-chart"></div></div></div>
+      <div class="res-score"><span id="res-score">0</span><small id="res-best"></small></div>
+      <div class="res-rate" id="res-rate">0.00%</div>
+      <div class="res-judges">
+        <div class="j perfect"><span>Perfect</span><b id="res-perfect">0</b></div>
+        <div class="j great"><span>Great</span><b id="res-great">0</b></div>
+        <div class="j good"><span>Good</span><b id="res-good">0</b></div>
+        <div class="j miss"><span>Miss</span><b id="res-miss">0</b></div>
+        <div class="j combo"><span>최대 콤보</span><b id="res-combo">0</b></div>
+        <div class="j timing"><span>빠름 / 느림</span><b id="res-fastslow">0 / 0</b></div>
+      </div>
+      <canvas id="res-graph" width="640" height="90"></canvas>
+      <div class="res-timing" id="res-timing"></div>
+      <div class="res-actions">
+        <button class="primary" id="btn-retry">다시 하기 <kbd>R</kbd></button>
+        <button id="btn-back">곡 목록 <kbd>Enter</kbd></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ======================== SETTINGS ======================== -->
+<div id="settings" class="modal hidden">
+  <div class="modal-box glass" role="dialog" aria-label="설정">
+    <h2>설정</h2>
+    <div class="set-group">
+      <div class="set-row"><label for="set-speed">스크롤 속도</label><input type="range" id="set-speed" min="1" max="10" step="0.1"><b id="set-speed-v"></b></div>
+      <div class="set-row"><label for="set-offset">키 딜레이 <small>판정 오프셋. +로 올리면 늦게 쳐도 맞아요</small></label><input type="range" id="set-offset" min="-300" max="300" step="1"><b id="set-offset-v"></b></div>
+      <div class="set-row"><label for="set-voffset">화면 싱크 <small>+로 올리면 노트가 늦게 내려와요</small></label><input type="range" id="set-voffset" min="-300" max="300" step="1"><b id="set-voffset-v"></b></div>
+      <div class="set-row calib-row"><label></label><button id="btn-open-calib">탭해서 자동으로 맞추기</button></div>
+    </div>
+    <div class="set-group">
+      <div class="set-row"><label for="set-music">음악 볼륨</label><input type="range" id="set-music" min="0" max="1" step="0.01"><b id="set-music-v"></b></div>
+      <div class="set-row"><label for="set-hit">타격음 볼륨</label><input type="range" id="set-hit" min="0" max="1" step="0.01"><b id="set-hit-v"></b></div>
+      <div class="set-row"><label for="set-dim">배경 밝기</label><input type="range" id="set-dim" min="0" max="1" step="0.01"><b id="set-dim-v"></b></div>
+    </div>
+    <div class="set-group">
+      <div class="set-row"><label>노래 재생 <small>유튜브로 틀면 영상 소리로 쳐요. 싱크는 치는 동안 계속 맞춰요</small></label>
+        <div class="seg" id="set-yt"><button data-v="0">내 PC 음원</button><button data-v="1">유튜브</button></div></div>
+      <div class="set-row"><label>뮤비 배경 <small>치는 동안 뮤직비디오를 흐리게 깔아요</small></label>
+        <div class="seg" id="set-mv"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
+    </div>
+    <div class="set-group">
+      <div class="set-row"><label>이펙트</label>
+        <div class="seg" id="set-fx"><button data-v="0">가볍게</button><button data-v="1">보통</button><button data-v="2">화려하게</button></div></div>
+      <div class="set-row"><label>화면 흔들림</label>
+        <div class="seg" id="set-shake"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
+      <div class="set-row"><label>보컬 따라가기 <small>노래하는 구간은 보컬 박자로 채보</small></label>
+        <div class="seg" id="set-vocals"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
+      <div class="set-row"><label>오토 플레이 <small>채보 미리보기</small></label>
+        <div class="seg" id="set-auto"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
+    </div>
+    <div class="set-group">
+      <div class="set-row"><label for="set-skin">스킨 <small>Quaver 스킨 파일(.qs)을 불러오면 기어, 노트, 판정 그림이 바뀌어요</small></label>
+        <select id="set-skin"></select></div>
+      <div class="set-row"><label></label>
+        <div class="skin-acts"><label class="btn-file">스킨 파일 불러오기<input id="skin-file" type="file" accept=".qs,.zip"></label><button id="skin-del" class="hidden">이 스킨 지우기</button></div></div>
+      <div id="skin-info" class="skin-info hidden"></div>
+    </div>
+    <div class="set-group keybind">
+      <div class="set-row kb-title"><label>키 설정 <small>키 모드마다 레인 키를 따로 정해요</small></label></div>
+      <div id="keybind"></div>
+    </div>
+    <div class="keys-help">
+      <div class="touch-help">휴대폰과 태블릿은 레인을 터치해서 쳐요. 여러 손가락으로 동시에 누르거나 옆 레인으로 밀어도 돼요.</div>
+    </div>
+    <div class="modal-actions"><button class="primary" id="btn-settings-close">완료</button></div>
+  </div>
+</div>
+
+<!-- ======================== MOBILE ======================== -->
+<div id="mobile-modal" class="modal hidden">
+  <div class="modal-box glass mobile-box" role="dialog" aria-label="휴대폰으로 하기">
+    <h2>휴대폰으로 하기</h2>
+    <div id="mobile-body"></div>
+    <div class="modal-actions"><button class="primary" id="btn-mobile-close">완료</button></div>
+  </div>
+</div>
+
+<!-- ======================== CHARTS FROM osu!mania ======================== -->
+<div id="osu-modal" class="modal hidden">
+  <div class="modal-box glass osu-box" role="dialog" aria-label="다른 사람 채보 찾기">
+    <div class="osu-top">
+      <h2>다른 사람 채보 찾기</h2>
+      <p class="muted">osu!mania에 올라온 같은 곡의 4~7키 채보를 받아서, 이 곡 음원에 박자를 맞춰 넣어요.</p>
+      <form id="osu-form" class="field" autocomplete="off">
+        <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="osu-q" type="search" placeholder="곡 제목이나 아티스트" aria-label="검색어">
+        <button type="submit" class="primary">검색</button>
+      </form>
+    </div>
+    <div id="osu-results" class="osu-results"></div>
+    <div class="modal-actions"><span class="muted osu-src">검색과 다운로드: catboy.best 미러</span><button id="btn-osu-close">닫기</button></div>
+  </div>
+</div>
+
+<div id="toast" class="glass" role="status"></div>
+<script src="game.js"></script>
+</body>
+</html>

@@ -1,0 +1,857 @@
+"""STEMRUSH local server: YouTube link -> stems -> rhythm analysis -> charts, plus the game UI."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import queue
+import re
+import shutil
+import socket
+import sys
+import threading
+import time
+import traceback
+import uuid
+import webbrowser
+import zlib
+from pathlib import Path
+
+import uvicorn
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from PIL import Image
+from fastapi.staticfiles import StaticFiles
+from fastapi.middleware.cors import CORSMiddleware
+from starlette.concurrency import run_in_threadpool
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+
+from rhythm import analyze, chartgen, cover, fetch, osu, separate, skins  # noqa: E402
+
+DATA = ROOT / "data" / "songs"
+DATA.mkdir(parents=True, exist_ok=True)
+SKINS = ROOT / "data" / "skins"
+STATIC = ROOT / "static"
+ANALYSIS_VERSION = 3
+ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+IMPORT_RE = re.compile(r"^osu:(\d{1,12})$")
+
+app = FastAPI(title="STEMRUSH")
+app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.middleware("http")
+async def fresh_pages(request: Request, call_next):
+    """page files are checked on every load (a cheap 304 when unchanged), so an update that swaps
+    them shows up on the next reload instead of an old cached copy"""
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
+
+
+# The game page can also be opened from the web (https://<name>.github.io): it then asks this program,
+# on this PC, for everything. Only those pages (and this PC's own) may; nothing else on the web can.
+WEB_ORIGINS = r"https://[A-Za-z0-9-]+\.github\.io|http://(127\.0\.0\.1|localhost)(:\d+)?"
+# Chrome asks before a web page may reach a program on this PC (Private Network Access): say yes, to those pages only
+app.add_middleware(CORSMiddleware, allow_origin_regex=WEB_ORIGINS, allow_methods=["*"], allow_headers=["*"],
+                   allow_private_network=True, max_age=600)
+
+STAGES = [
+    ("probe", "영상 정보 확인"),
+    ("download", "오디오 다운로드"),
+    ("convert", "오디오 변환"),
+    ("separate", "스템 분리 (6트랙)"),
+    ("analyze", "리듬 분석"),
+    ("chart", "채보 패턴 준비"),
+]
+
+OSU_STAGES = [("download", "채보 받기"), ("sync", "원곡에 싱크 맞추기"), ("save", "저장")]
+OSU_WEIGHTS = {"download": 0.45, "sync": 0.5, "save": 0.05}
+
+jobs: dict[str, dict] = {}
+job_queue: "queue.Queue[str]" = queue.Queue()
+chart_cache: dict[tuple, dict] = {}
+analysis_cache: dict[str, dict] = {}
+cover_lock = threading.Lock()
+LAN = {"enabled": False, "port": 8765, "urls": []}
+
+
+# ------------------------------------------------------------------ helpers
+def song_dir(song_id: str) -> Path:
+    if not ID_RE.match(song_id):
+        raise HTTPException(400, "bad id")
+    return DATA / song_id
+
+
+def read_json(p: Path):
+    return json.loads(p.read_text(encoding="utf-8"))
+
+
+def write_json(p: Path, obj):
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(p)
+
+
+def load_analysis(song_id: str) -> dict:
+    if song_id in analysis_cache:
+        return analysis_cache[song_id]
+    p = song_dir(song_id) / "analysis.json"
+    if not p.exists():
+        raise HTTPException(404, "not analyzed")
+    an = read_json(p)
+    analysis_cache[song_id] = an
+    return an
+
+
+def is_ready(d: Path) -> bool:
+    p = d / "analysis.json"
+    if not (p.exists() and (d / "audio.flac").exists() and (d / "meta.json").exists()):
+        return False
+    try:
+        return read_json(p).get("version") == ANALYSIS_VERSION
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def is_stale(d: Path) -> bool:
+    """Analysed by an older version (e.g. before melody notes) but the audio is still here."""
+    p = d / "analysis.json"
+    if not (p.exists() and (d / "audio.flac").exists() and (d / "meta.json").exists()):
+        return False
+    try:
+        return read_json(p).get("version") != ANALYSIS_VERSION
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def ensure_cover(d: Path) -> bool:
+    """Album cover for the disc UI: built once from the thumbnail (or kept from the file)."""
+    c = d / "cover.jpg"
+    if c.exists():
+        return True
+    with cover_lock:
+        if c.exists():
+            return True
+        try:
+            meta = read_json(d / "meta.json") if (d / "meta.json").exists() else {}
+            th = d / "thumb.jpg"
+            if meta.get("source") == "youtube":
+                # older songs only had the 480px thumbnail: try the HD one first
+                try:
+                    small = not th.exists() or Image.open(th).width < 1000
+                except Exception:  # noqa: BLE001
+                    small = True
+                if small:
+                    hd = d / "thumb_hd.jpg"
+                    if fetch.fetch_thumbnail(meta.get("id", d.name), "", hd):
+                        if Image.open(hd).width > (Image.open(th).width if th.exists() else 0):
+                            hd.replace(th)
+                    hd.unlink(missing_ok=True)
+            if th.exists():
+                how = cover.from_image(th, c)
+                print(f"[cover] {d.name}: {how}")
+                return True
+        except Exception as e:  # noqa: BLE001
+            print(f"[cover] {d.name}: failed: {e}")
+    return False
+
+
+def new_job(kind: str, **kw) -> dict:
+    jid = uuid.uuid4().hex[:12]
+    job = {"id": jid, "kind": kind, "status": "queued", "stage": None, "progress": 0.0,
+           "stages": {k: 0.0 for k, _ in STAGES}, "message": "대기 중…", "song_id": None,
+           "title": kw.get("title"), "error": None, "created": time.time(), **kw}
+    jobs[jid] = job
+    job_queue.put(jid)
+    return job
+
+
+def set_stage(job, stage, p=0.0, msg=None):
+    job["stage"] = stage
+    job["stages"][stage] = p
+    if msg:
+        job["message"] = msg
+    weights = job.get("weights") or {"probe": 0.03, "download": 0.22, "convert": 0.05, "separate": 0.45,
+                                     "analyze": 0.2, "chart": 0.05}
+    job["progress"] = round(sum(w * job["stages"].get(k, 0) for k, w in weights.items()), 4)
+
+
+# ------------------------------------------------------------------ pipeline
+def run_job(job: dict):
+    if job["kind"] == "noop" or job["status"] == "done":
+        return
+    job["status"] = "running"
+    if job["kind"] == "osu":
+        return run_osu_import(job)
+    if job["kind"] == "youtube":
+        set_stage(job, "probe", 0.2, "영상 정보를 확인하는 중…")
+        info = fetch.probe(job["url"])
+        sid = info["id"]
+        job["title"] = info["title"]
+        d = DATA / sid
+        set_stage(job, "probe", 1.0)
+        if is_ready(d):
+            for k, _ in STAGES:
+                set_stage(job, k, 1.0)
+            job["song_id"] = sid
+            job["message"] = "이미 분석된 곡이에요!"
+            return
+        d.mkdir(parents=True, exist_ok=True)
+        if is_stale(d):
+            job["kind"], job["song_id_hint"] = "reanalyze", sid
+            return run_job_reanalyze(job)
+        meta = {"id": sid, "title": info["title"], "artist": info["uploader"], "duration": info["duration"],
+                "url": info["webpage_url"], "source": "youtube", "created": time.time(),
+                "track": info.get("track", ""), "music_artist": info.get("artist", ""), "album": info.get("album", "")}
+        write_json(d / "meta.json.partial", meta)
+        set_stage(job, "download", 0.0, "오디오를 내려받는 중…")
+        src = fetch.download(job["url"], d, progress=lambda p: set_stage(job, "download", p))
+        set_stage(job, "download", 1.0)
+        fetch.fetch_thumbnail(sid, info.get("thumbnail", ""), d / "thumb.jpg")
+        (d / "cover.jpg").unlink(missing_ok=True)
+        ensure_cover(d)
+    elif job["kind"] == "reanalyze":
+        return run_job_reanalyze(job)
+    else:  # upload
+        sid = job["song_id_hint"]
+        d = DATA / sid
+        meta = read_json(d / "meta.json.partial")
+        src = Path(job["src"])
+        set_stage(job, "probe", 1.0)
+        set_stage(job, "download", 1.0)
+
+    set_stage(job, "convert", 0.3, "오디오를 변환하는 중…")
+    fetch.to_flac(src, d / "audio.flac")
+    if job["kind"] == "upload" and not (d / "cover.jpg").exists():
+        how = cover.from_media(fetch.FFMPEG, src, d / "cover.jpg")
+        if how:
+            meta["cover"] = how
+    try:
+        src.unlink()
+    except OSError:
+        pass
+    set_stage(job, "convert", 1.0)
+    separate_and_analyze(job, d, sid, meta)
+
+
+def run_job_reanalyze(job: dict):
+    sid = job["song_id_hint"]
+    d = DATA / sid
+    meta = read_json(d / "meta.json")
+    job["title"] = meta.get("title")
+    for k in ("probe", "download", "convert"):
+        set_stage(job, k, 1.0)
+    separate_and_analyze(job, d, sid, meta)
+
+
+def separate_and_analyze(job: dict, d: Path, sid: str, meta: dict):
+    st = separate.demucs_status()
+    label = f"Demucs · {st.get('device_name')}" if st["available"] else "HPSS (간이 분리)"
+    set_stage(job, "separate", 0.02, f"드럼 · 베이스 · 기타 · 피아노 · 보컬을 분리하는 중… ({label})")
+    sep = separate.separate(d / "audio.flac", d, progress=lambda p: set_stage(job, "separate", p))
+    set_stage(job, "separate", 1.0)
+
+    set_stage(job, "analyze", 0.05, "비트 · 드럼 · 베이스 · 멜로디 라인을 분석하는 중…")
+    an = analyze.analyze(d, sep["method"], progress=lambda p: set_stage(job, "analyze", p))
+    an["version"] = ANALYSIS_VERSION
+    write_json(d / "analysis.json", an)
+    analysis_cache.pop(sid, None)
+    for k in [k for k in chart_cache if k[0] == sid]:
+        chart_cache.pop(k, None)
+
+    set_stage(job, "chart", 0.3, "인기 채보 패턴을 입히는 중…")
+    levels = {}
+    for diff in chartgen.DIFF_ORDER:
+        c = chartgen.generate(an, 6, diff, seed=sid)
+        levels[diff] = c["meta"]["level"]
+    meta.update({"bpm": an["bpm"], "method": sep["method"], "device": sep.get("device"),
+                 "duration": an["duration"], "levels6": levels,
+                 "instruments": [k for k, v in (an.get("melody_levels") or {}).items()
+                                 if v >= analyze.MIN_STEM_LEVEL and k in (an.get("melody") or {})]})
+    write_json(d / "meta.json", meta)
+    (d / "meta.json.partial").unlink(missing_ok=True)
+    set_stage(job, "chart", 1.0, "완료!")
+    job["song_id"] = sid
+    job["status"] = "done"
+
+
+# ------------------------------------------------------------------ charts made by people (osu!mania)
+def run_osu_import(job: dict):
+    sid = job["song_id_hint"]
+    d = DATA / sid
+    an = load_analysis(sid)
+    set_stage(job, "download", 0.02, "osu!mania 채보를 받는 중…")
+    data = osu.download(job["set_id"], progress=lambda p: set_stage(job, "download", p))
+    set_stage(job, "download", 1.0)
+    charts, audio = osu.read_osz(data)
+    del data
+    want = set(int(x) for x in job.get("beatmap_ids") or [])
+    if want:
+        charts = [c for c in charts if c["beatmap_id"] in want] or charts
+    if not charts:
+        raise osu.OsuError("이 채보 묶음엔 4~7키 osu!mania 채보가 없어요.")
+    set_stage(job, "sync", 0.05, "원곡 음원과 비교해서 싱크를 맞추는 중…")
+    import librosa
+    y, _ = librosa.load(str(d / "audio.flac"), sr=osu.SR, mono=True)
+    ours = osu.onset_env(y)
+    del y
+    out = d / "imports"
+    out.mkdir(exist_ok=True)
+    syncs, saved = {}, []
+    stars = {str(k): v for k, v in (job.get("stars") or {}).items()}
+    for i, c in enumerate(charts):
+        key = (c["audio"].lower(), round(c["bpm"], 2))
+        if key not in syncs:
+            syncs[key] = osu.sync(fetch.FFMPEG, audio.get(c["audio"].lower()), c, an, ours, an["bpm"])
+        sy = syncs[key]
+        notes = osu.build_import(c, sy, an, an["duration"])
+        set_stage(job, "sync", (i + 1) / len(charts))
+        if len(notes) < 20:
+            continue
+        iid = str(c["beatmap_id"] or (zlib.crc32(c["file"].encode()) % 10**9))
+        rec = {"id": iid, "source": "osu", "set_id": c["set_id"] or job["set_id"], "beatmap_id": c["beatmap_id"],
+               "title": c["title"], "artist": c["artist"], "creator": c["creator"], "version": c["version"],
+               "keys": c["keys"], "od": c["od"], "stars": stars.get(iid), "bpm": round(c["bpm"], 2),
+               "sync": {k: sy[k] for k in ("rate", "offset", "confidence", "method", "fine_ms", "onset_match")},
+               "user_offset": 0, "created": time.time(), "notes": notes}
+        write_json(out / f"{iid}.json", rec)
+        saved.append(iid)
+    if not saved:
+        raise osu.OsuError("노래 길이에 맞는 채보를 만들지 못했어요.")
+    for k in [k for k in chart_cache if k[0] == sid]:
+        chart_cache.pop(k, None)
+    set_stage(job, "save", 1.0, f"채보 {len(saved)}개를 가져왔어요")
+    job["song_id"] = sid
+    job["imported"] = saved
+
+
+def import_dir(sid: str) -> Path:
+    return song_dir(sid) / "imports"
+
+
+def chart_nps(notes) -> float:
+    """notes per second over the part of the song the chart covers (a TV-size map is not 'easy')"""
+    if not notes:
+        return 0.0
+    ts = [n["t"] for n in notes]
+    return len(notes) / max(30.0, max(ts) - min(ts))
+
+
+def tier_stats(sid: str, keys: int, vocals: bool = True) -> dict:
+    """level, note count and density of this song's own four difficulties"""
+    out = {}
+    for diff in chartgen.DIFF_ORDER:
+        c = get_chart(sid, keys, diff, vocals)
+        out[diff] = {"level": c["meta"]["level"], "notes": c["meta"]["notes"], "nps": chart_nps(c["notes"])}
+    return out
+
+
+def match_tier(stats: dict, nps: float, level: int | None = None) -> tuple[str, str]:
+    """the difficulty a chart made by someone else sits next to: closest density (and level, when
+    known). 'harder' / 'easier' when it is clearly past either end of the range."""
+    def dist(st):
+        d = 6.0 * abs(math.log(max(nps, 1e-3) / max(st["nps"], 1e-3)))
+        return d + (abs(level - st["level"]) if level is not None else 0.0)
+    tier = min(chartgen.DIFF_ORDER, key=lambda df: dist(stats[df]))
+    lo, hi = stats[chartgen.DIFF_ORDER[0]], stats[chartgen.DIFF_ORDER[-1]]
+    rel = ("harder" if tier == chartgen.DIFF_ORDER[-1] and nps > hi["nps"] * 1.25
+           else "easier" if tier == chartgen.DIFF_ORDER[0] and nps < lo["nps"] * 0.75 else "similar")
+    return tier, rel
+
+
+def list_imports(sid: str, vocals: bool | None = None) -> list[dict]:
+    """vocals given: also link each chart to the song's own difficulty it is closest to"""
+    d = import_dir(sid)
+    out = []
+    stats = {}
+    if d.exists():
+        for p in d.glob("*.json"):
+            try:
+                r = read_json(p)
+            except Exception:  # noqa: BLE001
+                continue
+            notes = r.pop("notes", [])
+            r["notes"] = len(notes)
+            r["longs"] = sum(1 for n in notes if n.get("e") is not None)
+            r["level"] = chartgen._level(notes, load_analysis(sid)["duration"])[0] if notes else 1
+            if vocals is not None and notes:
+                K = int(r["keys"])
+                if K not in stats:
+                    stats[K] = tier_stats(sid, K, vocals)
+                r["nps"] = round(chart_nps(notes), 2)
+                r["tier"], r["tier_rel"] = match_tier(stats[K], r["nps"], r["level"])
+            out.append(r)
+    out.sort(key=lambda r: (r["keys"], r["level"], r.get("created", 0)))
+    return out
+
+
+def build_import_chart(sid: str, iid: str) -> dict:
+    p = import_dir(sid) / f"{iid}.json"
+    if not p.exists():
+        raise HTTPException(404, "가져온 채보가 없어요.")
+    rec = read_json(p)
+    an = load_analysis(sid)
+    K = int(rec["keys"])
+    base = get_chart(sid, K, "normal", True)  # beats, bars, energy, stem fx of the song
+    off = float(rec.get("user_offset", 0)) / 1000.0
+    notes = [{"t": round(n["t"] + off, 4), "l": n["l"], "e": None if n["e"] is None else round(n["e"] + off, 4),
+              "k": n["k"]} for n in rec["notes"]]
+    level, nps_avg, nps_peak = chartgen._level(notes, an["duration"])
+    taps = sum(1 for n in notes if n["e"] is None)
+    ln = len(notes) - taps
+    groups = {"k": "drums", "s": "drums", "h": "drums", "c": "drums", "b": "bass", "x": "other"}
+    src = {"drums": 0, "bass": 0, "melody": 0, "other": 0}
+    for n in notes:
+        src[groups.get(n["k"], "melody")] += 1
+    meta = dict(base["meta"]) | {
+        "keys": K, "difficulty": f"osu:{iid}", "level": level, "notes": len(notes), "taps": taps, "longs": ln,
+        "judgements": taps + 2 * ln, "nps_avg": round(nps_avg, 2), "nps_peak": round(nps_peak, 2), "patterns": {},
+        "sources": src, "diff_name": rec.get("version") or "osu!mania", "creator": rec.get("creator", ""),
+        "imported": True, "sync": rec.get("sync"), "user_offset": rec.get("user_offset", 0)}
+    return base | {"meta": meta, "notes": notes, "callouts": []}
+
+
+def default_query(meta: dict) -> str:
+    if meta.get("track"):
+        return f"{meta.get('music_artist', '')} {meta['track']}".strip()
+    t = meta.get("title", "")
+    t = re.sub(r"[\[【「(（][^\]】」)）]*(official|mv|m/v|lyric|audio|video|가사|자막|해석|発音|ost|cover|커버)[^\]】」)）]*[\]】」)）]",
+               " ", t, flags=re.I)
+    t = re.sub(r"(?i)\b(official\s*(music\s*)?video|mv|m/v|lyrics?)\b", " ", t)
+    t = re.sub(r"[|｜/／×xX]+\s", " ", t)
+    return re.sub(r"\s{2,}", " ", t).strip()[:80]
+
+
+def worker():
+    while True:
+        jid = job_queue.get()
+        job = jobs.get(jid)
+        if not job:
+            continue
+        try:
+            run_job(job)
+            job["status"] = "done"
+            job["progress"] = 1.0
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            job["status"] = "error"
+            job["error"] = str(e)
+            job["message"] = str(e)
+
+
+threading.Thread(target=worker, daemon=True).start()
+
+
+# ------------------------------------------------------------------ routes
+@app.get("/")
+def index():
+    return RedirectResponse("/static/index.html")
+
+
+@app.get("/api/version")
+def version():
+    """which update is installed (app/version.txt, written by the launcher), and whether a song is
+    being made right now (the launcher waits for that before restarting the server for an update)"""
+    try:
+        lines = (ROOT / "version.txt").read_text(encoding="utf-8").splitlines()
+        v = {"seq": int(lines[0]), "version": lines[1] if len(lines) > 1 else ""}
+    except (OSError, ValueError, IndexError):
+        v = {"seq": 0, "version": "dev"}
+    return v | {"busy": sum(1 for j in list(jobs.values()) if j["status"] in ("queued", "running"))}
+
+
+@app.get("/api/status")
+def status(request: Request):
+    return {"demucs": separate.demucs_status(), "version": ANALYSIS_VERSION,
+            "lan": LAN | {"local": is_local(request)}}
+
+
+def is_local(request: Request) -> bool:
+    host = request.client.host if request.client else ""
+    return host in ("127.0.0.1", "::1", "localhost")
+
+
+@app.get("/api/lan-qr.svg")
+def lan_qr(i: int = 0):
+    if not LAN["enabled"] or not LAN["urls"]:
+        raise HTTPException(404, "LAN mode is off")
+    try:
+        import segno
+    except ImportError:
+        raise HTTPException(404, "segno not installed")  # noqa: B904
+    from io import BytesIO
+    buf = BytesIO()
+    segno.make(LAN["urls"][min(i, len(LAN["urls"]) - 1)], error="m").save(
+        buf, kind="svg", scale=8, border=2, dark="#06060c", light="#ffffff")
+    return Response(buf.getvalue(), media_type="image/svg+xml")
+
+
+_yt_cache: dict[str, tuple[float, list]] = {}
+
+
+@app.get("/api/yt/search")
+async def yt_search(q: str = ""):
+    """song search for the home screen: YouTube results, marked when the song is already in the library"""
+    q = " ".join(q.split())[:120]
+    if not q:
+        return {"query": q, "items": []}
+    key = q.lower()
+    hit = _yt_cache.get(key)
+    if hit and time.time() - hit[0] < 600:
+        items = hit[1]
+    else:
+        try:
+            items = await run_in_threadpool(fetch.search, q, 12)
+        except fetch.FetchError as e:
+            raise HTTPException(502, str(e)) from None
+        _yt_cache[key] = (time.time(), items)
+        while len(_yt_cache) > 60:
+            _yt_cache.pop(next(iter(_yt_cache)))
+    return {"query": q, "items": [it | {"have": is_ready(DATA / it["id"])} for it in items]}
+
+
+@app.post("/api/analyze")
+async def analyze_url(req: Request):
+    body = await req.json()
+    url = (body.get("url") or "").strip()
+    if not re.match(r"^https?://", url):
+        raise HTTPException(400, "유튜브 링크(https://…)를 넣어 주세요.")
+    job = new_job("youtube", url=url)
+    return {"job_id": job["id"]}
+
+
+@app.post("/api/upload")
+async def upload(req: Request, name: str = "audio"):
+    data = await req.body()
+    if len(data) < 1000:
+        raise HTTPException(400, "파일이 비어 있어요.")
+    if len(data) > 200 * 1024 * 1024:
+        raise HTTPException(400, "파일이 너무 커요 (200MB 이하).")
+    h = hashlib.sha1(data).hexdigest()[:11]
+    sid = f"up_{h}"
+    d = DATA / sid
+    title = Path(name).stem[:120] or "Uploaded"
+    if is_ready(d):
+        job = new_job("noop", title=title)
+        job.update(status="done", song_id=sid, progress=1.0, message="이미 분석된 곡이에요!")
+        return {"job_id": job["id"]}
+    if is_stale(d):
+        job = new_job("reanalyze", song_id_hint=sid, title=title)
+        return {"job_id": job["id"]}
+    d.mkdir(parents=True, exist_ok=True)
+    ext = re.sub(r"[^a-z0-9]", "", Path(name).suffix.lower())[:5] or "bin"
+    src = d / f"source.{ext}"
+    src.write_bytes(data)
+    write_json(d / "meta.json.partial", {"id": sid, "title": title, "artist": "로컬 파일", "duration": 0,
+                                         "url": "", "source": "upload", "created": time.time()})
+    job = new_job("upload", title=title, src=str(src), song_id_hint=sid)
+    return {"job_id": job["id"]}
+
+
+@app.get("/api/jobs/{jid}")
+def job_status(jid: str):
+    job = jobs.get(jid)
+    if not job:
+        raise HTTPException(404, "no job")
+    return {k: job[k] for k in ("id", "status", "stage", "progress", "stages", "message", "song_id", "title", "error")} \
+        | {"stage_names": job.get("stage_names") or STAGES, "kind": job["kind"], "imported": job.get("imported")}
+
+
+@app.get("/api/songs")
+def songs():
+    out = []
+    for d in DATA.iterdir():
+        if d.is_dir() and (is_ready(d) or is_stale(d)):
+            try:
+                m = read_json(d / "meta.json")
+            except Exception:  # noqa: BLE001
+                continue
+            m["has_thumb"] = (d / "thumb.jpg").exists()
+            m["has_cover"] = (d / "cover.jpg").exists() or m["has_thumb"]
+            m["stale"] = is_stale(d)
+            m["imports"] = len(list((d / "imports").glob("*.json"))) if (d / "imports").exists() else 0
+            out.append(m)
+    out.sort(key=lambda m: m.get("created", 0), reverse=True)
+    return out
+
+
+@app.post("/api/songs/{sid}/reanalyze")
+def reanalyze(sid: str):
+    d = song_dir(sid)
+    if not (d / "audio.flac").exists() or not (d / "meta.json").exists():
+        raise HTTPException(404, "원본 오디오가 없어요.")
+    busy = [j for j in jobs.values() if j.get("song_id_hint") == sid and j["status"] in ("queued", "running")]
+    if busy:
+        return {"job_id": busy[0]["id"]}
+    job = new_job("reanalyze", song_id_hint=sid, title=read_json(d / "meta.json").get("title"))
+    return {"job_id": job["id"]}
+
+
+@app.get("/api/songs/{sid}/levels")
+def levels(sid: str, keys: int = 6, vocals: int = 1):
+    if keys not in (4, 5, 6, 7):
+        raise HTTPException(400, "keys")
+    out = {}
+    for diff in chartgen.DIFF_ORDER:
+        c = get_chart(sid, keys, diff, bool(vocals))
+        out[diff] = {k: c["meta"][k] for k in ("level", "notes", "longs", "nps_avg", "nps_peak", "patterns",
+                                               "sources", "leads")}
+    return out
+
+
+def get_chart(sid: str, keys: int, diff: str, vocals: bool = True) -> dict:
+    m = IMPORT_RE.match(diff)
+    if m:
+        key = (sid, "osu", m.group(1))
+        if key not in chart_cache:
+            chart_cache[key] = build_import_chart(sid, m.group(1))
+        return chart_cache[key]
+    key = (sid, keys, diff, vocals)
+    if key not in chart_cache:
+        an = load_analysis(sid)
+        chart_cache[key] = chartgen.generate(an, keys, diff, seed=sid, vocals=vocals)
+        if len(chart_cache) > 64:
+            chart_cache.pop(next(iter(chart_cache)))
+    return chart_cache[key]
+
+
+@app.get("/api/songs/{sid}/chart")
+def chart(sid: str, keys: int = 6, difficulty: str = "normal", vocals: int = 1):
+    if keys not in (4, 5, 6, 7) or (difficulty not in chartgen.DIFFS and not IMPORT_RE.match(difficulty)):
+        raise HTTPException(400, "bad chart request")
+    c = get_chart(sid, keys, difficulty, bool(vocals))
+    meta = read_json(song_dir(sid) / "meta.json")
+    return JSONResponse(c | {"song": meta})
+
+
+@app.get("/api/songs/{sid}/osu/search")
+def osu_search(sid: str, q: str = "", keys: int = 6, vocals: int = 1):
+    d = song_dir(sid)
+    if not (d / "meta.json").exists():
+        raise HTTPException(404)
+    meta = read_json(d / "meta.json")
+    an = load_analysis(sid)
+    q = (q.strip() or default_query(meta))[:120]
+    try:
+        sets = osu.search(q)
+    except osu.OsuError as e:
+        raise HTTPException(502, str(e))  # noqa: B904
+    dur, bpm = an["duration"], an["bpm"]
+    have = {r.get("set_id") for r in list_imports(sid)}
+    # note counts barely change with the key mode, so one set of our levels serves every map
+    stats = tier_stats(sid, keys if keys in (4, 5, 6, 7) else 6, bool(vocals))
+    for st in sets:
+        best = 0
+        for b in st["beatmaps"]:
+            if b.get("notes"):
+                b["nps"] = round(b["notes"] / max(30.0, b.get("drain") or b["length"] or dur), 2)
+                b["tier"], b["tier_rel"] = match_tier(stats, b["nps"])
+            bb = b["bpm"] or st["bpm"]
+            b["bpm_match"] = any(abs(bb * k / bpm - 1) < 0.02 for k in (1, 2, 0.5)) if bb and bpm else False
+            b["length_ratio"] = round(b["length"] / dur, 2) if dur else None
+            score = (2 if b["bpm_match"] else 0) + (1 if b["length_ratio"] and 0.8 < b["length_ratio"] < 1.15 else 0)
+            best = max(best, score)
+        st["match"] = best
+        st["imported"] = st["set_id"] in have
+    sets.sort(key=lambda st: -st["match"])
+    return {"query": q, "sets": sets, "song": {"bpm": bpm, "duration": dur},
+            "tiers": {df: round(v["nps"], 2) for df, v in stats.items()}}
+
+
+@app.post("/api/songs/{sid}/osu/import")
+async def osu_import(sid: str, req: Request):
+    d = song_dir(sid)
+    if not (d / "analysis.json").exists():
+        raise HTTPException(404, "먼저 곡을 분석해 주세요.")
+    body = await req.json()
+    try:
+        set_id = int(body.get("set_id"))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "set_id")  # noqa: B904
+    job = new_job("osu", song_id_hint=sid, set_id=set_id, title=str(body.get("title") or f"osu! #{set_id}")[:120],
+                  stars=body.get("stars") or {}, beatmap_ids=body.get("beatmap_ids") or [],
+                  stage_names=OSU_STAGES, weights=OSU_WEIGHTS, stages={k: 0.0 for k, _ in OSU_STAGES})
+    return {"job_id": job["id"]}
+
+
+@app.get("/api/songs/{sid}/imports")
+def imports(sid: str, vocals: int = 1):
+    return list_imports(sid, bool(vocals))
+
+
+@app.post("/api/songs/{sid}/imports/{iid}/offset")
+async def import_offset(sid: str, iid: str, req: Request):
+    p = import_dir(sid) / f"{osu.slug(iid)}.json"
+    if not p.exists():
+        raise HTTPException(404)
+    body = await req.json()
+    rec = read_json(p)
+    rec["user_offset"] = int(max(-300, min(300, float(body.get("ms", 0)))))
+    write_json(p, rec)
+    chart_cache.pop((sid, "osu", iid), None)
+    return {"user_offset": rec["user_offset"]}
+
+
+@app.delete("/api/songs/{sid}/imports/{iid}")
+def delete_import(sid: str, iid: str, request: Request):
+    if not is_local(request):
+        raise HTTPException(403, "삭제는 PC에서만 할 수 있어요.")
+    (import_dir(sid) / f"{osu.slug(iid)}.json").unlink(missing_ok=True)
+    chart_cache.pop((sid, "osu", iid), None)
+    return {"ok": True}
+
+
+@app.get("/api/songs/{sid}/audio")
+def audio(sid: str):
+    p = song_dir(sid) / "audio.flac"
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="audio/flac")
+
+
+@app.get("/api/songs/{sid}/cover")
+def cover_img(sid: str):
+    d = song_dir(sid)
+    if not d.exists() or not ensure_cover(d):
+        raise HTTPException(404)
+    return FileResponse(d / "cover.jpg", media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+
+@app.post("/api/songs/{sid}/cover")
+async def set_cover(sid: str, req: Request):
+    d = song_dir(sid)
+    if not (d / "meta.json").exists():
+        raise HTTPException(404)
+    data = await req.body()
+    if not 100 < len(data) < 20 * 1024 * 1024:
+        raise HTTPException(400, "이미지 파일을 올려 주세요 (20MB 이하).")
+    try:
+        cover.from_user_image(data, d / "cover.jpg")
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "이미지를 읽지 못했어요.")  # noqa: B904
+    return {"ok": True}
+
+
+@app.get("/api/songs/{sid}/thumb")
+def thumb(sid: str):
+    p = song_dir(sid) / "thumb.jpg"
+    if not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="image/jpeg")
+
+
+@app.delete("/api/songs/{sid}")
+def delete_song(sid: str, request: Request):
+    if not is_local(request):
+        raise HTTPException(403, "곡 삭제는 PC에서만 할 수 있어요.")
+    d = song_dir(sid)
+    if d.exists():
+        shutil.rmtree(d, ignore_errors=True)
+    analysis_cache.pop(sid, None)
+    for k in [k for k in chart_cache if k[0] == sid]:
+        chart_cache.pop(k, None)
+    return {"ok": True}
+
+
+# ------------------------------------------------------------------ skins (Quaver .qs)
+@app.get("/api/skins")
+def skins_list():
+    return skins.list_skins(SKINS)
+
+
+@app.post("/api/skins")
+async def skins_add(req: Request):
+    data = await req.body()
+    if not data:
+        raise HTTPException(400, "파일이 비어 있어요.")
+    if len(data) > 200 * 1024 * 1024:
+        raise HTTPException(400, "스킨 파일이 너무 커요 (200MB 이하).")
+    try:
+        return await run_in_threadpool(skins.import_qs, data, SKINS)
+    except skins.SkinError as e:
+        raise HTTPException(400, str(e))  # noqa: B904
+
+
+@app.get("/api/skins/{sid}")
+def skins_meta(sid: str):
+    try:
+        meta = skins.load_meta(SKINS, sid)
+    except skins.SkinError:
+        meta = None
+    if not meta:
+        raise HTTPException(404, "스킨이 없어요.")
+    return meta
+
+
+@app.get("/api/skins/{sid}/f/{rel:path}")
+def skins_file(sid: str, rel: str):
+    try:
+        p = skins.file_path(SKINS, sid, rel)
+    except skins.SkinError:
+        p = None
+    if not p:
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "max-age=86400"})
+
+
+@app.delete("/api/skins/{sid}")
+def skins_delete(sid: str, request: Request):
+    if not is_local(request):
+        raise HTTPException(403, "스킨 삭제는 PC에서만 할 수 있어요.")
+    try:
+        skins.delete_skin(SKINS, sid)
+    except skins.SkinError:
+        raise HTTPException(400, "bad skin id")  # noqa: B904
+    return {"ok": True}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--no-browser", action="store_true")
+    ap.add_argument("--lan", action="store_true", help="같은 Wi-Fi의 휴대폰에서도 접속할 수 있게 열기")
+    a = ap.parse_args()
+    for stream in (sys.stdout, sys.stderr):  # Windows consoles may not be UTF-8
+        try:
+            stream.reconfigure(errors="replace")
+        except Exception:  # noqa: BLE001
+            pass
+    url = f"http://127.0.0.1:{a.port}/"
+    print(f"\n  STEMRUSH  →  {url}")
+    host = "127.0.0.1"
+    if a.lan:
+        host = "0.0.0.0"
+        LAN.update(enabled=True, port=a.port, urls=[f"http://{ip}:{a.port}/" for ip in lan_ips()])
+        for u in LAN["urls"]:
+            print(f"  [phone]   ->  {u}")
+        if not LAN["urls"]:
+            print("  (이 PC의 Wi-Fi/LAN 주소를 찾지 못했어요)")
+    print()
+    if not a.no_browser:
+        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
+    uvicorn.run(app, host=host, port=a.port, log_level="warning")
+
+
+def lan_ips() -> list[str]:
+    """Private IPv4 addresses of this PC (no network traffic)."""
+    ips = set()
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ips.add(info[4][0])
+    except OSError:
+        pass
+
+    def private(ip):
+        p = [int(x) for x in ip.split(".")]
+        return p[0] == 10 or (p[0] == 192 and p[1] == 168) or (p[0] == 172 and 16 <= p[1] <= 31)
+    # 192.168.x first: usually the home Wi-Fi rather than a VPN / virtual adapter
+    return sorted((ip for ip in ips if private(ip)), key=lambda ip: (not ip.startswith("192.168."), ip))
+
+
+if __name__ == "__main__":
+    main()

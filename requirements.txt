@@ -1,0 +1,16 @@
+# core
+fastapi
+uvicorn
+yt-dlp[default]
+deno
+librosa
+soundfile
+imageio-ffmpeg
+pillow
+segno
+pywebview   # the game's own window (Edge WebView2) instead of a browser tab, in the installed version
+# demucs runtime deps (demucs itself is installed with --no-deps, torch/torchaudio come from your Python)
+einops
+julius
+pyyaml
+tqdm
