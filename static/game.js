@@ -181,8 +181,8 @@ async function linkImported(sid, ids) {
   S.keys = show.keys; S.diff = show.tier;
   saveSettings();
   if (selected && selected.id === sid) selectSong(sid);
-  toast(fresh.length === 1 ? `"${show.version}" 채보를 ${keyNote}${DIFF_NAMES[show.tier]} 난이도에 연결했어요`
-    : `가져온 채보 ${fresh.length}개를 레벨과 노트 수가 비슷한 난이도에 연결했어요`, 3500);
+  toast(fresh.length === 1 ? `"${show.version}" 채보를 ${keyNote}${DIFF_NAMES[show.tier]}에 연결`
+    : `가져온 채보 ${fresh.length}개를 레벨이 비슷한 난이도에 연결`, 3500);
 }
 const icon = (id) => `<svg class="ic" aria-hidden="true"><use href="#i-${id}"/></svg>`;
 const PAT_KO = { stairs: '계단', roll: '롤', trill: '트릴', spread: '펼치기', gather: '모으기', zigzag: '지그재그', cross: '교차', jack: '연타', jumptrill: '점프트릴', hold: '롱잡고 치기', chord: '동시치기', melody: '멜로디' };
@@ -308,17 +308,17 @@ const Auth = {
   async send(kind) {
     const name = $('#login-name').value.trim(), password = $('#login-pw').value;
     const err = $('#login-err'), btns = $$('#login button');
-    if (!name || !password) { err.textContent = '이름과 비밀번호를 넣어 주세요'; return; }
+    if (!name || !password) { err.textContent = '이름과 비밀번호를 입력하세요'; return; }
     btns.forEach((b) => { b.disabled = true; });
     err.textContent = '';
     try {
       const r = await net(`${API}/api/auth/${kind}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, password }) });
       const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.detail || '로그인하지 못했어요');
+      if (!r.ok) throw new Error(j.detail || '로그인 실패');
       this.set(j.token, j.name);
       $('#login').classList.add('hidden');
       $('#login-pw').value = '';
-      toast(kind === 'signup' ? `${j.name}, 가입했어요` : `${j.name}, 어서 와요`);
+      toast(kind === 'signup' ? `가입 완료: ${j.name}` : `${j.name} 로그인`);
       this.waiters.splice(0).forEach((f) => f(true));
     } catch (e) {
       err.textContent = e.message;
@@ -344,8 +344,8 @@ async function net(url, opts = {}, again = true) {
     if (e.name === 'AbortError' || e.name === 'TimeoutError') throw e;
     if (again) { await new Promise((r) => setTimeout(r, 1200)); return net(url, opts, false); }
     throw new Error(ON_SERVER
-      ? '서버 컴퓨터와 연결이 끊겼어요. 서버 컴퓨터의 STEMRUSH가 켜져 있는지 보고 다시 해 주세요'
-      : 'STEMRUSH 프로그램과 연결이 끊겼어요. 프로그램이 켜져 있는지 보고 다시 해 주세요');
+      ? '서버 컴퓨터 연결 끊김. 서버의 STEMRUSH가 켜져 있는지 확인하세요'
+      : 'STEMRUSH 프로그램 연결 끊김. 프로그램이 켜져 있는지 확인하세요');
   }
 }
 
@@ -383,7 +383,7 @@ const Local = {
       if (!r.ok) { let d = ''; try { d = (await r.json()).detail; } catch (_) { /* empty */ } throw new Error(d || `${part} ${r.status}`); }
     };
     const [an, audio, cover, thumb, imps] = await Promise.all(['analysis', 'audio', 'cover', 'thumb', 'imports'].map((n) => this.file(m.id, n)));
-    if (!an || !audio) throw new Error('음원이나 분석 정보가 없어요');
+    if (!an || !audio) throw new Error('음원 또는 분석 정보 없음');
     await put('analysis', an);
     await put('audio', audio);
     await put('cover', cover);
@@ -403,7 +403,7 @@ const Local = {
       box.id = 'local-move'; box.className = 'local-move glass';
       $('#library').before(box);
     }
-    box.innerHTML = `<span>이 브라우저에 저장된 곡이 ${list.length}개 있어요. 계정으로 옮기면 다른 기기에서도 보여요.</span><button type="button" class="primary">계정으로 옮기기</button>`;
+    box.innerHTML = `<span>이 브라우저에 저장된 곡 ${list.length}개. 계정으로 옮기면 다른 기기에서도 보입니다.</span><button type="button" class="primary">계정으로 옮기기</button>`;
     $('button', box).onclick = async (e) => {
       const b = e.currentTarget; b.disabled = true;
       let ok = 0; const bad = [];
@@ -411,7 +411,7 @@ const Local = {
         b.textContent = `옮기는 중 ${ok + bad.length + 1}/${list.length}`;
         try { await this.moveOne(m); ok++; } catch (err) { bad.push(`${songTitle(m)}: ${err.message}`); }
       }
-      toast(bad.length ? `${ok}곡을 옮겼어요. 못 옮긴 곡: ${bad.join(', ')}` : `${ok}곡을 계정으로 옮겼어요`, bad.length ? 7000 : 3000);
+      toast(bad.length ? `${ok}곡 이동, 실패: ${bad.join(', ')}` : `${ok}곡을 계정으로 이동`, bad.length ? 7000 : 3000);
       await loadLibrary();
       this.offer();
     };
@@ -477,7 +477,7 @@ const Version = {
     if (!this.pending) return;
     if (this.must) {
       const tries = JSON.parse(sessionStorage.getItem('stemrush.reloads') || '[]').filter((t) => Date.now() - t < 600000);
-      if (tries.length >= 2) { toast('새 버전이 나왔어요. Ctrl+F5(휴대폰은 당겨서 새로고침)를 눌러 주세요', 8000); this.pending = false; return; }
+      if (tries.length >= 2) { toast('새 버전 있음. Ctrl+F5 (휴대폰은 당겨서 새로고침)', 8000); this.pending = false; return; }
       if (!$('#home').classList.contains('active')) return;   // not in the middle of a song
       sessionStorage.setItem('stemrush.reloads', JSON.stringify([...tries, Date.now()]));
     } else if (!this.idle()) return;
@@ -489,7 +489,7 @@ setInterval(() => Version.check(), 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) Version.check(); });
 setTimeout(() => {
   Version.check();
-  if (sessionStorage.getItem('stemrush.updated')) { sessionStorage.removeItem('stemrush.updated'); toast('새 버전으로 바꿨어요'); }
+  if (sessionStorage.getItem('stemrush.updated')) { sessionStorage.removeItem('stemrush.updated'); toast('새 버전 적용됨'); }
 }, 0);
 
 /* ------------------------------------------------------------------ home */
@@ -522,7 +522,7 @@ const MAC_CMD = 'curl -fsSL https://ljaegeon10.github.io/STEMRUSH/download/mac-i
 document.addEventListener('click', (e) => {
   const b = e.target.closest('[data-copy-mac]');
   if (!b) return;
-  navigator.clipboard.writeText(MAC_CMD).then(() => toast('복사했어요. 터미널에 붙여 넣어 주세요'), () => toast(MAC_CMD, 6000));
+  navigator.clipboard.writeText(MAC_CMD).then(() => toast('복사됨. 터미널에 붙여 넣으세요'), () => toast(MAC_CMD, 6000));
 });
 
 async function loadLibrary(selectId) {
@@ -532,20 +532,20 @@ async function loadLibrary(selectId) {
   const lib = $('#library');
   $('#lib-count').textContent = songs.length ? `${songs.length}곡` : '';
   if (offline && (ON_SERVER || PLACE.where === 'server')) {
-    lib.innerHTML = `<div class="empty-lib">서버 컴퓨터에 연결하지 못했어요. ${pcProblem === 'code' ? '서버가 닫혀 있거나 접속 코드가 맞지 않아요.' : '서버 컴퓨터가 꺼져 있을 수 있어요.'}<br>
-      조금 뒤에 이 페이지를 새로 고쳐 보세요. 링크로 받은 서버라면, 그 주소는 공유를 켤 때마다 바뀌니 새 링크를 받아 주세요.<br>
-      이 컴퓨터에서 직접 만들려면 <a href="#" data-open-settings>설정</a>에서 <b>이 컴퓨터</b>를 고르세요.</div>`;
+    lib.innerHTML = `<div class="empty-lib">서버 컴퓨터에 연결할 수 없습니다. ${pcProblem === 'code' ? '서버가 닫혀 있거나 접속 코드가 다릅니다.' : '서버 컴퓨터가 꺼져 있을 수 있습니다.'}<br>
+      잠시 후 새로고침하세요. 링크로 받은 서버는 공유를 켤 때마다 주소가 바뀌므로 새 링크가 필요합니다.<br>
+      직접 만들려면 <a href="#" data-open-settings>설정</a>에서 <b>이 컴퓨터</b>를 선택하세요.</div>`;
   } else if (offline && ON_WEB) {
-    lib.innerHTML = `<div class="empty-lib">이 컴퓨터의 STEMRUSH 프로그램에 연결하지 못했어요. 곡 검색, 스템 분리, 채보 만들기는 그 프로그램이 해요.<br>
-      주소창 왼쪽에 <b>로컬 네트워크 접근</b>을 묻는 창이 떠 있으면 <b>허용</b>을 눌러 주세요.<br>
-      ${IS_MAC ? `1. Mac: <b>터미널</b>을 열고 아래 한 줄을 붙여 넣어 주세요. 설치가 끝나면 STEMRUSH가 켜지고, 다음부터는 바탕화면의 <b>STEMRUSH</b>를 더블클릭하면 돼요. 켜지면 게임 화면이 알아서 열려요(Safari도 돼요).<br>
+    lib.innerHTML = `<div class="empty-lib">이 컴퓨터의 STEMRUSH 프로그램에 연결할 수 없습니다. 곡 검색, 스템 분리, 채보 생성은 이 프로그램이 맡습니다.<br>
+      주소창 왼쪽에 <b>로컬 네트워크 접근</b> 요청이 있으면 <b>허용</b>하세요.<br>
+      ${IS_MAC ? `1. Mac: <b>터미널</b>에 아래 한 줄을 붙여 넣으세요. 설치 후 STEMRUSH가 실행되고, 이후에는 바탕화면의 <b>STEMRUSH</b>를 더블클릭하면 됩니다. 실행되면 게임 화면이 자동으로 열립니다 (Safari 지원).<br>
       <code class="mac-cmd">${MAC_CMD}</code> <button class="btn-find" data-copy-mac>복사</button><br>`
-    : '1. STEMRUSH를 켜 주세요. 아직 없다면 <a href="download/STEMRUSH-Setup.exe" download>설치 파일 받기</a> (Windows, 설치하면 바로 켜져요)<br>'}
-      2. 브라우저가 로컬 네트워크의 기기에 접근해도 되는지 물으면 <b>허용</b>을 눌러 주세요.<br>
-      3. 이 페이지를 새로 고쳐 주세요. (Chrome이나 Edge에서 열어 주세요)<br>
-      설치하지 않고 하려면 <a href="#" data-use-server>서버 컴퓨터로 하기</a>를 누르세요. 서버 컴퓨터의 GPU로 곡을 만들어요.</div>`;
+    : '1. STEMRUSH를 실행하세요. 없으면 <a href="download/STEMRUSH-Setup.exe" download>설치 파일 받기</a> (Windows, 설치 후 자동 실행)<br>'}
+      2. 브라우저가 로컬 네트워크 접근을 물으면 <b>허용</b>하세요.<br>
+      3. 이 페이지를 새로고침하세요 (Chrome 또는 Edge).<br>
+      설치 없이 하려면 <a href="#" data-use-server>서버 컴퓨터로 하기</a>를 누르세요. 서버 컴퓨터의 GPU로 곡을 만듭니다.</div>`;
   } else if (!songs.length) {
-    lib.innerHTML = '<div class="empty-lib">아직 곡이 없어요. 위에서 곡을 찾거나 유튜브 링크를 붙여 넣으면 여기에 쌓여요.</div>';
+    lib.innerHTML = '<div class="empty-lib">보관함이 비어 있습니다. 위에서 곡을 검색하거나 유튜브 링크를 넣으세요.</div>';
   } else {
     lib.innerHTML = songs.map((s, i) => `
       <button class="card" data-id="${esc(s.id)}" title="${esc(s.title)}">
@@ -583,7 +583,7 @@ const Made = {
     const box = $('#made-list'), tabBtn = $('#lib-tabs [data-t="made"]');
     tabBtn.classList.toggle('hidden', !this.list.length);
     $('#made-count').textContent = this.list.length ? `${this.list.length}곡` : '';
-    box.innerHTML = this.list.length ? '<p class="made-hint">누르면 기다리지 않고 바로 보관함에 들어와요.</p>' + this.list.map((s, i) => `
+    box.innerHTML = this.list.length ? '<p class="made-hint">분석이 끝난 곡이라 누르면 바로 보관함에 추가됩니다.</p>' + this.list.map((s, i) => `
       <button class="card" data-i="${i}" title="${esc(songTitle(s))}">
         <span class="card-no"></span>
         <div class="card-art"><img alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" src="https://i.ytimg.com/vi/${encodeURIComponent(s.id)}/mqdefault.jpg"><span class="card-meta">바로 불러오기</span></div>
@@ -633,7 +633,7 @@ function libFind() {
   if (q && !(onLib ? n : m) && total) {
     if (!none) { none = document.createElement('div'); none.id = 'lib-none'; none.className = 'empty-lib'; }
     $(onLib ? '#library' : '#made-list').after(none);
-    none.textContent = `"${$('#lib-find').value.trim()}"와 맞는 곡이 없어요. 위의 검색창에서 유튜브로 찾아보세요.`;
+    none.textContent = `"${$('#lib-find').value.trim()}" 검색 결과 없음. 위 검색창에서 유튜브로 찾을 수 있습니다.`;
   } else if (none) none.remove();
 }
 $('#lib-find').addEventListener('input', libFind);
@@ -641,7 +641,7 @@ $('#lib-find').addEventListener('keydown', (e) => { if (e.key === 'Escape' && e.
 
 function renderDetailEmpty() {
   Wall.set(null);
-  $('#detail').innerHTML = '<div class="detail-empty"><p>곡을 고르면 여기서 난이도를 정하고 바로 플레이할 수 있어요.</p></div>';
+  $('#detail').innerHTML = '<div class="detail-empty"><p>곡을 선택하세요.</p></div>';
 }
 
 let detailState = { levels: null, imps: null };
@@ -654,7 +654,7 @@ async function selectSong(id) {
   detailState = { id, levels: same ? detailState.levels : null, imps: same ? detailState.imps : null };
   renderDetail();
   const [lv, imps] = await Promise.all([
-    api.get(`${API}/api/songs/${id}/levels?keys=${S.keys}&vocals=${S.vocals}`).catch((e) => { toast('채보 정보를 불러오지 못했어요: ' + e.message); return null; }),
+    api.get(`${API}/api/songs/${id}/levels?keys=${S.keys}&vocals=${S.vocals}`).catch((e) => { toast('채보 정보 불러오기 실패: ' + e.message); return null; }),
     api.get(`${API}/api/songs/${id}/imports?vocals=${S.vocals}`).catch(() => []),
   ]);
   if (!selected || selected.id !== id) return;
@@ -670,16 +670,16 @@ function importsBlock(s, imps) {
       conf < 0.5 ? '<span class="warn">싱크 확인 필요</span>' : `싱크 일치 ${Math.round(conf * 100)}%`];
     if (bk) facts.push(`최고 ${bk.score.toLocaleString()}`);
     const on = r.tier && S.picks[pickKey(s.id, r.keys, r.tier)] === String(r.id);
-    const chip = r.tier ? `<button class="imp-tier ${on ? 'on' : ''}" data-act="tier" style="--c:${DIFF_COLORS[r.tier]}" title="${on ? `${r.keys}K ${DIFF_NAMES[r.tier]}에서 이 채보로 쳐요` : `${r.keys}K ${DIFF_NAMES[r.tier]}에서 이 채보로 치기`}">${tierText(r)}</button>` : '';
+    const chip = r.tier ? `<button class="imp-tier ${on ? 'on' : ''}" data-act="tier" style="--c:${DIFF_COLORS[r.tier]}" title="${on ? `${r.keys}K ${DIFF_NAMES[r.tier]}에 연결됨` : `${r.keys}K ${DIFF_NAMES[r.tier]}에 연결`}">${tierText(r)}</button>` : '';
     return `<div class="imp" data-iid="${esc(r.id)}">
         <div class="imp-lv"><b>${r.level}</b><span>${r.keys}K</span></div>
         <div class="imp-info"><div class="imp-name" title="${esc(r.version)}">${chip}${esc(r.version)}</div><div class="imp-sub">${facts.join(', ')}</div></div>
         <div class="imp-act"><button class="primary" data-act="play" title="이 채보로 플레이" aria-label="이 채보로 플레이">${icon('play')}</button><button data-act="del" title="채보 지우기" aria-label="채보 지우기">${icon('trash')}</button></div>
-        <div class="imp-tune" title="+로 올리면 노트가 늦게 나와요">노트 타이밍<button data-act="off" data-d="-10" aria-label="10ms 빠르게">−</button><b>${fmtMs(r.user_offset || 0)}</b><button data-act="off" data-d="10" aria-label="10ms 늦게">+</button></div>
+        <div class="imp-tune" title="+ 쪽일수록 노트가 늦게 나옴">노트 타이밍<button data-act="off" data-d="-10" aria-label="10ms 빠르게">−</button><b>${fmtMs(r.user_offset || 0)}</b><button data-act="off" data-d="10" aria-label="10ms 늦게">+</button></div>
       </div>`;
   }).join('');
   const body = imps === null ? '<div class="imp-empty">불러오는 중</div>'
-    : rows || '<div class="imp-empty">osu!mania에 올라온 같은 곡 채보를 받아서 이 음원에 박자를 맞춰 넣을 수 있어요.</div>';
+    : rows || '<div class="imp-empty">osu!mania의 같은 곡 채보를 받아 이 음원에 맞춰 넣을 수 있습니다.</div>';
   return `<div class="d-label">다른 사람 채보 <button class="btn-find" id="btn-find">${icon('search')}찾기</button></div><div class="imp-list">${body}</div>`;
 }
 
@@ -703,8 +703,8 @@ const Board = {
     if (this.shown === k && $('#d-board')) this.fill($('#d-board'), list, diff);
   },
   fill(box, list, diff) {
-    const head = `<div class="d-label">이 난이도를 깬 사람 <small>${list.length ? `${list.length}명, 점수 높은 순` : 'C 랭크(75%) 이상으로 끝까지 치면 이름이 올라가요'}</small></div>`;
-    if (!list.length) { box.innerHTML = `${head}<div class="board-empty">아직 아무도 못 깼어요. 첫 번째가 돼 보세요.</div>`; return; }
+    const head = `<div class="d-label">이 난이도를 깬 사람 <small>${list.length ? `${list.length}명, 점수 높은 순` : 'C 랭크(75%) 이상으로 완주하면 등록'}</small></div>`;
+    if (!list.length) { box.innerHTML = `${head}<div class="board-empty">아직 기록 없음</div>`; return; }
     box.innerHTML = head + `<ol class="board">${list.map((r, i) => `<li class="${r.me ? 'me' : ''}">
       <span class="b-no">${i + 1}</span><span class="b-name">${esc(r.name)}${r.me ? ' <small>나</small>' : ''}</span>
       <span class="b-rank r-${r.rank === 'S+' ? 'sp' : r.rank.toLowerCase()}">${r.rank}</span>
@@ -742,10 +742,10 @@ function renderDetail() {
       <div class="d-label">키 모드</div>
       <div class="seg" id="keyseg">${[4, 5, 6, 7].map((k) => `<button data-k="${k}" class="${k === S.keys ? 'on' : ''}">${k}K</button>`).join('')}</div>
       <div class="d-keys">${KEYMAPS[S.keys].map((c) => `<kbd>${esc(keyName(c))}</kbd>`).join('')}</div>
-      <div class="d-label">난이도 <small>음원을 분석해서 만든 채보</small></div>
+      <div class="d-label">난이도 <small>음원 분석 채보</small></div>
       <div class="diffs">${['soeasy', 'easy', 'normal', 'hard', 'extreme'].map((df) => {
         const pk = pickedImport(s.id, imps, df), n = linkedImports(imps, df).length;
-        const badge = pk ? '<i class="dlink on" title="다른 사람 채보로 쳐요">osu</i>'
+        const badge = pk ? '<i class="dlink on" title="다른 사람 채보 사용 중">osu</i>'
           : n ? `<i class="dlink" title="비슷한 다른 사람 채보 ${n}개">+${n}</i>` : '';
         return `
         <button class="diff ${df === S.diff ? 'on' : ''}" data-d="${df}">${badge}
@@ -754,12 +754,12 @@ function renderDetail() {
           <span class="dc">${pk ? pk.notes + '노트' : levels && levels[df] ? levels[df].notes + '노트' : '&nbsp;'}</span>
         </button>`;
       }).join('')}</div>
-      ${linked.length ? `<div class="d-label">${DIFF_NAMES[S.diff]}에서 칠 채보 <small>레벨과 노트 수가 비슷한 채보를 이 난이도에 묶었어요</small></div>
+      ${linked.length ? `<div class="d-label">${DIFF_NAMES[S.diff]}에서 칠 채보 <small>레벨과 노트 수가 비슷한 채보</small></div>
       <div class="variants" style="--c:${DIFF_COLORS[S.diff]}">
         <button class="var ${pick ? '' : 'on'}" data-iid=""><span class="vn">자동 생성</span><span class="vs">${lv ? `Lv.${lv.level}, ${lv.notes}노트` : '음원 분석 채보'}</span></button>
         ${linked.map((r) => `<button class="var ${pick === r ? 'on' : ''}" data-iid="${esc(r.id)}" title="${esc(r.version)}"><span class="vn">${esc(r.version)}</span><span class="vs">Lv.${r.level}, ${r.notes}노트, ${esc(r.creator || 'osu!mania')}</span></button>`).join('')}
       </div>` : ''}
-      ${s.stale ? '<div class="stale-box"><b>멜로디 노트가 아직 없어요</b><span>드럼과 베이스만 분석했던 예전 곡이에요. 다시 분석하면 기타, 피아노, 보컬 라인도 노트로 들어가요. 다운로드 없이 몇 초면 끝나요.</span><button class="primary" id="btn-reanalyze">멜로디 분석 추가</button></div>' : ''}
+      ${s.stale ? '<div class="stale-box"><b>멜로디 노트 없음</b><span>드럼과 베이스만 분석된 예전 곡입니다. 다시 분석하면 기타, 피아노, 보컬 라인이 노트로 추가됩니다. 다운로드 없이 몇 초 걸립니다.</span><button class="primary" id="btn-reanalyze">멜로디 분석 추가</button></div>' : ''}
       ${pick ? `<div class="d-label">채보 정보</div>
       <div class="patterns"><span class="pat">만든 사람<b>${esc(pick.creator || '알 수 없음')}</b></span><span class="pat">롱노트<b>${pick.longs}</b></span><span class="pat">초당 노트<b>${pick.nps}</b></span></div>` : `
       ${lv && lv.sources ? sourceMix(lv) : ''}
@@ -767,8 +767,8 @@ function renderDetail() {
       <div class="patterns">${lv ? (pats.length ? pats.map(([k, v]) => `<span class="pat">${PAT_KO[k] || k}<b>${v}</b></span>`).join('') : '<span class="muted">단순 리듬 위주</span>') : '<span class="muted">계산 중</span>'}
         ${lv ? `<span class="pat">롱노트<b>${lv.longs}</b></span><span class="pat">초당 노트<b>${lv.nps_avg}</b></span>` : ''}</div>`}
       ${importsBlock(s, imps)}
-      ${S.calibrated ? '' : '<div class="calib-hint"><span>처음이라면 싱크 보정부터 해 보세요</span><button id="btn-hint-calib">보정하기</button></div>'}
-      <div class="d-best">${best ? `최고 기록 <b>${best.score.toLocaleString()}</b> (${best.rate.toFixed(2)}%, ${best.rank}${best.fc ? ', 풀 콤보' : ''})` : '아직 기록이 없어요'}</div>
+      ${S.calibrated ? '' : '<div class="calib-hint"><span>싱크 보정 전</span><button id="btn-hint-calib">싱크 보정</button></div>'}
+      <div class="d-best">${best ? `최고 기록 <b>${best.score.toLocaleString()}</b> (${best.rate.toFixed(2)}%, ${best.rank}${best.fc ? ', 풀 콤보' : ''})` : '기록 없음'}</div>
       <div class="d-board" id="d-board"></div>
     </div>
     <div class="d-actions">
@@ -800,8 +800,8 @@ function renderDetail() {
       const card = $(`.card[data-id="${CSS.escape(s.id)}"] img`);
       if (card) discImg(card, s);
       Wall.set(s);
-      toast('앨범 커버를 바꿨어요');
-    } catch (err) { toast('커버를 바꾸지 못했어요: ' + err.message); }
+      toast('앨범 커버 변경됨');
+    } catch (err) { toast('커버 변경 실패: ' + err.message); }
   });
   const ra = $('#btn-reanalyze', d);
   if (ra) ra.addEventListener('click', () => { ra.disabled = true; reanalyze(s); });
@@ -822,11 +822,11 @@ function renderDetail() {
       if (was !== S.keys) selectSong(s.id); else renderDetail();
     });
     $('[data-act=del]', row).addEventListener('click', async () => {
-      if (!confirm(`"${r.version}" 채보를 지울까요?`)) return;
+      if (!confirm(`"${r.version}" 채보를 삭제할까요?`)) return;
       try { await api.del(`${API}/api/songs/${s.id}/imports/${encodeURIComponent(r.id)}`); } catch (err) { toast(err.message); return; }
       detailState.imps = detailState.imps.filter((x) => x !== r);
       renderDetail();
-      toast('채보를 지웠어요');
+      toast('채보 삭제됨');
     });
     $$('[data-act=off]', row).forEach((b) => b.addEventListener('click', async () => {
       const ms = clamp((r.user_offset || 0) + +b.dataset.d, -300, 300);
@@ -838,7 +838,7 @@ function renderDetail() {
     }));
   });
   $('#btn-del', d).addEventListener('click', async () => {
-    if (!confirm(`"${songTitle(s)}"을(를) 보관함에서 지울까요? 분석 데이터와 가져온 채보도 함께 지워져요.`)) return;
+    if (!confirm(`"${songTitle(s)}"을(를) 보관함에서 삭제할까요? 분석 데이터와 가져온 채보도 함께 삭제됩니다.`)) return;
     try { await api.del(`${API}/api/songs/${s.id}`); } catch (err) { toast(err.message); return; }
     selected = null;
     loadLibrary();
@@ -854,7 +854,7 @@ function sourceMix(lv) {
   return `<div class="d-label">노트 구성</div>
     <div class="mix-bar">${parts.map(seg).join('')}</div>
     <div class="mix-legend">${parts.map(leg).join('')}</div>
-    ${leads ? `<div class="leads">이끄는 파트 ${leads}</div>` : ''}`;
+    ${leads ? `<div class="leads">리드 파트 ${leads}</div>` : ''}`;
 }
 
 function reanalyze(s) {
@@ -866,7 +866,7 @@ function jobCard(title) {
   const el = document.createElement('div');
   el.className = 'job glass';
   el.innerHTML = `<div class="job-head"><div class="job-title">${esc(title)}</div><div class="job-pct">0%</div></div>
-    <div class="job-bar"><i></i></div><div class="job-stages"></div><div class="job-msg" style="margin-top:8px">순서를 기다리는 중</div>`;
+    <div class="job-bar"><i></i></div><div class="job-stages"></div><div class="job-msg" style="margin-top:8px">대기 중</div>`;
   $('#jobs').prepend(el);
   return el;
 }
@@ -881,7 +881,7 @@ async function trackJob(promise, title) {
     return;
   }
   const done = async (j) => {
-    toast(j.kind === 'osu' ? (j.message || '채보를 가져왔어요') : `"${j.title}" 채보가 준비됐어요`);
+    toast(j.kind === 'osu' ? (j.message || '채보 가져오기 완료') : `"${j.title}" 채보 준비 완료`);
     await loadLibrary(j.song_id);
     if (j.kind === 'osu' && j.imported && j.imported.length) linkImported(j.song_id, j.imported);
     setTimeout(() => el.remove(), 3500);
@@ -924,19 +924,19 @@ const YtSearch = {
     box.innerHTML = '<div class="yt-note">유튜브에서 찾는 중</div>';
     let res;
     try { res = await api.get(`${API}/api/yt/search?q=${encodeURIComponent(q)}`); } catch (e) {
-      if (my === this.seq) box.innerHTML = `<div class="yt-note">검색하지 못했어요: ${esc(e.message)}<br>잠시 뒤에 다시 찾거나 유튜브 링크를 붙여 넣어 보세요.</div>`;
+      if (my === this.seq) box.innerHTML = `<div class="yt-note">검색 실패: ${esc(e.message)}<br>잠시 후 다시 검색하거나 유튜브 링크를 넣으세요.</div>`;
       return;
     }
     if (my !== this.seq) return;
     const head = `<div class="yt-head"><span>"${esc(res.query)}" 검색 결과</span><button type="button" class="yt-close">닫기</button></div>`;
     if (!res.items.length) {
-      box.innerHTML = head + `<div class="yt-note">찾은 영상이 없어요. 가수 이름을 빼거나 원래 제목으로 다시 찾아보세요.</div>`;
+      box.innerHTML = head + `<div class="yt-note">검색 결과 없음. 가수 이름을 빼거나 원제목으로 검색하세요.</div>`;
     } else {
       box.innerHTML = head + res.items.map((it, i) => `<div class="yt-row" data-i="${i}">
         <div class="yt-thumb"><img src="${esc(it.thumb)}" alt="" loading="lazy" referrerpolicy="no-referrer">${it.duration ? `<span>${fmtTime(it.duration)}</span>` : ''}</div>
         <div class="yt-ttl"><div class="yt-title" title="${esc(it.title)}">${esc(it.title)}</div><div class="yt-ch">${esc(it.channel)}</div></div>
         ${it.have ? '<button type="button" class="yt-go" data-act="open">보관함에서 열기</button>'
-          : it.made ? '<button type="button" class="primary yt-go" data-act="make" title="다른 사람이 이미 만든 곡이라 기다리지 않고 바로 들어와요">바로 불러오기</button>'
+          : it.made ? '<button type="button" class="primary yt-go" data-act="make" title="이미 분석된 곡이라 바로 추가됩니다">바로 불러오기</button>'
           : it.too_long ? '<button type="button" class="yt-go" disabled>12분 넘는 영상</button>'
           : '<button type="button" class="primary yt-go" data-act="make">채보 만들기</button>'}
       </div>`).join('');
@@ -1000,7 +1000,7 @@ const OsuSearch = {
     box.innerHTML = '<div class="osu-note">찾는 중</div>';
     let res;
     try { res = await api.get(`${API}/api/songs/${sid}/osu/search?q=${encodeURIComponent(q)}&keys=${S.keys}&vocals=${S.vocals}`); } catch (e) {
-      box.innerHTML = `<div class="osu-note">검색하지 못했어요: ${esc(e.message)}<br>잠시 뒤에 다시 하거나 검색어를 바꿔 보세요.</div>`;
+      box.innerHTML = `<div class="osu-note">검색 실패: ${esc(e.message)}<br>잠시 후 다시 하거나 검색어를 바꾸세요.</div>`;
       return;
     }
     if (!this.song || this.song.id !== sid) return;
@@ -1017,10 +1017,10 @@ const OsuSearch = {
     this.sets = res.sets.map((st, i) => [rank(st), -i, st]).sort((a, b) => b[0] - a[0] || b[1] - a[1]).map((x) => x[2]);
     res.sets = this.sets;
     if (!res.sets.length) {
-      box.innerHTML = `<div class="osu-note">"${esc(res.query)}"(으)로 찾은 4~7키 채보가 없어요.<br>원래 제목(일본어나 영어)이나 아티스트 이름만 넣어서 다시 찾아보세요.</div>`;
+      box.innerHTML = `<div class="osu-note">"${esc(res.query)}"에 맞는 4~7키 채보 없음.<br>원제목(일본어, 영어)이나 아티스트 이름만으로 검색하세요.</div>`;
       return;
     }
-    const hint = this.tiers ? `<div class="osu-hint">지금 고른 <b style="color:${DIFF_COLORS[S.diff]}">${S.keys}K ${DIFF_NAMES[S.diff]}</b> 난이도와 노트 수가 가장 비슷한 채보에 미리 체크해 뒀어요. 가져오면 레벨과 노트 수가 비슷한 난이도에 자동으로 연결돼요.</div>` : '';
+    const hint = this.tiers ? `<div class="osu-hint"><b style="color:${DIFF_COLORS[S.diff]}">${S.keys}K ${DIFF_NAMES[S.diff]}</b>와 노트 수가 가장 비슷한 채보를 미리 선택했습니다. 가져온 채보는 레벨이 비슷한 난이도에 자동 연결됩니다.</div>` : '';
     box.innerHTML = hint + res.sets.map((st, i) => this.row(st, i)).join('');
     $$('.oset', box).forEach((el) => {
       const st = this.sets[+el.dataset.i];
@@ -1146,14 +1146,14 @@ const SkinUI = {
     $('#skin-del').classList.toggle('hidden', !m);
     box.classList.toggle('hidden', !m && S.skin !== '@v2');
     if (S.skin === '@v2') {
-      box.innerHTML = '<div><b>버전 2</b>기본 기어에 정사각형 유리 키가 더해져요. 판정선 아래에 떠 있고, 누르면 곡 색으로 빛나요.</div>';
+      box.innerHTML = '<div><b>버전 2</b>기본 기어에 판정선 아래 정사각형 유리 키 추가. 누르면 곡 색으로 점등.</div>';
       return;
     }
     if (!m) return;
     const modes = m.modes || [];
-    const other = modes.includes(7) ? '5K와 6K는 7K 그림을 나눠 써요.' : '다른 키 수는 4K 그림을 나눠 써요.';
+    const other = modes.includes(7) ? '5K, 6K는 7K 그래픽 사용.' : '다른 키 수는 4K 그래픽 사용.';
     box.innerHTML = `${m.preview ? `<img alt="" src="${esc(withAuth(`${API}/api/skins/${encodeURIComponent(m.id)}/f/${m.preview}`))}">` : ''}
-      <div><b>${esc(m.name)}</b>${m.author ? `${esc(m.author)} 제작. ` : ''}${modes.map((k) => `${k}K`).join(', ')} 그림이 들어 있어요. ${other}</div>`;
+      <div><b>${esc(m.name)}</b>${m.author ? `${esc(m.author)} 제작. ` : ''}${modes.map((k) => `${k}K`).join(', ')} 포함. ${other}</div>`;
   },
   async add(file) {
     const btn = $('.btn-file');
@@ -1164,7 +1164,7 @@ const SkinUI = {
       Skins.forget(m.id);
       S.skin = m.id; saveSettings();
       await this.fill();
-      toast(`"${m.name}" 스킨을 불러왔어요. 다음 판부터 이 스킨으로 쳐요`, 3500);
+      toast(`"${m.name}" 스킨 적용. 다음 판부터 반영`, 3500);
     } catch (e) {
       toast(e.message, 4500);
     } finally {
@@ -1173,13 +1173,13 @@ const SkinUI = {
   },
   async remove() {
     const m = Skins.list.find((x) => x.id === S.skin);
-    if (!m || !confirm(`"${m.name}" 스킨을 지울까요? 같은 .qs 파일로 언제든 다시 불러올 수 있어요.`)) return;
+    if (!m || !confirm(`"${m.name}" 스킨을 삭제할까요? 같은 .qs 파일로 다시 불러올 수 있습니다.`)) return;
     try {
       await api.del(`${API}/api/skins/${encodeURIComponent(m.id)}`);
       Skins.forget(m.id);
       S.skin = ''; saveSettings();
       await this.fill();
-      toast('스킨을 지웠어요. 기본 기어로 돌아갔어요');
+      toast('스킨 삭제됨. 기본 기어 사용');
     } catch (e) { toast(e.message, 4000); }
   },
 };
@@ -1193,9 +1193,9 @@ const KeyBind = {
   fill() {
     $('#keybind').innerHTML = [4, 5, 6, 7].map((K) => `<div class="kb-row"><b>${K}K</b><div class="kb-keys">${keymap(K).map((c, i) =>
       `<button type="button" class="kb-key" data-k="${K}" data-i="${i}" aria-label="${K}키 ${i + 1}번 레인: ${esc(keyName(c))}">${esc(keyName(c))}</button>`).join('')}</div></div>`).join('')
-      + `<div class="kb-foot"><span>바꿀 칸을 누르고 새 키를 누르세요. Esc는 취소예요.</span><button type="button" id="kb-reset">기본값으로</button></div>`;
+      + `<div class="kb-foot"><span>칸을 누른 뒤 새 키를 입력하세요. Esc로 취소.</span><button type="button" id="kb-reset">기본값으로</button></div>`;
     $$('.kb-key').forEach((b) => b.addEventListener('click', () => this.listen(b)));
-    $('#kb-reset').addEventListener('click', () => { S.keymaps = {}; saveSettings(); this.fill(); if (selected) selectSong(selected.id); toast('키를 기본값으로 돌렸어요'); });
+    $('#kb-reset').addEventListener('click', () => { S.keymaps = {}; saveSettings(); this.fill(); if (selected) selectSong(selected.id); toast('키 설정 초기화됨'); });
   },
   listen(b) {
     this.stop();
@@ -1208,7 +1208,7 @@ const KeyBind = {
     if (!this.wait) return false;
     e.preventDefault(); e.stopPropagation();
     if (e.code === 'Escape') { this.stop(); return true; }
-    if (RESERVED.has(e.code) || !e.code) { toast(`${e.code || e.key} 키는 게임 조작에 쓰여서 레인 키로 못 써요`); return true; }
+    if (RESERVED.has(e.code) || !e.code) { toast(`${e.code || e.key} 키는 게임 조작용이라 레인 키로 쓸 수 없습니다`); return true; }
     const { K, i } = this.wait, map = [...keymap(K)], j = map.indexOf(e.code);
     if (j >= 0 && j !== i) map[j] = map[i];   // already on another lane: the two swap
     map[i] = e.code;
@@ -1231,13 +1231,13 @@ const Where = {
     $('#set-server').value = ON_SERVER ? API : '';
     // this computer makes the songs with the STEMRUSH program: where to get it
     $('#where-local').classList.toggle('hidden', where !== 'local');
-    $('#where-local-note').textContent = PC_OK ? '이 컴퓨터의 프로그램에 연결됐어요. 다른 컴퓨터에 깔 때도 이 파일을 받으면 돼요'
-      : '이 컴퓨터로 곡을 만들려면 프로그램이 필요해요. 받아서 설치하면 바로 켜져요';
+    $('#where-local-note').textContent = PC_OK ? '이 컴퓨터의 프로그램에 연결됨. 다른 컴퓨터에도 같은 파일로 설치'
+      : '이 컴퓨터로 곡을 만들려면 프로그램 설치 필요. 설치 후 자동 실행';
     $('#dl-mac').classList.toggle('hidden', !IS_MAC);
     // reached this computer's own program: it can be opened to other computers
     const host = !ON_SERVER && serverStatus && !serverStatus.guest;
     $('#where-account').classList.toggle('hidden', !ON_SERVER || !Auth.name);
-    $('#acct-name').textContent = Auth.name ? `${Auth.name}(으)로 로그인했어요. 곡은 이 계정에 저장돼요` : '';
+    $('#acct-name').textContent = Auth.name ? `${Auth.name} 로그인 중. 곡은 이 계정에 저장` : '';
     $('#where-users').classList.toggle('hidden', !host);
     if (host) this.users();
     $('#where-public').classList.toggle('hidden', !host);
@@ -1259,11 +1259,11 @@ const Where = {
     const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return !t ? '' : m < 2 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
     box.innerHTML = list.length ? list.map((u) => `<div class="user-row" data-name="${esc(u.name)}"><b>${esc(u.name)}</b>
       <span>곡 ${u.songs}개, ${u.mb}MB, ${ago(u.last)} 접속</span><button type="button" class="btn-del-user">지우기</button></div>`).join('')
-      : '<p class="muted">아직 가입한 사람이 없어요.</p>';
+      : '<p class="muted">가입한 계정 없음</p>';
     $$('.btn-del-user', box).forEach((b) => b.addEventListener('click', async () => {
       const name = b.closest('.user-row').dataset.name;
-      if (!confirm(`${name} 계정과 그 계정의 곡을 모두 지울까요? 되돌릴 수 없어요.`)) return;
-      try { await api.del(`${API}/api/users/${encodeURIComponent(name)}`); toast(`${name} 계정을 지웠어요`); } catch (e) { toast(e.message); }
+      if (!confirm(`${name} 계정과 곡을 모두 삭제할까요? 되돌릴 수 없습니다.`)) return;
+      try { await api.del(`${API}/api/users/${encodeURIComponent(name)}`); toast(`${name} 계정 삭제됨`); } catch (e) { toast(e.message); }
       this.users();
     }));
   },
@@ -1278,15 +1278,15 @@ const Where = {
     let v = $('#set-server').value.trim();
     try { const q = new URL(v).searchParams.get('pc'); if (q) v = q; } catch (_) { /* not a link: an address */ }
     v = v.replace(/\/+$/, '');
-    if (!/^https:\/\/[^/\s]+(\/k\/[a-z0-9]+)?$/i.test(v)) { toast('서버 링크나 주소(https://…)를 붙여 넣어 주세요', 4000); return; }
+    if (!/^https:\/\/[^/\s]+(\/k\/[a-z0-9]+)?$/i.test(v)) { toast('서버 링크 또는 주소(https://…)를 입력하세요', 4000); return; }
     const btn = $('#btn-server-go');
     btn.disabled = true; btn.textContent = '확인 중';
     try {
       const r = await fetch(v + '/api/version', { signal: timeout(10000) });
-      if (r.status === 403) throw new Error('서버가 닫혀 있거나 접속 코드가 맞지 않아요');
-      if (!r.ok) throw new Error('서버 컴퓨터가 응답하지 않아요');
+      if (r.status === 403) throw new Error('서버가 닫혀 있거나 접속 코드가 다릅니다');
+      if (!r.ok) throw new Error('서버 컴퓨터 응답 없음');
     } catch (e) {
-      toast(e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError' ? '서버 컴퓨터에 연결하지 못했어요. 주소를 확인해 주세요' : e.message, 4000);
+      toast(e instanceof TypeError || e.name === 'TimeoutError' || e.name === 'AbortError' ? '서버 컴퓨터 연결 실패. 주소를 확인하세요' : e.message, 4000);
       btn.disabled = false; btn.textContent = '연결';
       return;
     }
@@ -1313,12 +1313,12 @@ const Where = {
     const box = $('#share-info');
     box.classList.toggle('hidden', i.state === 'off');
     if (i.state === 'on') {
-      box.innerHTML = `<p>이 링크를 받은 컴퓨터는 이 컴퓨터로 곡을 찾고 만들어요. 링크를 아는 사람은 누구나 들어올 수 있으니 믿는 사람에게만 주세요. 끄면 링크도 막혀요.</p>
+      box.innerHTML = `<p>이 링크로 들어온 사람은 이 컴퓨터로 곡을 검색하고 만듭니다. 링크를 아는 누구나 접속할 수 있으니 신뢰하는 사람에게만 공유하세요. 끄면 링크도 차단됩니다.</p>
         <div class="share-link"><input readonly value="${esc(i.link)}" aria-label="공유 링크"><button type="button" id="share-copy">링크 복사</button></div>
         <p class="share-sub">주소만 넣을 때: <span>${esc(i.server)}</span></p>`;
-      $('#share-copy').addEventListener('click', () => navigator.clipboard.writeText(i.link).then(() => toast('링크를 복사했어요'), () => toast('복사하지 못했어요. 링크를 직접 선택해 복사해 주세요')));
+      $('#share-copy').addEventListener('click', () => navigator.clipboard.writeText(i.link).then(() => toast('링크 복사됨'), () => toast('복사 실패. 링크를 직접 선택해 복사하세요')));
     } else if (i.state === 'starting') {
-      box.innerHTML = `<p>${esc(i.msg || '준비하는 중')}…</p>`;
+      box.innerHTML = `<p>${esc(i.msg || '준비 중')}…</p>`;
     } else if (i.state === 'error') {
       box.innerHTML = `<p class="share-err">${esc(i.msg)}</p>`;
     }
@@ -1443,13 +1443,13 @@ const AudioSys = {
     // from a server computer: compressed (Opus, AAC for Safari)
     const r = ON_SERVER ? await net(`${API}/api/songs/${id}/audio?fmt=${AUDIO_FMT}`, { headers: Auth.headers() })
       : await fetch(`${API}/api/songs/${id}/audio`);
-    if (!r.ok) throw new Error('음원을 받지 못했어요');
+    if (!r.ok) throw new Error('음원 다운로드 실패');
     const ab = await r.arrayBuffer();
     // the callback form too: older Safari has no promise from decodeAudioData
     const buf = await new Promise((res, rej) => {
       const p = this.ctx.decodeAudioData(ab, res, rej);
       if (p && p.then) p.then(res, rej);
-    }).catch(() => { throw new Error('음원을 열지 못했어요'); });
+    }).catch(() => { throw new Error('음원 디코딩 실패'); });
     this.buffers.set(id, buf);
     while (this.buffers.size > 3) this.buffers.delete(this.buffers.keys().next().value);
     return buf;
@@ -1487,7 +1487,7 @@ const Tube = {
       window.onYouTubeIframeAPIReady = () => { if (prev) prev(); res(); };
       const sc = document.createElement('script');
       sc.src = 'https://www.youtube.com/iframe_api';
-      sc.onerror = () => { this.api = null; rej(new Error('유튜브에 연결하지 못했어요')); };
+      sc.onerror = () => { this.api = null; rej(new Error('유튜브 연결 실패')); };
       document.head.appendChild(sc);
     });
     return this.api;
@@ -1495,7 +1495,7 @@ const Tube = {
   // cue a video at 0, paused; resolves once it can play
   async prepare(vid, muted) {
     if (this.failed.has(vid)) throw new Error(this.failed.get(vid));
-    await withTimeout(this.loadApi(), 12000, '유튜브에 연결하지 못했어요');
+    await withTimeout(this.loadApi(), 12000, '유튜브 연결 실패');
     const ready = new Promise((res, rej) => { this.waiter = { res, rej }; });
     if (!this.player) {
       this.vid = vid;
@@ -1520,14 +1520,14 @@ const Tube = {
       this.player.seekTo(0, true);
       this.settle(true);
     }
-    await withTimeout(ready, 15000, '유튜브 영상을 불러오지 못했어요');
+    await withTimeout(ready, 15000, '유튜브 영상 불러오기 실패');
     if (muted) this.player.mute(); else this.player.unMute();
     this.player.setVolume(Math.round(S.music * 100));
   },
   settle(ok, code) {
     if (!ok) {
-      const why = [101, 150, 153].includes(code) ? '이 영상은 유튜브에서 다른 곳 재생을 막아 뒀어요'
-        : code === 100 ? '영상을 찾을 수 없어요 (비공개이거나 삭제됨)' : '유튜브 영상을 재생할 수 없어요';
+      const why = [101, 150, 153].includes(code) ? '외부 재생이 막힌 영상'
+        : code === 100 ? '영상 없음 (비공개 또는 삭제)' : '유튜브 영상 재생 불가';
       this.failed.set(this.vid, why);
       if (!this.waiter && this.onError) this.onError(why);
     }
@@ -1666,7 +1666,7 @@ const Skins = {
     const m = this.metas[id] || (this.metas[id] = await api.get(`${API}/api/skins/${encodeURIComponent(id)}`));
     const files = new Set(m.files);
     const modes = (m.modes || []).filter((n) => files.has(`${n}k/hitobjects/note-hitobject-1.png`));
-    if (!modes.length) throw new Error('이 스킨에는 노트 그림이 없어요');
+    if (!modes.length) throw new Error('이 스킨에 노트 그래픽 없음');
     const N = modes.includes(K) ? K : K <= 4 ? (modes.includes(4) ? 4 : 7) : (modes.includes(7) ? 7 : 4);
     const dir = `${N}k`, ini = m.ini[dir] || {}, cols = laneCols(K, N);
     const base = `${API}/api/skins/${encodeURIComponent(id)}/f/`;
@@ -1801,9 +1801,9 @@ class Game {
         : Promise.resolve(false);
       const [chart, buf, tubeOk, skin] = await Promise.all([
         api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}${PHONE ? '&holds=0' : ''}`),
-        useYt ? Promise.resolve(null) : withTimeout(AudioSys.load(song.id), 120000, '음원을 받는 데 너무 오래 걸려요. 다시 해 주세요'),
+        useYt ? Promise.resolve(null) : withTimeout(AudioSys.load(song.id), 120000, '음원 다운로드 시간 초과. 다시 시도하세요'),
         tube,
-        S.skin && !GEARS[S.skin] ? Skins.forKeys(S.skin, keys).catch((e) => { toast(`스킨을 못 불러와서 기본 기어로 쳐요: ${e.message}`, 3500); return null; }) : null,
+        S.skin && !GEARS[S.skin] ? Skins.forKeys(S.skin, keys).catch((e) => { toast(`스킨 불러오기 실패, 기본 기어 사용: ${e.message}`, 3500); return null; }) : null,
       ]);
       this.chart = chart;
       this.sk = skin;
@@ -1811,10 +1811,10 @@ class Game {
       this.buffer = buf;
       this.yt = useYt && tubeOk;
       if (useYt && !tubeOk) {   // YouTube said no: play the file on this PC instead
-        toast(`${tubeErr}. 이번 판은 내 PC 음원으로 틀어요`, 4500);
+        toast(`${tubeErr}. 이번 판은 내 PC 음원으로 재생`, 4500);
         this.buffer = await AudioSys.load(song.id);
       } else if (wantMv && !tubeOk) {
-        toast(`뮤비 배경을 못 틀어요: ${tubeErr}`, 3500);
+        toast(`뮤비 배경 재생 실패: ${tubeErr}`, 3500);
       }
       this.mvOn = tubeOk && !!S.mv;
       this.dur = this.buffer ? this.buffer.duration : (chart.meta.duration || song.duration || 0);
@@ -1842,7 +1842,7 @@ class Game {
   }
   tapToStart() {
     const ov = $('#loading-overlay');
-    $('#loading-text').textContent = '화면을 누르면 시작해요';
+    $('#loading-text').textContent = '화면을 탭하면 시작';
     ov.classList.add('tap');
     return new Promise((res) => {
       // click / touchend / keydown: what Safari and Firefox count as a tap that may start sound
@@ -3225,7 +3225,7 @@ class Game {
       g.fillText(t > -0.8 ? 'GO!' : 'READY', cx, H * 0.43);
       g.font = `600 14px ${FF}`;
       g.fillStyle = 'rgba(255,255,255,0.65)';
-      g.fillText(TOUCH ? '레인을 터치해서 쳐요. 일시정지는 왼쪽 위 버튼'
+      g.fillText(TOUCH ? '레인을 터치해서 플레이, 일시정지는 왼쪽 위 버튼'
         : `${KEYMAPS[this.keys].map(keyLabel).join('  ')}      Esc 일시정지      F3 F4 속도`, cx, H * 0.5);
       const used = new Set(this.notes.map((n) => n.src));
       const items = LEGEND.filter((k) => used.has(k));
@@ -3253,7 +3253,7 @@ class Game {
     }
     if (this.notesDone() && !this.finished && t > this.lastNoteEnd + 1) {
       g.textAlign = 'center'; g.font = `600 15px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.75)';
-      g.fillText(TOUCH ? '화면을 터치하면 결과 보기' : 'Enter 키로 결과 보기', cx, H * 0.55);
+      g.fillText(TOUCH ? '탭해서 결과 보기' : 'Enter 키로 결과 보기', cx, H * 0.55);
     }
   }
 
@@ -3675,13 +3675,13 @@ class Game {
   showTiming() {
     const box = $('#res-timing');
     const ds = this.timeline.filter((x) => x[1] !== null).map((x) => x[1] * 1000);
-    if (this.auto || ds.length < 20) { box.innerHTML = ds.length && !this.auto ? '<span>타이밍 분석은 20타 이상부터 보여줘요</span>' : ''; return; }
+    if (this.auto || ds.length < 20) { box.innerHTML = ds.length && !this.auto ? '<span>타이밍 분석은 20타 이상부터 표시</span>' : ''; return; }
     const sorted = [...ds].sort((a, b) => a - b), med = sorted[sorted.length >> 1];
     const kept = ds.filter((d) => Math.abs(d - med) <= 60);
     const mean = kept.reduce((a, b) => a + b, 0) / kept.length;
     const sd = Math.sqrt(kept.reduce((a, b) => a + (b - mean) ** 2, 0) / kept.length);
     const adj = Math.round(mean);
-    const how = adj > 2 ? '늦게 치는 편' : adj < -2 ? '빠르게 치는 편' : '정확해요';
+    const how = adj > 2 ? '늦게 치는 편' : adj < -2 ? '빠르게 치는 편' : '정확';
     box.innerHTML = `<span>평균 타이밍 <b>${fmtMs(mean)}</b> (${how}), 흔들림 ±${Math.round(sd)}ms</span>`;
     if (Math.abs(adj) >= 4) {
       const key = this.yt ? 'yoff' : 'offset', label = this.yt ? '유튜브 싱크' : '키 딜레이';
@@ -3691,7 +3691,7 @@ class Game {
       b.onclick = () => {
         S[key] = next; if (!this.yt) S.calibrated = 1; saveSettings();
         b.disabled = true; b.textContent = `${label} ${fmtMs(next)} 적용됨`;
-        toast('다음 판부터 적용돼요. 다시 하기(R)로 확인해 보세요');
+        toast('다음 판부터 적용. 다시 하기(R)로 확인');
       };
       box.appendChild(b);
     }
@@ -3746,8 +3746,8 @@ const Calib = {
     this.applied = false;
     $$('#calib-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.step === step));
     $('#calib-desc').innerHTML = step === 'audio'
-      ? '메트로놈 <b>소리에 맞춰</b> 아무 키나 눌러 주세요. 휴대폰은 화면을 터치하면 돼요. 화면은 보지 말고 <b>소리만 듣고</b> 치면 가장 정확해요. 처음 4박은 준비 박자예요.<br>측정한 평균값이 <b>키 딜레이(판정 오프셋)</b>가 돼요. 키보드, 블루투스 이어폰, 오디오 출력 지연이 모두 들어가요.'
-      : '이번엔 <b>소리 없이</b> 노트만 내려와요 (처음 4박만 소리로 박자를 알려줘요). 노트가 판정선에 <b>닿는 순간</b> 키를 누르거나 화면을 터치해 주세요.<br>측정값으로 <b>화면 싱크</b>를 맞춰서, 화면을 보고 쳐도 소리에 맞춰 칠 때와 같은 판정이 나오게 해요. <b>소리 싱크를 먼저</b> 하는 걸 추천해요.';
+      ? '메트로놈 <b>소리에 맞춰</b> 아무 키나 누르세요 (휴대폰은 화면 터치). 화면을 보지 말고 <b>소리만 듣고</b> 치는 것이 가장 정확합니다. 처음 4박은 준비 박자입니다.<br>측정한 평균값이 <b>키 딜레이(판정 오프셋)</b>가 됩니다. 키보드, 블루투스 이어폰, 오디오 출력 지연이 모두 포함됩니다.'
+      : '이번에는 <b>소리 없이</b> 노트만 내려옵니다 (처음 4박만 소리로 안내). 노트가 판정선에 <b>닿는 순간</b> 키를 누르거나 화면을 터치하세요.<br>측정값으로 <b>화면 싱크</b>를 맞춰, 화면을 보고 쳐도 소리에 맞춰 칠 때와 같은 판정이 나오게 합니다. <b>소리 싱크를 먼저</b> 하는 것을 권장합니다.';
     this.renderStats();
   },
 
@@ -3842,7 +3842,7 @@ const Calib = {
     S.calibrated = 1;
     saveSettings();
     this.applied = true;
-    toast(`${this.step === 'audio' ? '키 딜레이' : '화면 싱크'}를 ${fmtMs(v)}로 맞췄어요`);
+    toast(`${this.step === 'audio' ? '키 딜레이' : '화면 싱크'} ${fmtMs(v)} 적용`);
     this.renderStats();
   },
 
@@ -3853,11 +3853,11 @@ const Calib = {
     const label = this.step === 'audio' ? '키 딜레이' : '화면 싱크';
     let note = '';
     if (this.state === 'done') {
-      if (!st || st.n < 8) note = '<div class="note warn">탭이 너무 적어요. 다시 측정해 주세요.</div>';
-      else if (st.sd > 30) note = `<div class="note warn">흔들림이 커요 (±${Math.round(st.sd)}ms). 한 번 더 측정하면 더 정확해져요.</div>`;
-      else note = `<div class="note ok">${st.sd < 15 ? '아주 안정적이에요.' : '좋아요.'} ${this.applied ? '적용했어요. 바로 플레이해 보세요.' : '추천값을 적용해 주세요.'}</div>`;
+      if (!st || st.n < 8) note = '<div class="note warn">탭이 너무 적습니다. 다시 측정하세요.</div>';
+      else if (st.sd > 30) note = `<div class="note warn">흔들림이 큽니다 (±${Math.round(st.sd)}ms). 한 번 더 측정하면 더 정확해집니다.</div>`;
+      else note = `<div class="note ok">${st.sd < 15 ? '매우 안정적.' : '안정적.'} ${this.applied ? '적용 완료.' : '추천값을 적용하세요.'}</div>`;
     } else if (this.state === 'running') {
-      note = '<div class="note">측정하는 중이에요. 끝나면 추천값이 나와요. <kbd>Esc</kbd> 로 취소</div>';
+      note = '<div class="note">측정 중. 끝나면 추천값 표시. <kbd>Esc</kbd>로 취소</div>';
     }
     $('#calib-stats').innerHTML = `
       <div class="cs"><span>현재 ${label}</span><b>${fmtMs(cur)}</b></div>

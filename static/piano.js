@@ -330,7 +330,7 @@
     <span class="seg" id="pn-hands">${Object.entries(LAYOUTS).map(([k, v]) => `<button data-v="${k}">${v.label}</button>`).join('')}</span>
     <span class="seg" id="pn-range" title="디지털 피아노의 건반 수">${Object.keys(RANGES).map((k) => `<button data-v="${k}">${k}건반</button>`).join('')}</span>
     <span class="seg" id="pn-diff">${Object.entries(DIFF_LABEL).map(([k, v]) => `<button data-v="${k}">${v}</button>`).join('')}</span>
-    <button id="pn-wait" title="맞는 건반을 칠 때까지 노래가 기다려요">기다리기</button>
+    <button id="pn-wait" title="맞는 건반을 칠 때까지 노래 정지">기다리기</button>
     <span class="sp"></span>
     <span class="midi" id="pn-midi"></span>
     <button id="pn-close">닫기 <kbd>Esc</kbd></button>
@@ -391,19 +391,19 @@
       this.hid.forEach((el) => { el.style.visibility = 'hidden'; });
       $p('#pn-title').textContent = song.title || song.id;
       this.stem = null; this.corr = null;
-      this.card('<h2>멜로디 불러오는 중</h2><p>노래 멜로디를 읽고 있어요. 처음 여는 곡은 보컬에서 음을 따느라 몇 초 더 걸려요.</p>');
+      this.card('<h2>멜로디 불러오는 중</h2><p>처음 여는 곡은 보컬 음 추출에 몇 초 더 걸립니다.</p>');
       this.syncBar();
       this.connectMidi();
       try {
         AudioSys.unlock();        // inside the tap that opened the piano; Safari may still say no:
         await AudioSys.wake();    // never wait on it (the Start tap wakes it again)
         this.an = await api.get(`${API}/api/songs/${encodeURIComponent(song.id)}/analysis`, 30000);
-        if (!this.an || !this.an.beats) throw new Error('이 곡의 분석 정보를 받지 못했어요');
+        if (!this.an || !this.an.beats) throw new Error('분석 정보 불러오기 실패');
         this.buf = await AudioSys.load(song.id);
         if (!this.open_) return;
         this.prepare(P.stems[song.id]);
       } catch (e) {
-        this.card(`<h2>건반 모드를 열지 못했어요</h2><p>${esc(e.message || String(e))}</p><div class="row"><button class="primary" data-a="close">닫기</button></div>`);
+        this.card(`<h2>건반 모드 실행 실패</h2><p>${esc(e.message || String(e))}</p><div class="row"><button class="primary" data-a="close">닫기</button></div>`);
       }
     },
 
@@ -419,7 +419,7 @@
       this.stop();
       const stem = C.pickStem(this.an, want);
       if (!stem) {
-        this.card('<h2>멜로디가 없어요</h2><p>이 곡은 멜로디 분석 전에 만든 곡이라 음높이 정보가 없어요. 곡 화면에서 다시 분석한 다음 열어 주세요.</p><div class="row"><button class="primary" data-a="close">닫기</button></div>');
+        this.card('<h2>멜로디 없음</h2><p>멜로디 분석 전에 만든 곡이라 음높이 정보가 없습니다. 곡 화면에서 다시 분석한 뒤 여세요.</p><div class="row"><button class="primary" data-a="close">닫기</button></div>');
         return;
       }
       // the sung melody: GAME's notes (AI) or the pitch-tracked ones; the old onset notes are the last resort
@@ -453,10 +453,10 @@
       const best = BESTP[this.bestKey()];
       this.card(`<h2>${esc(typeof cleanTitle === 'function' ? cleanTitle(this.song.title || '') : this.song.title || '')}</h2>
         <p>${STEM_KO[stem] || stem} 멜로디 ${s.count}음 · 초당 ${s.nps.toFixed(1)}음 (가장 빠른 곳 ${s.peak.toFixed(1)})</p>
-        <p>이 곡에 나오는 음 ${this.pitches.length}개를 낮은 음부터 ${P.hands === 'one' ? "<kbd>A</kbd> ~ <kbd>'</kbd> (한 손)" : '<kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd> <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd><kbd>;</kbd>'} 에 깔았어요. ${{ game: 'AI(GAME)로 딴 멜로디예요.', pyin: '음높이 추적으로 딴 멜로디예요.', onset: '분리한 소리에서 딴 멜로디를 원곡으로 한 번 더 맞췄어요.' }[this.srcUsed]}</p>
-        ${this.shifts.length ? `<p>음이 건반보다 많아서 쉬는 틈에 배열이 ${this.shifts.length}번 위아래로 옮겨가요 (화면에 미리 선이 내려와요).</p>` : ''}
-        ${this.midi && this.midi.size ? '<p>디지털 피아노는 원래 음 그대로 치면 돼요.</p>' : ''}
-        ${!tracked && stem === 'vocals' ? '<p class="warn">이 곡은 보컬 정밀 분석이 없어서 음이 덜 정확할 수 있어요.</p>' : ''}
+        <p>이 곡에 나오는 음 ${this.pitches.length}개를 낮은 음부터 ${P.hands === 'one' ? "<kbd>A</kbd> ~ <kbd>'</kbd> (한 손)" : '<kbd>A</kbd><kbd>S</kbd><kbd>D</kbd><kbd>F</kbd> <kbd>J</kbd><kbd>K</kbd><kbd>L</kbd><kbd>;</kbd>'}에 배치. ${{ game: 'GAME 모델로 추출한 멜로디.', pyin: '음높이 추적으로 추출한 멜로디.', onset: '분리한 소리에서 추출해 원곡으로 다시 맞춘 멜로디.' }[this.srcUsed]}</p>
+        ${this.shifts.length ? `<p>음이 건반보다 많아 쉬는 구간에서 배열이 ${this.shifts.length}번 이동합니다 (미리 선으로 표시).</p>` : ''}
+        ${this.midi && this.midi.size ? '<p>디지털 피아노는 원래 음 그대로 연주.</p>' : ''}
+        ${!tracked && stem === 'vocals' ? '<p class="warn">보컬 정밀 분석이 없는 곡이라 음이 부정확할 수 있습니다.</p>' : ''}
         ${best ? `<p>최고 기록 ${best.acc.toFixed(1)}%</p>` : ''}
         <div class="row"><button class="primary" data-a="start">시작 <kbd>Space</kbd></button><button data-a="close">닫기</button></div>`);
     },
@@ -490,13 +490,13 @@
       const s = C.stats(notes), best = BESTP[this.bestKey()], out = all.length - notes.length;
       if (solfa) {
         this.card(`<h2>${esc(typeof cleanTitle === 'function' ? cleanTitle(this.song.title || '') : this.song.title || '')}</h2>
-          <p>${STEM_KO[stem] || stem} 멜로디 ${s.count}음을 49건반(도2 ~ 도6) 피아노에 원래 높이 그대로 깔았어요.</p>
-          <p>컴퓨터 키는 계이름이에요. <kbd>A</kbd> 도 <kbd>S</kbd> 레 <kbd>D</kbd> 미 <kbd>F</kbd> 파 <kbd>G</kbd> 솔 <kbd>H</kbd> 라 <kbd>J</kbd> 시,
-          윗줄 <kbd>W</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>Y</kbd> <kbd>U</kbd> 는 반음(#)이에요. 옥타브는 신경 쓰지 않아도 돼요. <kbd>A</kbd>는 어느 높이의 도든 맞아요.</p>
-          ${shift ? `<p>건반에 들어오게 멜로디 전체를 ${Math.abs(shift / 12)}옥타브 ${shift > 0 ? '올렸어요' : '내렸어요'}.</p>` : ''}
-          ${folded ? `<p>49건반을 넘는 ${folded}음은 계이름은 그대로 두고 옥타브만 옮겼어요.</p>` : ''}
-          ${this.midi && this.midi.size ? '<p>🎹 디지털 피아노는 화면에 보이는 높이 그대로 치면 돼요.</p>' : ''}
-          ${!tracked && stem === 'vocals' ? '<p class="warn">이 곡은 보컬 정밀 분석이 없어서 음이 덜 정확할 수 있어요.</p>' : ''}
+          <p>${STEM_KO[stem] || stem} 멜로디 ${s.count}음, 49건반(도2 ~ 도6)에 원래 높이로 배치.</p>
+          <p>컴퓨터 키는 계이름. <kbd>A</kbd> 도 <kbd>S</kbd> 레 <kbd>D</kbd> 미 <kbd>F</kbd> 파 <kbd>G</kbd> 솔 <kbd>H</kbd> 라 <kbd>J</kbd> 시,
+          윗줄 <kbd>W</kbd> <kbd>E</kbd> <kbd>T</kbd> <kbd>Y</kbd> <kbd>U</kbd> 는 반음(#). 옥타브 무관, <kbd>A</kbd>는 모든 높이의 도.</p>
+          ${shift ? `<p>건반 범위에 맞춰 멜로디 전체를 ${Math.abs(shift / 12)}옥타브 ${shift > 0 ? '올림' : '내림'}.</p>` : ''}
+          ${folded ? `<p>49건반 밖의 ${folded}음은 계이름 유지, 옥타브만 이동.</p>` : ''}
+          ${this.midi && this.midi.size ? '<p>디지털 피아노는 화면의 높이 그대로 연주.</p>' : ''}
+          ${!tracked && stem === 'vocals' ? '<p class="warn">보컬 정밀 분석이 없는 곡이라 음이 부정확할 수 있습니다.</p>' : ''}
           ${best ? `<p>최고 기록 ${best.acc.toFixed(1)}%</p>` : ''}
           <div class="row"><button class="primary" data-a="start">시작 <kbd>Space</kbd></button><button data-a="close">닫기</button></div>`);
         return;
@@ -504,11 +504,11 @@
       const midiOn = this.midi && this.midi.size;
       const lowN = this.pitches.length ? noteName(this.pitches[0]) : '', highN = this.pitches.length ? noteName(this.pitches[this.pitches.length - 1]) : '';
       this.card(`<h2>${esc(typeof cleanTitle === 'function' ? cleanTitle(this.song.title || '') : this.song.title || '')}</h2>
-        <p>${STEM_KO[stem] || stem} 멜로디 ${s.count}음을 ${P.range}건반(${noteName(lo)} ~ ${noteName(hi)}) 피아노에 원래 음 그대로 깔았어요. 이 곡은 ${lowN} ~ ${highN}, 음 ${this.pitches.length}개를 써요.</p>
-        ${shift ? `<p>건반에 들어오게 멜로디 전체를 ${Math.abs(shift / 12)}옥타브 ${shift > 0 ? '올렸어요' : '내렸어요'}. 음 사이 간격은 그대로예요.</p>` : ''}
-        ${out ? `<p>건반 밖으로 나가는 음 ${out}개는 뺐어요.</p>` : ''}
-        <p>${midiOn ? `🎹 ${esc([...this.midi].join(', '))} 연결됨. 내려오는 건반을 그대로 치세요.` : '아직 연결된 디지털 피아노가 없어요. USB로 꽂으면 바로 잡혀요 (크롬·엣지에서 돼요. 사파리는 MIDI를 지원하지 않아요). 화면 건반을 눌러도 쳐져요.'}</p>
-        ${!tracked && stem === 'vocals' ? '<p class="warn">이 곡은 보컬 정밀 분석이 없어서 음이 덜 정확할 수 있어요.</p>' : ''}
+        <p>${STEM_KO[stem] || stem} 멜로디 ${s.count}음을 ${P.range}건반(${noteName(lo)} ~ ${noteName(hi)}) 피아노에 원래 음 그대로 배치. 음역 ${lowN} ~ ${highN}, 음 ${this.pitches.length}개.</p>
+        ${shift ? `<p>건반 범위에 맞춰 멜로디 전체를 ${Math.abs(shift / 12)}옥타브 ${shift > 0 ? '올림' : '내림'}. 음정 간격 유지.</p>` : ''}
+        ${out ? `<p>건반 밖의 음 ${out}개 제외.</p>` : ''}
+        <p>${midiOn ? `${esc([...this.midi].join(', '))} 연결됨. 내려오는 건반을 그대로 연주하세요.` : '연결된 디지털 피아노 없음. USB로 연결하면 바로 인식합니다 (Chrome, Edge. Safari는 MIDI 미지원). 화면 건반도 입력됩니다.'}</p>
+        ${!tracked && stem === 'vocals' ? '<p class="warn">보컬 정밀 분석이 없는 곡이라 음이 부정확할 수 있습니다.</p>' : ''}
         ${best ? `<p>최고 기록 ${best.acc.toFixed(1)}%</p>` : ''}
         <div class="row"><button class="primary" data-a="start">시작 <kbd>Space</kbd></button><button data-a="close">닫기</button></div>`);
     },
@@ -526,7 +526,7 @@
       $p('#pn-stem').innerHTML = ['vocals', 'piano', 'guitar', 'other'].filter((k) => (mel[k] || []).length >= 8 || (k === 'vocals' && this.an && this.an.melody_v2))
         .map((k) => `<button data-v="${k}" class="${k === this.stem ? 'on' : ''}">${{ vocals: '보컬', piano: '피아노', guitar: '기타', other: '신스' }[k]}</button>`).join('');
       const both = this.an && this.an.melody_game && this.an.melody_v2;
-      $p('#pn-src').innerHTML = both ? `<button data-v="game" class="${this.srcUsed === 'game' ? 'on' : ''}">AI 멜로디</button><button data-v="pyin" class="${this.srcUsed === 'pyin' ? 'on' : ''}">기존</button>` : '';
+      $p('#pn-src').innerHTML = both ? `<button data-v="game" class="${this.srcUsed === 'game' ? 'on' : ''}">정밀 추출</button><button data-v="pyin" class="${this.srcUsed === 'pyin' ? 'on' : ''}">기존</button>` : '';
       $p('#pn-src').style.display = both ? '' : 'none';
       root.querySelectorAll('#pn-hands button').forEach((b) => b.classList.toggle('on', b.dataset.v === P.hands));
       root.querySelectorAll('#pn-range button').forEach((b) => b.classList.toggle('on', +b.dataset.v === P.range));
@@ -583,12 +583,12 @@
       const key = this.bestKey(), prev = BESTP[key];
       if (!prev || acc > prev.acc) { BESTP[key] = { acc, at: Date.now() }; localStorage.setItem('stemrush.piano2.best', JSON.stringify(BESTP)); }
       const dv = s.devs.length ? s.devs.reduce((a, b) => a + b, 0) / s.devs.length * 1000 : 0;
-      this.card(`<h2>끝!</h2><div class="big">${acc.toFixed(1)}%</div>
+      this.card(`<h2>결과</h2><div class="big">${acc.toFixed(1)}%</div>
         <table><tr><td style="color:#64d2ff">PERFECT</td><td>${s.perfect}</td></tr><tr><td style="color:#30d158">GREAT</td><td>${s.great}</td></tr>
         <tr><td style="color:#ffd60a">GOOD</td><td>${s.good}</td></tr><tr><td style="color:#ff453a">놓침</td><td>${s.miss}</td></tr>
         <tr><td>틀린 건반</td><td>${s.wrong}</td></tr><tr><td>최대 콤보</td><td>${s.maxCombo}</td></tr>
         <tr><td>평균 타이밍</td><td>${dv >= 0 ? '+' : ''}${dv.toFixed(0)}ms ${Math.abs(dv) > 15 ? (dv > 0 ? '(늦게)' : '(일찍)') : ''}</td></tr></table>
-        ${prev && acc > prev.acc ? '<p>최고 기록!</p>' : ''}
+        ${prev && acc > prev.acc ? '<p>최고 기록 갱신</p>' : ''}
         <div class="row"><button class="primary" data-a="restart">다시 <kbd>Enter</kbd></button><button data-a="close">닫기</button></div>`);
     },
 
@@ -635,7 +635,7 @@
         const n = this.waitingFor;
         if (this.matches(n, i, m, how)) { this.waitingFor = null; this.grade(n, 0); this.play(n.t); return n; }
         this.stat.wrong++; this.stat.combo = 0;
-        this.judge = { text: `${this.keyName(n)} 를 쳐요`, color: '#ff9f0a', at: performance.now() };
+        this.judge = { text: `${this.keyName(n)} 입력`, color: '#ff9f0a', at: performance.now() };
         return null;
       }
       if (!this.playing) return null;
@@ -1061,7 +1061,7 @@
     const bar = detail && detail.querySelector('.d-actions');
     if (!bar || bar.querySelector('#btn-piano') || typeof selected === 'undefined' || !selected) return;
     const b = document.createElement('button');
-    b.id = 'btn-piano'; b.textContent = '🎹 건반으로'; b.title = '노래 멜로디를 직접 치기';
+    b.id = 'btn-piano'; b.textContent = '건반 모드'; b.title = '멜로디를 건반으로 연주';
     b.addEventListener('click', () => Pn.open(selected));
     bar.insertBefore(b, bar.querySelector('#btn-del') || null);
   };

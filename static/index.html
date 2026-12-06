@@ -50,8 +50,8 @@
   <main class="home-grid">
     <div class="col-left">
       <div class="add glass">
-        <h1>어떤 곡으로 칠까요?</h1>
-        <p class="sub">곡 제목으로 찾거나 유튜브 링크를 넣으면 보컬과 악기를 나눠 듣고, 노래 박자를 따라가는 채보를 만들어요.</p>
+        <h1>곡 찾기</h1>
+        <p class="sub">제목이나 가수로 검색하거나 유튜브 링크를 넣으면, 보컬과 악기를 분리해 노래 박자대로 채보를 만듭니다.</p>
         <form id="url-form" class="field" autocomplete="off">
           <svg class="ic" aria-hidden="true"><use href="#i-music"/></svg>
           <input id="url-input" type="search" enterkeyhint="search" placeholder="곡 제목, 가수 또는 유튜브 링크" required aria-label="곡 검색 또는 유튜브 링크">
@@ -77,7 +77,7 @@
 
     <aside class="col-right glass">
       <div id="detail" class="detail-scroll">
-        <div class="detail-empty"><p>곡을 고르면 여기서 난이도를 정하고 바로 플레이할 수 있어요.</p></div>
+        <div class="detail-empty"><p>곡을 선택하세요.</p></div>
       </div>
     </aside>
   </main>
@@ -88,7 +88,7 @@
   <div id="mv" aria-hidden="true"><div id="mv-player"></div></div>
   <canvas id="game-canvas"></canvas>
   <div id="gear-keys" class="gear-keys hidden" aria-hidden="true"></div>
-  <button id="yt-tap" class="yt-tap glass hidden">유튜브가 재생을 기다리고 있어요. 눌러서 시작</button>
+  <button id="yt-tap" class="yt-tap glass hidden">탭해서 유튜브 재생</button>
   <button id="btn-pause" class="game-pause" aria-label="일시정지"><i></i><i></i></button>
   <div id="loading-overlay" class="overlay">
     <div class="spinner"></div>
@@ -166,15 +166,15 @@
 <!-- iPhone Safari has no fullscreen for pages: the home-screen app is the way -->
 <div id="full-hint" class="modal hidden">
   <div class="modal-box glass" role="dialog" aria-label="전체화면으로 하는 방법">
-    <h2>전체화면으로 하려면</h2>
-    <p>아이폰 사파리는 웹페이지를 전체화면으로 만들 수 없어요. 대신 홈 화면에 추가해서 열면 주소창 없이 꽉 찬 화면으로 열려요.</p>
+    <h2>전체화면</h2>
+    <p>iPhone Safari는 웹 전체화면을 지원하지 않습니다. 홈 화면에 추가한 아이콘으로 열면 주소창 없이 실행됩니다.</p>
     <ol class="full-steps">
-      <li>사파리 아래쪽 <b>공유 버튼</b>(네모에서 화살표가 나오는 버튼)을 눌러요</li>
-      <li><b>홈 화면에 추가</b>를 눌러요</li>
-      <li>홈 화면에 생긴 <b>STEMRUSH</b> 아이콘으로 열어요</li>
+      <li>Safari 하단 <b>공유</b> 버튼</li>
+      <li><b>홈 화면에 추가</b></li>
+      <li>홈 화면의 <b>STEMRUSH</b> 아이콘으로 실행</li>
     </ol>
-    <p class="muted">홈 화면 앱은 사파리와 저장 공간이 따로라서, 처음 한 번은 서버 연결과 로그인을 다시 해야 해요.</p>
-    <div class="modal-actions"><button class="primary" id="btn-full-hint-close">알겠어요</button></div>
+    <p class="muted">홈 화면 앱은 Safari와 저장 공간이 분리되어 있어, 처음 한 번은 서버 연결과 로그인이 다시 필요합니다.</p>
+    <div class="modal-actions"><button class="primary" id="btn-full-hint-close">확인</button></div>
   </div>
 </div>
 
@@ -182,26 +182,26 @@
   <div class="modal-box glass" role="dialog" aria-label="설정">
     <h2>설정</h2>
     <div class="set-group where hidden" id="where">
-      <div class="set-row"><label>곡 만드는 컴퓨터 <small>유튜브 검색, 스템 분리(GPU), 채보 만들기를 어느 컴퓨터가 할지 골라요</small></label>
+      <div class="set-row"><label>곡 만드는 컴퓨터 <small>검색, 스템 분리(GPU), 채보 생성을 맡을 컴퓨터</small></label>
         <div class="seg" id="set-where"><button data-v="local">이 컴퓨터</button><button data-v="server">서버 컴퓨터</button></div></div>
       <div class="set-row hidden" id="where-local"><label>STEMRUSH 프로그램 <small id="where-local-note"></small></label>
         <div class="dl-row"><a class="btn-dl" id="dl-win" href="download/STEMRUSH-Setup.exe" download>Windows 설치 파일 받기</a><button type="button" class="hidden" id="dl-mac" data-copy-mac>Mac 설치 명령 복사</button></div></div>
       <div class="set-row hidden" id="where-account"><label>계정 <small id="acct-name"></small></label><button type="button" id="btn-logout">로그아웃</button></div>
-      <div class="set-row where-server hidden" id="where-server"><label for="set-server">서버 주소 <small>다른 서버를 쓰려면 받은 링크나 주소를 붙여 넣어요</small></label>
+      <div class="set-row where-server hidden" id="where-server"><label for="set-server">서버 주소 <small>받은 링크 또는 주소</small></label>
         <input id="set-server" type="url" placeholder="https://….trycloudflare.com/k/…" autocomplete="off" spellcheck="false"><button type="button" id="btn-server-go">연결</button></div>
-      <div class="set-row hidden" id="where-public"><label>서버 컴퓨터로 열기 <small>이 페이지에서 서버 컴퓨터를 고른 누구나 이 컴퓨터로 곡을 만들어요 (Tailscale Funnel 8443)</small></label>
+      <div class="set-row hidden" id="where-public"><label>서버 컴퓨터로 열기 <small>서버 컴퓨터를 고른 모든 사용자가 이 컴퓨터로 곡 생성 (Tailscale Funnel 8443)</small></label>
         <div class="seg" id="set-public"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
-      <div class="set-row hidden" id="where-share"><label>링크로 열기 <small>링크를 받은 컴퓨터만 이 컴퓨터로 곡을 만들어요. 켤 때마다 링크가 바뀌어요</small></label>
+      <div class="set-row hidden" id="where-share"><label>링크로 열기 <small>링크를 받은 사람만 사용. 켤 때마다 링크 변경</small></label>
         <div class="seg" id="set-share"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
       <div id="share-info" class="share-info hidden"></div>
-      <div class="hidden" id="where-users"><div class="set-row"><label>계정 관리 <small>서버 컴퓨터를 쓰는 사람들이에요. 지우면 그 계정의 곡도 지워져요</small></label></div>
+      <div class="hidden" id="where-users"><div class="set-row"><label>계정 관리 <small>계정을 지우면 그 계정의 곡도 함께 삭제</small></label></div>
         <div id="users-list" class="users-list"></div></div>
     </div>
     <div class="set-group">
       <div class="set-row"><label for="set-speed">스크롤 속도</label><input type="range" id="set-speed" min="1" max="10" step="0.1"><b id="set-speed-v"></b></div>
-      <div class="set-row"><label for="set-offset">키 딜레이 <small>판정 오프셋. +로 올리면 늦게 쳐도 맞아요</small></label><input type="range" id="set-offset" min="-300" max="300" step="1"><b id="set-offset-v"></b></div>
-      <div class="set-row"><label for="set-voffset">화면 싱크 <small>+로 올리면 노트가 늦게 내려와요</small></label><input type="range" id="set-voffset" min="-300" max="300" step="1"><b id="set-voffset-v"></b></div>
-      <div class="set-row calib-row"><label></label><button id="btn-open-calib">탭해서 자동으로 맞추기</button></div>
+      <div class="set-row"><label for="set-offset">키 딜레이 <small>판정 오프셋. + 쪽일수록 늦은 입력을 정타로 판정</small></label><input type="range" id="set-offset" min="-300" max="300" step="1"><b id="set-offset-v"></b></div>
+      <div class="set-row"><label for="set-voffset">화면 싱크 <small>+ 쪽일수록 노트가 늦게 내려옴</small></label><input type="range" id="set-voffset" min="-300" max="300" step="1"><b id="set-voffset-v"></b></div>
+      <div class="set-row calib-row"><label></label><button id="btn-open-calib">탭으로 자동 보정</button></div>
     </div>
     <div class="set-group">
       <div class="set-row"><label for="set-music">음악 볼륨</label><input type="range" id="set-music" min="0" max="1" step="0.01"><b id="set-music-v"></b></div>
@@ -209,16 +209,16 @@
       <div class="set-row"><label for="set-dim">배경 밝기</label><input type="range" id="set-dim" min="0" max="1" step="0.01"><b id="set-dim-v"></b></div>
     </div>
     <div class="set-group">
-      <div class="set-row"><label>노래 재생 <small>유튜브로 틀면 영상 소리로 쳐요. 싱크는 치는 동안 계속 맞춰요</small></label>
+      <div class="set-row"><label>노래 재생 <small>유튜브: 영상 소리로 플레이, 싱크 자동 추적</small></label>
         <div class="seg" id="set-yt"><button data-v="0">내 PC 음원</button><button data-v="1">유튜브</button></div></div>
-      <div class="set-row"><label>뮤비 배경 <small>치는 동안 뮤직비디오를 흐리게 깔아요</small></label>
+      <div class="set-row"><label>뮤비 배경 <small>플레이 중 뮤직비디오 배경</small></label>
         <div class="seg" id="set-mv"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
-      <div class="set-row"><label for="set-mvblur">뮤비 흐림 <small>0이면 선명하게. 흐릴수록 가벼워요</small></label><input type="range" id="set-mvblur" min="0" max="40" step="1"><b id="set-mvblur-v"></b></div>
+      <div class="set-row"><label for="set-mvblur">뮤비 흐림 <small>0은 선명. 흐릴수록 가벼움</small></label><input type="range" id="set-mvblur" min="0" max="40" step="1"><b id="set-mvblur-v"></b></div>
     </div>
     <div class="set-group">
-      <div class="set-row"><label>반투명 UI <small>끄면 창과 버튼이 불투명해지고 흐림 효과가 빠져서 가벼워요</small></label>
+      <div class="set-row"><label>반투명 UI <small>끄면 불투명 배경, 흐림 효과 없음 (가벼움)</small></label>
         <div class="seg" id="set-glass"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
-      <div class="set-row"><label>네온 레인 <small>레인 테두리, 판정선, 노트가 곡 색으로 네온처럼 빛나요</small></label>
+      <div class="set-row"><label>네온 레인 <small>레인, 판정선, 노트에 곡 색 발광</small></label>
         <div class="seg" id="set-neon"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
       <div class="set-row"><label>이펙트</label>
         <div class="seg" id="set-fx"><button data-v="0">가볍게</button><button data-v="1">보통</button><button data-v="2">화려하게</button></div></div>
@@ -230,18 +230,18 @@
         <div class="seg" id="set-auto"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
     </div>
     <div class="set-group">
-      <div class="set-row"><label for="set-skin">스킨 <small>Quaver 스킨 파일(.qs)을 불러오면 기어, 노트, 판정 그림이 바뀌어요</small></label>
+      <div class="set-row"><label for="set-skin">스킨 <small>Quaver 스킨(.qs)으로 기어, 노트, 판정 그래픽 교체</small></label>
         <select id="set-skin"></select></div>
       <div class="set-row"><label></label>
         <div class="skin-acts"><label class="btn-file">스킨 파일 불러오기<input id="skin-file" type="file" accept=".qs,.zip"></label><button id="skin-del" class="hidden">이 스킨 지우기</button></div></div>
       <div id="skin-info" class="skin-info hidden"></div>
     </div>
     <div class="set-group keybind">
-      <div class="set-row kb-title"><label>키 설정 <small>키 모드마다 레인 키를 따로 정해요</small></label></div>
+      <div class="set-row kb-title"><label>키 설정 <small>키 모드별 레인 키</small></label></div>
       <div id="keybind"></div>
     </div>
     <div class="keys-help">
-      <div class="touch-help">휴대폰과 태블릿은 레인을 터치해서 쳐요. 여러 손가락으로 동시에 누르거나 옆 레인으로 밀어도 돼요.</div>
+      <div class="touch-help">휴대폰과 태블릿은 레인을 터치해서 플레이합니다. 동시 입력과 옆 레인으로 밀기를 지원합니다.</div>
     </div>
     <div class="modal-actions"><button class="primary" id="btn-settings-close">완료</button></div>
   </div>
@@ -252,7 +252,7 @@
   <div class="modal-box glass osu-box" role="dialog" aria-label="다른 사람 채보 찾기">
     <div class="osu-top">
       <h2>다른 사람 채보 찾기</h2>
-      <p class="muted">osu!mania에 올라온 같은 곡의 4~7키 채보를 받아서, 이 곡 음원에 박자를 맞춰 넣어요.</p>
+      <p class="muted">osu!mania의 같은 곡 4~7키 채보를 받아 이 음원의 박자에 맞춥니다.</p>
       <form id="osu-form" class="field" autocomplete="off">
         <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
         <input id="osu-q" type="search" placeholder="곡 제목이나 아티스트" aria-label="검색어">
@@ -268,14 +268,14 @@
 <div id="login" class="modal hidden">
   <div class="modal-box glass login-box" role="dialog" aria-label="로그인">
     <h2>서버 컴퓨터에 로그인</h2>
-    <p class="muted">처음이면 이름과 비밀번호를 정하고 <b>새로 가입</b>을 누르세요. 만든 곡은 이 계정에 저장돼서, 다른 기기에서 같은 이름으로 들어와도 그대로 있어요.</p>
+    <p class="muted">처음이면 이름과 비밀번호를 정하고 <b>새로 가입</b>을 누르세요. 만든 곡은 계정에 저장되어 다른 기기에서도 그대로 보입니다.</p>
     <form id="login-form" class="login-form">
       <input id="login-name" name="username" autocomplete="username" placeholder="이름 (2~20자)" maxlength="20" required>
       <input id="login-pw" name="password" type="password" autocomplete="current-password" placeholder="비밀번호 (4자 이상)" required>
       <p id="login-err" class="login-err" role="alert"></p>
       <div class="modal-actions"><button type="button" id="btn-signup">새로 가입</button><button type="submit" class="primary">로그인</button></div>
     </form>
-    <p class="muted login-alt">내 컴퓨터로 만들려면 <a href="#" data-use-local>이 컴퓨터로 하기</a></p>
+    <p class="muted login-alt">또는 <a href="#" data-use-local>이 컴퓨터로 하기</a></p>
   </div>
 </div>
 
