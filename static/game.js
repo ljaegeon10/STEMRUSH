@@ -2754,8 +2754,9 @@ class Game {
       const age = this.now - this.comboT;
       const bump = 1 + Math.max(0, 0.18 - age) * 1.6;
       g.save();
-      const cs = Math.round(this.laneW * 0.7);
-      g.translate(cx, H * 0.22);
+      // right under the score plate (phones: under the header), the "COMBO" label above the number
+      const cs = Math.round(this.laneW * 0.7), top = this.compact ? 84 : this.topH;
+      g.translate(cx, top + 26 + Math.round(cs * 0.76));
       g.scale(bump, bump);
       g.textAlign = 'center';
       g.font = `700 ${cs}px ${FF}`;
