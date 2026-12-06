@@ -266,6 +266,8 @@ def retime_later(d: Path, an: dict):
     else in the file. The next chart of it lands on the sound. Without stems anywhere it stays as is."""
     if an.get("timing", 1) >= chartgen.TIMING or an.get("version") != ANALYSIS_VERSION or str(d) in _retime_seen:
         return
+    if an.get("chart_rules") == 1:   # kept on the previous rules: its charts stay exactly as they are
+        return
     _retime_seen.add(str(d))
 
     def work():
