@@ -578,8 +578,9 @@ async function loadEngine() {
     const s = await api.get(API + '/api/status', 15000);
     serverStatus = s;
     if (s.demucs.available) {
-      b.textContent = `${ON_SERVER ? '서버' : '스템 분리'} ${s.demucs.device === 'cuda' ? 'GPU' : 'CPU'}`;
-      b.title = `Demucs, ${s.demucs.device === 'cuda' ? s.demucs.device_name : 'CPU'}`;
+      const gpu = s.demucs.device === 'cuda' || s.demucs.device === 'mps';
+      b.textContent = `${ON_SERVER ? '서버' : '스템 분리'} ${gpu ? 'GPU' : 'CPU'}`;
+      b.title = `Demucs, ${gpu ? s.demucs.device_name : 'CPU'}`;
       b.className = 'badge ok';
     } else {
       b.textContent = '간이 분리 모드 (Demucs 없음)';
@@ -590,6 +591,14 @@ async function loadEngine() {
     b.className = 'badge warn';
   }
 }
+
+const IS_MAC = /Mac/.test(navigator.platform || '') || /Macintosh/.test(navigator.userAgent);
+const MAC_CMD = 'curl -fsSL https://ljaegeon10.github.io/STEMRUSH/download/mac-install.sh | bash';
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-copy-mac]');
+  if (!b) return;
+  navigator.clipboard.writeText(MAC_CMD).then(() => toast('복사했어요. 터미널에 붙여 넣어 주세요'), () => toast(MAC_CMD, 6000));
+});
 
 async function loadLibrary(selectId) {
   let offline = false;
@@ -604,7 +613,9 @@ async function loadLibrary(selectId) {
   } else if (offline && ON_WEB) {
     lib.innerHTML = `<div class="empty-lib">이 컴퓨터의 STEMRUSH 프로그램에 연결하지 못했어요. 곡 검색, 스템 분리, 채보 만들기는 그 프로그램이 해요.<br>
       주소창 왼쪽에 <b>로컬 네트워크 접근</b>을 묻는 창이 떠 있으면 <b>허용</b>을 눌러 주세요.<br>
-      1. STEMRUSH를 켜 주세요. 아직 없다면 <a href="download/STEMRUSH-Setup.exe" download>설치 파일 받기</a> (Windows, 설치하면 바로 켜져요)<br>
+      ${IS_MAC ? `1. Mac: <b>터미널</b>을 열고 아래 한 줄을 붙여 넣어 주세요. 설치가 끝나면 STEMRUSH가 켜지고, 다음부터는 바탕화면의 <b>STEMRUSH</b>를 더블클릭하면 돼요. 켜지면 게임 화면이 알아서 열려요(Safari도 돼요).<br>
+      <code class="mac-cmd">${MAC_CMD}</code> <button class="btn-find" data-copy-mac>복사</button><br>`
+    : '1. STEMRUSH를 켜 주세요. 아직 없다면 <a href="download/STEMRUSH-Setup.exe" download>설치 파일 받기</a> (Windows, 설치하면 바로 켜져요)<br>'}
       2. 브라우저가 로컬 네트워크의 기기에 접근해도 되는지 물으면 <b>허용</b>을 눌러 주세요.<br>
       3. 이 페이지를 새로 고쳐 주세요. (Chrome이나 Edge에서 열어 주세요)<br>
       설치하지 않고 하려면 <a href="#" data-use-server>서버 컴퓨터로 하기</a>를 누르세요. 서버 컴퓨터의 GPU로 곡을 만들어요.</div>`;

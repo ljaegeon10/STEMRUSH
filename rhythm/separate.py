@@ -3,7 +3,11 @@ when available, HPSS + filters fallback otherwise. Stems are saved mono at 22.05
 which is what the analysis works on."""
 from __future__ import annotations
 
+import os
 import threading
+
+# Macs: the few operations Metal (MPS) lacks run on the CPU instead of failing; set before torch loads
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 from pathlib import Path
 
 import numpy as np
@@ -22,10 +26,34 @@ def demucs_status() -> dict:
         from demucs.pretrained import get_model  # noqa: F401
     except Exception as e:  # noqa: BLE001
         return {"available": False, "device": None, "reason": str(e)}
-    import torch
-    dev = "cuda" if torch.cuda.is_available() else "cpu"
-    name = torch.cuda.get_device_name(0) if dev == "cuda" else "CPU"
+    dev, name = pick_device()
     return {"available": True, "device": dev, "device_name": name}
+
+
+_device = None
+
+
+def pick_device() -> tuple[str, str]:
+    """NVIDIA (CUDA) first, then an Apple silicon GPU (Metal, "mps"), then the CPU"""
+    global _device
+    if _device is None:
+        import torch
+        if torch.cuda.is_available():
+            _device = ("cuda", torch.cuda.get_device_name(0))
+        elif getattr(torch.backends, "mps", None) is not None and torch.backends.mps.is_available():
+            _device = ("mps", _mac_chip() + " (Metal)")
+        else:
+            _device = ("cpu", "CPU")
+    return _device
+
+
+def _mac_chip() -> str:
+    import subprocess
+    try:
+        r = subprocess.run(["sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() or "Apple GPU"
+    except (OSError, subprocess.SubprocessError):
+        return "Apple GPU"
 
 
 def _get_model():
@@ -48,12 +76,20 @@ def separate(mix_path: Path, out_dir: Path, progress=None, force_fallback: bool 
             stems = _separate_demucs(mix_path, out_dir, progress)
             return {"method": "demucs", "device": st.get("device_name"), "stems": stems}
         except Exception as e:  # noqa: BLE001
-            print(f"[separate] demucs failed, falling back to HPSS: {e}")
+            if st.get("device") != "mps":
+                print(f"[separate] demucs failed, falling back to HPSS: {e}")
+            else:   # Metal had trouble with this song: Demucs on the CPU is slower but still the real thing
+                print(f"[separate] demucs on Metal failed, trying the CPU: {e}")
+                try:
+                    stems = _separate_demucs(mix_path, out_dir, progress, device="cpu")
+                    return {"method": "demucs", "device": "CPU", "stems": stems}
+                except Exception as e2:  # noqa: BLE001
+                    print(f"[separate] demucs failed, falling back to HPSS: {e2}")
     _separate_hpss(mix_path, out_dir, progress)
     return {"method": "hpss", "device": "CPU", "stems": ["drums", "bass", "other"]}
 
 
-def _separate_demucs(mix_path: Path, out_dir: Path, progress=None):
+def _separate_demucs(mix_path: Path, out_dir: Path, progress=None, device: str | None = None):
     import torch
     from demucs.apply import apply_model
 
@@ -70,7 +106,7 @@ def _separate_demucs(mix_path: Path, out_dir: Path, progress=None):
     mean, std = ref.mean(), ref.std() + 1e-8
     wav = (wav - mean) / std
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = device or pick_device()[0]
     model.to(device)
     n = wav.shape[-1]
 
@@ -99,6 +135,10 @@ def _separate_demucs(mix_path: Path, out_dir: Path, progress=None):
         saved.append(stem)
     if device == "cuda":
         torch.cuda.empty_cache()
+    elif device == "mps":
+        torch.mps.empty_cache()
+    if device != "cpu":
+        model.to("cpu")
     if progress:
         progress(1.0)
     return saved

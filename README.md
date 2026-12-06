@@ -56,6 +56,23 @@ run.bat
 - GPU 스템 분리(Demucs)는 기본 파이썬에 설치된 **PyTorch(CUDA)** 를 그대로 사용합니다. 없으면 자동으로 간이 분리(HPSS)로 동작해요.
 - ffmpeg, deno(유튜브 다운로드에 필요)는 pip 패키지로 같이 설치되므로 따로 설치할 필요가 없습니다.
 
+### Mac (Metal)
+
+Mac에서는 터미널에 이 한 줄을 붙여 넣어요.
+
+```
+curl -fsSL https://ljaegeon10.github.io/STEMRUSH/download/mac-install.sh | bash
+```
+
+- `static/download/mac-install.sh`가 하는 일: 파이썬 3.10 이상을 찾고(없으면 python.org를 열어 줘요), 이 저장소의 코드를
+  `~/STEMRUSH`에 받고, `~/.stemrush/venv`에 PyTorch와 패키지를 설치한 뒤 켜요. 곡은 `~/STEMRUSH/data`에 쌓이고 업데이트해도 그대로예요.
+- 바탕화면에 `STEMRUSH.command`를 만들어요. 더블클릭하면 최신 코드로 바꾸고 켜요(이미 켜져 있으면 게임 화면만 열어요).
+- 스템 분리는 Apple silicon(M1 이상) GPU에서 Metal(`mps`)로 해요. Metal에 없는 연산은 CPU로 넘기고
+  (`PYTORCH_ENABLE_MPS_FALLBACK=1`), 그래도 실패한 곡은 CPU의 Demucs로 다시 해요. 인텔 Mac은 PyTorch가 없어서 간이 분리예요.
+- Safari는 https 페이지가 이 PC의 http 프로그램에 붙는 걸 막아서, Mac에서는 프로그램이 게임 화면을 직접 줘요:
+  `http://127.0.0.1:8765/static/index.html` (같은 페이지, 같은 코드).
+- 링크로 열기(cloudflared)는 Mac용(`darwin-arm64/amd64`)을 받아요.
+
 ### 친구에게 나눠 주기 (설치 파일)
 
 ```

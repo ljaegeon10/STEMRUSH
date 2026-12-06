@@ -562,7 +562,27 @@ def index(request: Request):
     """opened by hand: the game is the web page, pointed at this program"""
     if is_guest(request):
         return RedirectResponse(share_info()["link"] or WEB_URL)
-    return RedirectResponse(f"{WEB_URL}?pc=127.0.0.1:{request.url.port or 8765}")
+    return RedirectResponse(game_url(request.url.port or 8765))
+
+
+@app.get("/static/{rel:path}")
+def page_file(rel: str, request: Request):
+    """the game page served by this program itself (http://127.0.0.1:8765/static/index.html): the same
+    page as on the web, used on Macs, where Safari won't let an https page reach this program over http"""
+    if is_guest(request):
+        raise HTTPException(404)
+    base = (ROOT / "static").resolve()
+    p = (base / (rel or "index.html")).resolve()
+    if base not in p.parents or not p.is_file():
+        raise HTTPException(404)
+    return FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+def game_url(port: int) -> str:
+    """where to open the game: the web page (Windows), or this program's own copy (Mac)"""
+    if sys.platform == "darwin":
+        return f"http://127.0.0.1:{port}/static/index.html"
+    return f"{WEB_URL}?pc=127.0.0.1:{port}"
 
 
 @app.get("/api/version")
@@ -1397,7 +1417,7 @@ def main():
             stream.reconfigure(errors="replace")
         except Exception:  # noqa: BLE001
             pass
-    url = f"{WEB_URL}?pc=127.0.0.1:{a.port}"
+    url = game_url(a.port)
     print(f"\n  STEMRUSH (이 PC의 계산 담당)  ->  http://127.0.0.1:{a.port}")
     print(f"  게임 화면  ->  {url}\n")
     if not a.no_browser:

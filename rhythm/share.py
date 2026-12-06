@@ -8,15 +8,21 @@ is the address. Nothing is open to other computers while sharing is off.
 from __future__ import annotations
 
 import os
+import platform
 import re
 import secrets
 import subprocess
+import sys
 import threading
 import time
 import urllib.request
 from pathlib import Path
 
-CLOUDFLARED_URL = "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+_CF = "https://github.com/cloudflare/cloudflared/releases/latest/download/"
+_ARCH = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "amd64"
+CLOUDFLARED_URL = _CF + ("cloudflared-windows-amd64.exe" if os.name == "nt"
+                         else f"cloudflared-darwin-{_ARCH}.tgz" if sys.platform == "darwin"
+                         else f"cloudflared-linux-{_ARCH}")
 URL_RE = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com")
 CODE_CHARS = "abcdefghjkmnpqrstuvwxyz23456789"   # no 0/o, 1/l/i: easy to read out loud
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -89,6 +95,14 @@ class Share:
                 got += len(chunk)
                 self.msg = (f"연결 프로그램(cloudflared) 받는 중 {got * 100 // total}%" if total
                             else f"연결 프로그램(cloudflared) 받는 중 {got >> 20}MB")
+        if CLOUDFLARED_URL.endswith(".tgz"):   # Macs get it packed
+            import tarfile
+            with tarfile.open(part) as t:
+                m = next(x for x in t.getmembers() if x.isfile() and os.path.basename(x.name) == "cloudflared")
+                data = t.extractfile(m).read()
+            part.write_bytes(data)
+        if os.name != "nt":
+            part.chmod(0o755)
         part.replace(self.bin)
 
     def _run(self) -> None:
