@@ -221,6 +221,8 @@
       <div class="set-row"><label for="set-mvblur">뮤비 흐림 <small>0은 선명. 흐릴수록 가벼움</small></label><input type="range" id="set-mvblur" min="0" max="40" step="1"><b id="set-mvblur-v"></b></div>
     </div>
     <div class="set-group">
+      <div class="set-row"><label>자동 전체화면 <small>시작이나 곡을 누르면 전체화면. PC는 Esc를 길게 누르면 나감</small></label>
+        <div class="seg" id="set-full"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
       <div class="set-row"><label>반투명 UI <small>끄면 불투명 배경, 흐림 효과 없음 (가벼움)</small></label>
         <div class="seg" id="set-glass"><button data-v="0">끄기</button><button data-v="1">켜기</button></div></div>
       <div class="set-row"><label>네온 레인 <small>레인, 판정선, 노트에 곡 색 발광</small></label>
@@ -273,7 +275,10 @@
 <div id="start" class="start" data-state="wait">
   <canvas id="start-stems" aria-hidden="true"></canvas>
   <div class="start-main">
-    <h1 class="start-mark">STEMRUSH</h1>
+    <div class="start-logo">
+      <div class="start-neon" aria-hidden="true"><i style="--c:#ff6961"></i><i style="--c:#7d7aff"></i><i style="--c:#64d2ff"></i><i style="--c:#30d158"></i><i style="--c:#ff9f0a"></i></div>
+      <h1 class="start-mark">STEMRUSH</h1>
+    </div>
     <p class="start-lead">이 세상 모든 노래를 채보로</p>
     <div class="start-panel glass" id="login">
       <p class="start-wait" data-for="wait">연결 중…</p>

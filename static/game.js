@@ -60,7 +60,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, ytp: 0, tap: -1, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, ytp: 0, tap: -1, full: 1, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
@@ -319,6 +319,7 @@ const Auth = {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.detail || '로그인 실패');
       this.set(j.token, j.name);
+      Full.auto();
       Start.hide();
       $('#login-pw').value = '';
       if (kind === 'signup') {   // a new player: sync first, then songs
@@ -1128,6 +1129,7 @@ bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
 bindSeg('#set-ytp', 'ytp');
+bindSeg('#set-full', 'full');
 /* YouTube sign-in: the video player uses whatever YouTube account this browser is signed in to, so a
    Premium account plays without ads. The PC program keeps its own cookies: it opens the sign-in in a
    window of its own, a browser in a new tab. */
@@ -1686,8 +1688,15 @@ const Full = {
     const de = document.documentElement;
     const go = de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : de.webkitRequestFullscreen && de.webkitRequestFullscreen();
     if (byUser) this.user = true;
-    if (go && go.catch) go.catch(() => { if (byUser) this.user = false; });
+    if (go && go.then) go.then(() => this.lockEsc(), () => { if (byUser) this.user = false; });
   },
+  // in fullscreen the browser takes Esc for itself; where it can, keep it for pause (leaving = hold Esc)
+  lockEsc() {
+    const kb = navigator.keyboard;
+    if (kb && kb.lock) kb.lock(['Escape']).catch(() => {});
+  },
+  // automatic fullscreen (setting, on by default): asked for on a tap that starts something
+  auto() { if (S.full && !this.app) this.enter(true); },
   exit(byUser) {
     if (!byUser && this.user) return;
     if (!this.el) return;
@@ -1701,7 +1710,7 @@ const Full = {
   sync() {
     const b = $('#btn-full');
     // a touch screen in a browser tab; the home-screen app is fullscreen already, the PC has F11
-    b.classList.toggle('hidden', !TOUCH || this.app);
+    b.classList.toggle('hidden', !(TOUCH || this.api) || this.app);
     $('use', b).setAttribute('href', this.el ? '#i-shrink' : '#i-expand');
     b.title = this.el ? '전체화면 끄기' : '전체화면';
     b.setAttribute('aria-label', b.title);
@@ -1879,7 +1888,7 @@ class Game {
     // the sound first, while the Play tap is fresh: Firefox spends the tap on the fullscreen below,
     // and Safari / Firefox leave a resume() asked for after that pending for good
     AudioSys.unlock();
-    if (TOUCH) Full.enter(false);
+    if (S.full) Full.auto(); else if (TOUCH) Full.enter(false);
     if (document.activeElement) document.activeElement.blur();
     show('game');
     $('#loading-overlay').classList.remove('hidden');
@@ -4348,7 +4357,7 @@ const Start = {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
   },
-  go() { AudioSys.unlock(); this.hide(); },
+  go() { AudioSys.unlock(); Full.auto(); this.hide(); },
   run() {
     if (this.raf) return;
     if (!this.t0) this.t0 = performance.now();
