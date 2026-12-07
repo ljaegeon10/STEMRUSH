@@ -1580,10 +1580,12 @@ const Tube = {
   seek(t) { this.player?.seekTo?.(Math.max(0, t), true); },
   time() { return this.player?.getCurrentTime?.() || 0; },
   state() { return this.player?.getPlayerState?.() ?? -1; },
-  show(on) {
+  show(on, file = false) {
     this.look();
     $('#mv').classList.toggle('on', !!on);
+    $('#mv').classList.toggle('file', !!file);
     $('#game').classList.toggle('mv', !!on);
+    if (!on || !file) MvFile.pause();
   },
   // how blurred the video is (S.mvblur, in screen px): the more blur, the smaller it plays (up to 1/4)
   look() {
@@ -1591,6 +1593,49 @@ const Tube = {
     el.style.setProperty('--mvr', r.toFixed(2));
     el.style.setProperty('--mvb', (b / r).toFixed(2) + 'px');
     el.classList.toggle('sharp', b === 0);
+  },
+};
+
+/* The music video from the computer that runs the game (it fetches it once per song: no YouTube
+   player, so no ads). A muted <video> in the same layer as the YouTube player, with the same handles.
+   prepare() says what the song has: 'video' (ready to play), 'cover' (a still picture: the blurred
+   cover stays), 'pending' (still on its way), 'none', or 'old' (a program from before this). */
+const MvFile = {
+  el: null,
+  async prepare(song) {
+    let st;
+    try { st = (await api.get(`${API}/api/songs/${song.id}/mv`, 8000)).state; } catch (_) { return 'old'; }
+    if (st !== 'video') return st;
+    if (!this.el) {
+      const v = document.createElement('video');
+      v.muted = true; v.playsInline = true; v.preload = 'auto'; v.tabIndex = -1;
+      v.setAttribute('playsinline', ''); v.setAttribute('aria-hidden', 'true');
+      $('#mv').appendChild(v);
+      this.el = v;
+    }
+    const v = this.el, src = withAuth(`${API}/api/songs/${song.id}/mv.mp4`);
+    if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
+    v.pause();
+    v.currentTime = 0;
+    await withTimeout(new Promise((res, rej) => {
+      if (v.readyState >= 3) { res(); return; }
+      v.oncanplay = () => res();
+      v.onerror = () => rej(new Error('뮤비 불러오기 실패'));
+    }), 20000, '뮤비 불러오기 시간 초과');
+    return 'video';
+  },
+  play() { this.el?.play().catch(() => {}); },
+  pause() { if (this.el) { this.el.pause(); this.el.playbackRate = 1; } },
+  rate(r) { if (this.el && Math.abs(this.el.playbackRate - r) > 0.005) this.el.playbackRate = r; },
+  seek(t) { if (this.el) this.el.currentTime = Math.max(0, t); },
+  time() { return this.el?.currentTime || 0; },
+  // the YouTube player's numbers: 1 playing, 2 paused, 3 waiting for data, 0 over
+  state() {
+    const v = this.el;
+    if (!v) return -1;
+    if (v.ended) return 0;
+    if (v.paused) return 2;
+    return v.readyState < 3 ? 3 : 1;
   },
 };
 
@@ -1808,7 +1853,7 @@ class Game {
     Tube.onError = (why) => {
       if (!this.running) return;
       toast(why, 4000);
-      if (this.yt) this.quit(); else { this.mvOn = false; Tube.show(false); }
+      if (this.yt) this.quit(); else if (this.bgv === Tube) { this.mvOn = false; Tube.show(false); }
     };
     $$('#pause-overlay [data-tune]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.tune, d = +b.dataset.d;
@@ -1835,14 +1880,20 @@ class Game {
     try {
       await AudioSys.wake();
       let tubeErr = null;
-      const tube = useYt || wantMv
-        ? Tube.prepare(vid, !useYt).then(() => Tube.warm()).then(() => true, (e) => { tubeErr = e.message; return false; })
-        : Promise.resolve(false);
-      const [chart, buf, tubeOk, skin] = await Promise.all([
+      const viaTube = () => Tube.prepare(vid, !useYt).then(() => Tube.warm()).then(() => true, (e) => { tubeErr = e.message; return false; });
+      const tube = useYt ? viaTube() : Promise.resolve(false);
+      // behind the notes: 'file' (the server's video), 'tube' (YouTube's player), or the cover
+      const back = !wantMv ? Promise.resolve(null)
+        : useYt ? tube.then((ok) => (ok ? 'tube' : null))
+          : MvFile.prepare(song).then(
+            (st) => (st === 'old' ? viaTube().then((ok) => (ok ? 'tube' : 'fail')) : st === 'video' ? 'file' : st),
+            (e) => { tubeErr = e.message; return 'fail'; });
+      const [chart, buf, tubeOk, skin, bgKind] = await Promise.all([
         api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}`),
         useYt ? Promise.resolve(null) : withTimeout(AudioSys.load(song.id), 120000, '음원 다운로드 시간 초과. 다시 시도하세요'),
         tube,
         S.skin && !GEARS[S.skin] ? Skins.forKeys(S.skin, keys).catch((e) => { toast(`스킨 불러오기 실패, 기본 기어 사용: ${e.message}`, 3500); return null; }) : null,
+        back,
       ]);
       this.chart = chart;
       this.sk = skin;
@@ -1852,10 +1903,13 @@ class Game {
       if (useYt && !tubeOk) {   // YouTube said no: play the file on this PC instead
         toast(`${tubeErr}. 이번 판은 내 PC 음원으로 재생`, 4500);
         this.buffer = await AudioSys.load(song.id);
-      } else if (wantMv && !tubeOk) {
+      } else if (bgKind === 'fail') {
         toast(`뮤비 배경 재생 실패: ${tubeErr}`, 3500);
+      } else if (bgKind === 'pending') {
+        toast('뮤비 받는 중. 다음 판부터 영상 배경', 3000);
       }
-      this.mvOn = tubeOk && !!S.mv;
+      this.bgv = bgKind === 'file' ? MvFile : Tube;
+      this.mvOn = bgKind === 'file' || bgKind === 'tube';
       this.dur = this.buffer ? this.buffer.duration : (chart.meta.duration || song.duration || 0);
       this.cover = await loadCover(song);
       this.tint = pickTint(this.cover) || DEFAULT_TINT;
@@ -1960,9 +2014,9 @@ class Game {
       this.startCtx = ctx.currentTime + LEAD_IN;
       src.start(this.startCtx);
       this.source = src;
-      if (this.mvOn) { Tube.seek(0); this.mvs = { kick: 0, check: 0, seek: 0 }; }
+      if (this.mvOn) { this.bgv.seek(0); this.mvs = { kick: 0, check: 0, seek: 0 }; }
     }
-    Tube.show(this.mvOn);
+    Tube.show(this.mvOn, this.bgv === MvFile);
     this.running = true;
     this.paused = false;
     if (!this.raf) this.raf = requestAnimationFrame((t) => this.frame(t));
@@ -1970,7 +2024,8 @@ class Game {
 
   stopSource() {
     if (this.source) { try { this.source.stop(); } catch (_) { /* empty */ } this.source.disconnect(); this.source = null; }
-    if (this.yt || this.mvOn) Tube.pause();
+    if (this.yt) Tube.pause();
+    if (this.mvOn) this.bgv.pause();
   }
 
   /* ---------------- song time: judgement clock (키 딜레이) and display clock (화면 싱크).
@@ -2021,15 +2076,25 @@ class Game {
   }
   // file mode with the video as a backdrop: the sound is the clock, the video follows loosely
   mvTick(t, perf) {
-    const m = this.mvs, st = Tube.state();
+    const m = this.mvs, v = this.bgv, st = v.state();
     if (t < 0) return;
+    const file = v === MvFile;   // starts at once, where it is told: no head start needed
     if (st !== 1 && st !== 3) {
-      if (perf - m.kick > 1200) { m.kick = perf; Tube.seek(t + 0.2); Tube.play(); }
+      if (st !== 0 && perf - m.kick > 1200) { m.kick = perf; v.seek(t + (file ? 0.03 : 0.2)); v.play(); }
+      return;
+    }
+    if (file) {   // the file follows closely: a little faster or slower, a jump only when far off
+      if (st === 1 && perf - m.check > 250) {
+        m.check = perf;
+        const err = v.time() - t;
+        if (Math.abs(err) > 0.5 && perf - m.seek > 2000) { m.seek = perf; v.seek(t + 0.03); }
+        else v.rate(Math.abs(err) < 0.02 ? 1 : clamp(1 - err * 0.8, 0.9, 1.1));
+      }
       return;
     }
     if (st === 1 && perf - m.check > 400) {
       m.check = perf;
-      if (Math.abs(Tube.time() - t) > 0.3 && perf - m.seek > 2500) { m.seek = perf; Tube.seek(t + 0.15); }
+      if (Math.abs(v.time() - t) > 0.3 && perf - m.seek > 2500) { m.seek = perf; v.seek(t + 0.15); }
     }
   }
 
@@ -2208,7 +2273,8 @@ class Game {
       if (c.mode === 'lead') c.pausedAt = now;
       else { c.t = this.baseTime(now); c.perf = now; c.mode = 'hold'; }
     }
-    if (this.yt || this.mvOn) Tube.pause();
+    if (this.yt) Tube.pause();
+    if (this.mvOn) this.bgv.pause();
     this.pressed.fill(false);
     this.laneHold.fill(0);
     this.ptrLane.clear();

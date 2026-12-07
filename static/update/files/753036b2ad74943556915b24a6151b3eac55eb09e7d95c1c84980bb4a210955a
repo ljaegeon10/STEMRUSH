@@ -33,7 +33,7 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from rhythm import analyze, chartgen, cover, fetch, osu, separate, share, skins  # noqa: E402
+from rhythm import analyze, chartgen, cover, fetch, mv, osu, separate, share, skins  # noqa: E402
 
 
 
@@ -89,6 +89,8 @@ SKINS = DATA_ROOT / "skins"
 # songs made for other computers: kept here only until they take them home (or a few hours)
 GUEST_DATA = DATA_ROOT / "guest"
 GUEST_KEEP = 6 * 3600
+# music videos for the game's background, one per YouTube video, shared by every library (rhythm/mv.py)
+MV_DIR = DATA_ROOT / "mv"
 # the game page; ?pc= tells it which port this program is on
 WEB_URL = os.environ.get("STEMRUSH_WEB", "https://ljaegeon10.github.io/STEMRUSH/")
 ANALYSIS_VERSION = 3
@@ -411,6 +413,53 @@ def job_dir(job: dict, sid: str) -> Path:
 
 SONG_FILES = ("meta.json", "analysis.json", "audio.flac", "cover.jpg", "thumb.jpg")
 
+mv_queue: "queue.Queue[tuple[str, dict]]" = queue.Queue()
+mv_waiting: set[str] = set()
+mv_lock = threading.Lock()
+
+
+def want_mv(vid: str, meta: dict) -> str:
+    """the song's music video: 'video' (here to send), 'cover' (a still picture: the cover is used),
+    'none' (can't be had), or 'pending' (being fetched; asked for now if it wasn't)"""
+    i = mv.info(MV_DIR, vid)
+    if i.get("kind") in ("video", "cover"):
+        return i["kind"]
+    if i.get("kind") == "error":
+        return "none"
+    with mv_lock:
+        if vid not in mv_waiting:
+            mv_waiting.add(vid)
+            mv_queue.put((vid, {"artist": meta.get("artist", "")}))
+    return "pending"
+
+
+def mv_worker():
+    while True:
+        vid, meta = mv_queue.get()
+        try:
+            if not mv.info(MV_DIR, vid):
+                mv.fetch_mv(MV_DIR, vid, meta)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        finally:
+            with mv_lock:
+                mv_waiting.discard(vid)
+
+
+threading.Thread(target=mv_worker, daemon=True, name="mv").start()
+
+
+def song_mv_id(d: Path) -> tuple[str | None, dict]:
+    """the YouTube video a song came from (None: uploaded from a file)"""
+    try:
+        meta = read_json(d / "meta.json")
+    except Exception:  # noqa: BLE001
+        return None, {}
+    vid = meta.get("id") or d.name
+    if meta.get("source") != "youtube" or not fetch.VIDEO_ID.match(vid):
+        return None, meta
+    return vid, meta
+
 
 def copy_song(src: Path, d: Path) -> bool:
     """a song this computer already made, into an account's library: no need to separate it again
@@ -498,6 +547,8 @@ def _run_job(job: dict):
         d = job_dir(job, sid)
         job["dir"] = str(d)
         set_stage(job, "probe", 1.0)
+        if d.parent != GUEST_DATA and fetch.VIDEO_ID.match(sid):   # a guest's song goes home: its PC gets it
+            want_mv(sid, {"artist": info["uploader"]})
         if bring_made(sid, d):
             set_stage(job, "download", 1.0, "다른 사람이 이미 만든 곡이라 바로 불러왔어요")
         if is_ready(d):
@@ -1924,6 +1975,25 @@ def cover_img(sid: str):
     if not d.exists() or not ensure_cover(d):
         raise HTTPException(404)
     return FileResponse(d / "cover.jpg", media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/api/songs/{sid}/mv")
+def song_mv(sid: str):
+    """what plays behind the notes: {"state": "video" | "cover" | "pending" | "none"}"""
+    d = song_dir(sid)
+    vid, meta = song_mv_id(d)
+    if not vid:
+        return {"state": "none"}
+    return {"state": want_mv(vid, meta)}
+
+
+@app.get("/api/songs/{sid}/mv.mp4")
+def song_mv_file(sid: str):
+    vid, _ = song_mv_id(song_dir(sid))
+    p = MV_DIR / f"{vid}.mp4" if vid else None
+    if not p or not p.exists():
+        raise HTTPException(404)
+    return FileResponse(p, media_type="video/mp4", headers={"Cache-Control": "max-age=86400"})
 
 
 @app.post("/api/songs/{sid}/cover")
