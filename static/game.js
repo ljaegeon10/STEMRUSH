@@ -2709,7 +2709,7 @@ class Game {
     this.fieldX = Math.round((W - this.fieldW) / 2);
     this.topH = this.compact ? 0 : Math.round(clamp(H * 0.082, 74, 100));
     this.ts = Math.min(this.laneW, 96, Math.round(H * 0.2));   // what text, notes and glows scale with
-    this.noteH = Math.max(12, Math.round(this.ts * (S.tap ? 0.4 : 0.24)));   // tap mode: thick notes, easy to see on a phone
+    this.noteH = Math.max(12, Math.round(this.ts * (S.tap ? 0.46 : 0.24)));   // tap mode: thick notes, easy to see on a phone
     this.edgeL = this.fieldX; this.edgeR = this.fieldX + this.fieldW;   // outer edges of the gear
     if (this.sk) { this.skinLayout(W, H, K); this.ts = Math.min(this.laneW, 96, Math.round(H * 0.2)); }
     // "now playing" panel right of the gear: disc next to the lanes, info under it
@@ -2735,7 +2735,8 @@ class Game {
   layoutPersp(W, H) {
     this.persp = null;
     if (!(S.tap && S.persp && this.compact && !this.sk)) return;
-    const SMIN = 0.24, jy = this.judgeY, yTop = Math.round(Math.max(10, H * 0.035));
+    // the far end stays under the song info at the top (title, score, progress: 84px), clear of its glass
+    const SMIN = 0.24, jy = this.judgeY, yTop = Math.round(Math.max(92, H * 0.1));
     const D = (jy - yTop) / (1 - SMIN);          // eye distance: rows near the line keep their size
     const Hv = Math.round((jy - yTop) / SMIN);   // the flat field's length above the line
     const r = Math.min(this.dpr, 1.5), h = Hv + (H - jy);
@@ -3253,12 +3254,17 @@ class Game {
 
   drawNotes(g, t, yOf, jy = this.judgeY, bottom = this.H) {
     const lw = this.laneW, nh = this.noteH;
+    // tap mode in perspective: lying back, a far row comes out squeezed in height twice as much as in width
+    // (height by the square of the shrink). Far notes are drawn that much thicker on the flat field, so on
+    // the screen they shrink only as the lane narrows and stay as plump as they are at the line.
+    const P = this.persp && g === this.persp.g ? this.persp : null;
+    const nhAt = (y) => (P ? nh * clamp(1 + (jy - y) / P.D, 1, 5) : nh);
     const notes = this.notes;
     while (this.drawStart < notes.length && notes[this.drawStart].state === 2 && (notes[this.drawStart].end ?? notes[this.drawStart].t) < t - 1) this.drawStart++;
     for (let i = this.drawStart; i < notes.length; i++) {
       const n = notes[i];
       const yh = yOf(n.t);
-      if (yh < -nh * 2) break;
+      if (yh < -nhAt(yh)) break;
       if (n.state === 2 && n.res !== 'held') continue;
       const c = SRC[n.src] || SRC.c;
       const x = this.laneX(n.lane);
@@ -3281,12 +3287,12 @@ class Game {
           g.fillRect(bx, top, 2, bot - top); g.fillRect(bx + bw - 2, top, 2, bot - top);
           g.globalAlpha = 1;
         }
-        this.drawCap(g, x, ye, lw, Math.max(6, nh * 0.45), c, 0.8);
+        this.drawCap(g, x, ye, lw, Math.max(6, nhAt(ye) * 0.45), c, 0.8);
         if (!holding && yh > jy + nh) continue;
-        this.drawCap(g, x, headY, lw, nh, c, 1);
+        this.drawCap(g, x, headY, lw, nhAt(headY), c, 1);
       } else {
         if (yh > bottom + nh) continue;
-        this.drawCap(g, x, yh, lw, nh, c, 1);
+        this.drawCap(g, x, yh, lw, nhAt(yh), c, 1);
       }
     }
   }
