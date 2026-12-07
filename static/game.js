@@ -60,12 +60,12 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, ytp: 0, tap: -1, full: 1, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, full: 1, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
-// the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
-// without it), so it starts off, once, also for settings saved while it was on by default
-if (!S.mvOffOnce) { S.mv = 0; S.mvOffOnce = 1; saveSettings(); }
+// the music video behind the notes now comes from the server as a plain file (no YouTube player, which
+// dropped frames), so it is on again, once, also for settings saved while it was off by default
+if (!S.mvOnOnce) { S.mv = 1; S.mvOnOnce = 1; saveSettings(); }
 const BEST = JSON.parse(localStorage.getItem('stemrush.best') || '{}');
 const saveBest = () => localStorage.setItem('stemrush.best', JSON.stringify(BEST));
 
@@ -1656,7 +1656,8 @@ const MvFile = {
     }), 20000, '뮤비 불러오기 시간 초과');
     return 'video';
   },
-  play() { this.el?.play().catch(() => {}); },
+  // a phone in power saving lets a video start only from a tap or a key: then it waits for the next one
+  play() { this.el?.play().then(() => { this.blocked = false; }, () => { this.blocked = true; }); },
   pause() { if (this.el) { this.el.pause(); this.el.playbackRate = 1; } },
   rate(r) { if (this.el && Math.abs(this.el.playbackRate - r) > 0.005) this.el.playbackRate = r; },
   seek(t) { if (this.el) this.el.currentTime = Math.max(0, t); },
@@ -1947,6 +1948,10 @@ class Game {
         toast(`뮤비 배경 재생 실패: ${tubeErr}`, 3500);
       } else if (bgKind === 'pending') {
         toast('뮤비 받는 중. 다음 판부터 영상 배경', 3000);
+      } else if (bgKind === 'cover') {
+        toast('이 곡 영상은 멈춘 그림(앨범 커버, 가사 영상)이라 커버로 배경', 3500);
+      } else if (bgKind === 'none') {
+        toast('이 곡 뮤비를 받지 못해 커버로 배경', 3000);
       }
       this.bgv = bgKind === 'file' ? MvFile : Tube;
       this.mvOn = bgKind === 'file' || bgKind === 'tube';
@@ -4218,6 +4223,9 @@ $('#calib-canvas').addEventListener('pointerdown', (e) => {
 });
 
 const game = new Game();
+['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => {
+  if (MvFile.blocked && game.mvOn && game.bgv === MvFile && !game.paused) MvFile.play();
+}, { capture: true, passive: true }));
 $('#btn-retry').addEventListener('click', () => game.retry());
 $('#btn-back').addEventListener('click', () => game.backToList());
 
