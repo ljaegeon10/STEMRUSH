@@ -459,6 +459,7 @@ def mv_worker():
             if not mv.info(MV_DIR, vid):
                 mv.fetch_mv(MV_DIR, vid, meta)
             if mv.info(MV_DIR, vid).get("kind") == "video":
+                mv.inspect(MV_DIR, vid)
                 mv.make_low(MV_DIR, vid)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
@@ -471,14 +472,20 @@ threading.Thread(target=mv_worker, daemon=True, name="mv").start()
 
 
 def mv_low_backfill():
-    """light copies of the videos fetched before there were any"""
+    """the videos fetched before: black bars cut off, brightness noted, and the light copy made"""
     time.sleep(20)
     for p in sorted(MV_DIR.glob("*.mp4")) if MV_DIR.is_dir() else []:
         vid = p.name[:-4]
-        if "." in vid or mv.low_path(MV_DIR, vid).exists():
+        if "." in vid:
             continue
         try:
-            mv.make_low(MV_DIR, vid)
+            with mv_lock:
+                busy = vid in mv_waiting
+            if busy:
+                continue   # the worker does it
+            mv.inspect(MV_DIR, vid)
+            if not mv.low_path(MV_DIR, vid).exists():
+                mv.make_low(MV_DIR, vid)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
 
@@ -2097,12 +2104,24 @@ def cover_img(sid: str):
 
 @app.get("/api/songs/{sid}/mv")
 def song_mv(sid: str):
-    """what plays behind the notes: {"state": "video" | "cover" | "pending" | "none"}"""
+    """what plays behind the notes: {"state": "video" | "cover" | "pending" | "none"}; with a video, how
+    bright it is ("lum", 0-255: a dark one is lit up) and its version ("v": changes when it is cut again)"""
     d = song_dir(sid)
     vid, meta = song_mv_id(d)
     if not vid:
         return {"state": "none"}
-    return {"state": want_mv(vid, meta)}
+    st = want_mv(vid, meta)
+    if st != "video":
+        return {"state": st}
+    i = mv.info(MV_DIR, vid)
+    out = {"state": st, "lum": i.get("lum")}
+    for name in (f"{vid}.low.mp4", f"{vid}.mp4"):
+        try:
+            out["v"] = int((MV_DIR / name).stat().st_mtime)
+            break
+        except OSError:
+            pass
+    return out
 
 
 @app.get("/api/songs/{sid}/mv.mp4")

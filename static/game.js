@@ -1699,9 +1699,14 @@ const Tube = {
 const MvFile = {
   el: null,
   async prepare(song) {
-    let st;
-    try { st = (await api.get(`${API}/api/songs/${song.id}/mv`, 8000)).state; } catch (_) { return 'old'; }
+    let st, got;
+    try { got = await api.get(`${API}/api/songs/${song.id}/mv`, 8000); st = got.state; } catch (_) { return 'old'; }
     if (st !== 'video') return st;
+    // a dark video (a night scene, a black stage) under the blur and the shade came out all black:
+    // lit up so its mean comes near a normal one's (at most 2.4 times)
+    const lift = got.lum > 0 ? clamp(88 / got.lum, 1, 2.4) : 1;
+    $('#mv').style.setProperty('--mvbr', (0.78 * lift).toFixed(2));
+    $('#mv').style.setProperty('--mvbs', (0.85 * Math.min(lift, 1.8)).toFixed(2));
     if (!this.el) {
       const v = document.createElement('video');
       v.muted = true; v.playsInline = true; v.preload = 'auto'; v.tabIndex = -1;
@@ -1709,7 +1714,8 @@ const MvFile = {
       $('#mv').appendChild(v);
       this.el = v;
     }
-    const v = this.el, src = withAuth(`${API}/api/songs/${song.id}/mv.mp4${(+S.mvblur || 0) >= 4 ? '?q=low' : ''}`);
+    const q = [(+S.mvblur || 0) >= 4 ? 'q=low' : '', got.v ? `v=${got.v}` : ''].filter(Boolean).join('&');
+    const v = this.el, src = withAuth(`${API}/api/songs/${song.id}/mv.mp4${q ? `?${q}` : ''}`);
     if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
     v.pause();
     v.currentTime = 0;
@@ -1999,6 +2005,7 @@ class Game {
     const useYt = !!(S.yt && vid), wantMv = !!(S.mv && vid);
     $('#loading-text').textContent = useYt ? '채보와 유튜브 영상을 불러오는 중…' : '채보와 음원을 불러오는 중…';
     Tube.show(false);
+    $('#mv').style.removeProperty('--mvbr'); $('#mv').style.removeProperty('--mvbs');
     try {
       await AudioSys.wake();
       let tubeErr = null;
@@ -2924,7 +2931,9 @@ class Game {
     // background: the blurred music video (a layer under the canvas), or the blurred cover
     const z = 1.04 + this.zoom * 0.025 * (fxl ? 1 : 0);
     const shade = 1 - S.dim * (0.75 + this.pulse * 0.25 * (fxl ? 1 : 0));
-    if (this.mvOn) {
+    // a video the phone won't start yet stays on its first picture (most often black): the cover till it plays
+    const mvShown = this.mvOn && !(this.bgv === MvFile && MvFile.blocked);
+    if (mvShown) {
       g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height); g.restore();
       if (Math.abs(z - this.mvZ) > 0.002) { this.mvZ = z; $('#mv').style.setProperty('--mvz', z.toFixed(3)); }
     } else {
@@ -2934,7 +2943,7 @@ class Game {
       g.drawImage(this.bg, -20, -20, W + 40, H + 40);
       g.restore();
     }
-    g.fillStyle = `rgba(3,3,8,${this.mvOn ? shade * 0.42 : shade})`;   // a music video stays visible under it
+    g.fillStyle = `rgba(3,3,8,${mvShown ? shade * 0.42 : shade})`;   // a music video stays visible under it
     g.fillRect(-20, -20, W + 40, H + 40);
     if (fxl) {
       const cx = this.fieldX + this.fieldW / 2;

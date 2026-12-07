@@ -6,6 +6,10 @@ ads). One file per YouTube video, shared by every library that has the song:
                           data, so a phone or a far connection keeps up, and quick to jump in)
     <data>/mv/<id>.json   {"kind": "video" | "cover" | "error", ...}
 
+A video with black bars made into it (a wide film in a 16:9 frame, a 4:3 clip) is cut to its picture
+once (inspect), so filling the screen doesn't fill it with the bars; how bright it is on the whole
+("lum", 0-255) goes in the .json, so the game can light up a dark one.
+
 "cover": the upload is a still picture (an album cover, an art track): the game shows the song's cover
 instead, and nothing is kept. "error": it could not be had; tried again after a day.
 """
@@ -33,6 +37,87 @@ FORMAT = ("bv*[height<=720][fps<=30][vcodec^=avc1][ext=mp4]/bv*[height<=720][vco
 LOW_H = 360
 LOW_CRF = 32
 LOW_MAX = "450k"   # at most ~3.4 MB a minute, whatever moves on screen
+
+
+# the picture is cut out when the bars take this much of the width or the height, or more
+BAR_CUT = 0.05
+
+
+def _flags(low=False):
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) | (getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0) if low else 0)
+
+
+def picture_box(path: Path) -> tuple[int, int, int, int, int, int] | None:
+    """(w, h, x, y, W, H): the part of the frame that ever shows anything, over looks every 3 s (bars are
+    black in every look; a dark scene only makes a look's box smaller, so the union of the looks is the
+    picture)"""
+    import re
+    e = subprocess.run([fetch.FFMPEG, "-hide_banner", "-i", str(path), "-an", "-vf", "fps=1/3,cropdetect=limit=24:round=2:reset=1",
+                        "-f", "null", "-"], capture_output=True, timeout=900, creationflags=_flags(True)).stderr.decode("utf-8", "replace")
+    size = re.search(r"Video: .*?, (\d{2,5})x(\d{2,5})", e)
+    boxes = [tuple(map(int, m)) for m in re.findall(r"crop=(\d+):(\d+):(\d+):(\d+)", e)]
+    boxes = [b for b in boxes if b[0] >= 16 and b[1] >= 16]
+    if not size or len(boxes) < 3:
+        return None
+    W, H = int(size.group(1)), int(size.group(2))
+    x0, y0 = min(b[2] for b in boxes), min(b[3] for b in boxes)
+    x1, y1 = max(b[2] + b[0] for b in boxes), max(b[3] + b[1] for b in boxes)
+    x0, y0 = x0 // 2 * 2, y0 // 2 * 2
+    w, h = (min(W, x1) - x0) // 2 * 2, (min(H, y1) - y0) // 2 * 2
+    return w, h, x0, y0, W, H
+
+
+def brightness(path: Path) -> float:
+    """the mean grey level of the video (0-255), over looks every 4 s"""
+    cmd = [fetch.FFMPEG, "-v", "error", "-i", str(path), "-an",
+           "-vf", f"fps=1/{SAMPLE_EVERY},scale={SAMPLE_W}:{SAMPLE_H},format=gray", "-f", "rawvideo", "-"]
+    raw = subprocess.run(cmd, capture_output=True, timeout=900, creationflags=_flags(True)).stdout
+    n = len(raw) // (SAMPLE_W * SAMPLE_H)
+    if not n:
+        return 0.0
+    return float(np.frombuffer(raw[: n * SAMPLE_W * SAMPLE_H], np.uint8).mean())
+
+
+def _swap_in(tmp: Path, out: Path) -> bool:
+    """put the new file in place; a phone may be reading the old one this moment (Windows keeps it locked)"""
+    for _ in range(40):
+        try:
+            tmp.replace(out)
+            return True
+        except PermissionError:
+            time.sleep(3)
+    tmp.unlink(missing_ok=True)
+    return False
+
+
+def inspect(root: Path, vid: str, log=print) -> dict:
+    """once per video: cut off black bars made into it, and note how bright it is"""
+    i = info(root, vid)
+    src = root / f"{vid}.mp4"
+    if i.get("kind") != "video" or i.get("looked") or not src.exists():
+        return i
+    box = picture_box(src)
+    cut = None
+    if box:
+        w, h, x, y, W, H = box
+        if w < W * (1 - BAR_CUT) or h < H * (1 - BAR_CUT):
+            tmp = root / f"{vid}.cut.part.mp4"
+            r = subprocess.run([fetch.FFMPEG, "-v", "error", "-y", "-i", str(src), "-an", "-vf", f"crop={w}:{h}:{x}:{y}",
+                                "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+                                "-movflags", "+faststart", "-threads", "2", str(tmp)],
+                               capture_output=True, timeout=3600, creationflags=_flags(True))
+            if r.returncode != 0 or not tmp.exists():
+                tmp.unlink(missing_ok=True)
+                log(f"[mv] {vid}: cutting the bars failed: {r.stderr.decode(errors='replace')[-200:]}")
+                return i
+            if not _swap_in(tmp, src):
+                return i   # tried again at the next start
+            low_path(root, vid).unlink(missing_ok=True)   # made again from the cut picture
+            cut = [w, h, x, y]
+            log(f"[mv] {vid}: black bars cut off ({W}x{H} -> {w}x{h})")
+    lum = brightness(src)
+    more = {k: v for k, v in i.items() if k not in ("kind", "t")}
+    return _save(root, vid, "video", **more, looked=1, lum=round(lum, 1), **({"cut": cut} if cut else {}))
 
 
 def low_path(root: Path, vid: str) -> Path:
@@ -137,7 +222,8 @@ def fetch_mv(root: Path, vid: str, meta: dict, log=print) -> dict:
         tmp.replace(out)
         mb = out.stat().st_size / 1e6
         log(f"[mv] {vid}: video, {mb:.0f} MB ({share:.0%} moving)")
-        return _save(root, vid, "video", mb=round(mb, 1), moving=round(share, 3))
+        _save(root, vid, "video", mb=round(mb, 1), moving=round(share, 3))
+        return inspect(root, vid, log)
     except Exception as e:  # noqa: BLE001
         log(f"[mv] {vid}: failed: {e}")
         return _save(root, vid, "error", msg=str(e)[:200])
