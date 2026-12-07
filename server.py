@@ -87,6 +87,9 @@ DATA_ROOT = find_data_root()
 DATA = DATA_ROOT / "songs"
 DATA.mkdir(parents=True, exist_ok=True)
 SKINS = DATA_ROOT / "skins"
+# skins anyone signed in can pick: put there by whoever uploaded them (their ids start with "pub.")
+SHARED_SKINS = DATA_ROOT / "skins_shared"
+PUB = "pub."
 # songs made for other computers: kept here only until they take them home (or a few hours)
 GUEST_DATA = DATA_ROOT / "guest"
 GUEST_KEEP = 6 * 3600
@@ -2056,22 +2059,58 @@ def delete_song(sid: str, request: Request):
 
 
 # ------------------------------------------------------------------ skins (Quaver .qs)
-@app.get("/api/skins")
-def skins_list(request: Request):
-    if is_guest(request) and not USER.get():   # this computer's skins stay here
-        return []
-    return skins.list_skins(skin_root())
+def skin_loc(sid: str) -> tuple[Path, str]:
+    """a shared skin ("pub.<id>") or one of this library's own"""
+    return (SHARED_SKINS, sid[len(PUB):]) if sid.startswith(PUB) else (skin_root(), sid)
 
 
-@app.post("/api/skins")
-async def skins_add(req: Request):
-    data = await req.body()
+def skin_who(request: Request) -> str:
+    return USER.get() or ("" if is_guest(request) else "서버 컴퓨터")
+
+
+def shared_view(m: dict, request: Request) -> dict:
+    me = skin_who(request)
+    mine = is_local(request) or bool(me and (m.get("by") or "").lower() == me.lower())
+    return dict(m, id=PUB + m["id"], shared=True, mine=mine)
+
+
+def check_skin_size(data: bytes) -> None:
     if not data:
         raise HTTPException(400, "파일이 비어 있어요.")
     if len(data) > 200 * 1024 * 1024:
         raise HTTPException(400, "스킨 파일이 너무 커요 (200MB 이하).")
+
+
+@app.get("/api/skins")
+def skins_list(request: Request):
+    if is_guest(request) and not USER.get():   # this computer's skins stay here
+        return []
+    own = skins.list_skins(skin_root())
+    return own + [shared_view(m, request) for m in skins.list_skins(SHARED_SKINS)]
+
+
+@app.post("/api/skins")
+async def skins_add(req: Request, share: int = 0):
+    """a .qs file into this library, or (share=1) straight into the shared folder"""
+    data = await req.body()
+    check_skin_size(data)
     try:
-        return await run_in_threadpool(skins.import_qs, data, skin_root())
+        if not share:
+            return await run_in_threadpool(skins.import_qs, data, skin_root())
+        m = await run_in_threadpool(skins.import_qs, data, SHARED_SKINS)
+        return shared_view(skins.set_by(SHARED_SKINS, m["id"], skin_who(req)), req)
+    except skins.SkinError as e:
+        raise HTTPException(400, str(e))  # noqa: B904
+
+
+@app.post("/api/skins/{sid}/share")
+def skins_share(sid: str, request: Request):
+    """one of this library's skins, copied into the shared folder for everyone"""
+    if sid.startswith(PUB):
+        raise HTTPException(400, "이미 공유된 스킨이에요.")
+    try:
+        skins.copy_skin(skin_root(), SHARED_SKINS, sid)
+        return shared_view(skins.set_by(SHARED_SKINS, sid, skin_who(request)), request)
     except skins.SkinError as e:
         raise HTTPException(400, str(e))  # noqa: B904
 
@@ -2079,7 +2118,7 @@ async def skins_add(req: Request):
 @app.get("/api/skins/{sid}")
 def skins_meta(sid: str):
     try:
-        meta = skins.load_meta(skin_root(), sid)
+        meta = skins.load_meta(*skin_loc(sid))
     except skins.SkinError:
         meta = None
     if not meta:
@@ -2089,8 +2128,9 @@ def skins_meta(sid: str):
 
 @app.get("/api/skins/{sid}/f/{rel:path}")
 def skins_file(sid: str, rel: str):
+    root, real = skin_loc(sid)
     try:
-        p = skins.file_path(skin_root(), sid, rel)
+        p = skins.file_path(root, real, rel)
     except skins.SkinError:
         p = None
     if not p:
@@ -2102,8 +2142,13 @@ def skins_file(sid: str, rel: str):
 def skins_delete(sid: str, request: Request):
     if not is_local(request) and not USER.get():
         raise HTTPException(403, "스킨 삭제는 서버 컴퓨터에서만 할 수 있어요.")
+    root, real = skin_loc(sid)
     try:
-        skins.delete_skin(skin_root(), sid)
+        if root == SHARED_SKINS:   # a shared skin: whoever put it there, or this computer
+            meta = skins.load_meta(root, real) or {}
+            if not shared_view(meta | {"id": real}, request)["mine"]:
+                raise HTTPException(403, "공유 스킨은 올린 사람만 지울 수 있어요.")
+        skins.delete_skin(root, real)
     except skins.SkinError:
         raise HTTPException(400, "bad skin id")  # noqa: B904
     return {"ok": True}

@@ -138,7 +138,28 @@ def import_qs(data: bytes, root: Path) -> dict:
 
 
 def summary(meta: dict) -> dict:
-    return {k: meta.get(k) for k in ("id", "name", "author", "version", "modes", "preview")}
+    return {k: meta.get(k) for k in ("id", "name", "author", "version", "modes", "preview", "by")}
+
+
+def set_by(root: Path, sid: str, by: str) -> dict:
+    """who put a skin in the shared folder (kept in its meta.json)"""
+    p = skin_dir(root, sid) / "meta.json"
+    meta = json.loads(p.read_text(encoding="utf-8"))
+    meta["by"] = by
+    p.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return summary(meta)
+
+
+def copy_skin(src_root: Path, dst_root: Path, sid: str) -> None:
+    src, dst = skin_dir(src_root, sid), skin_dir(dst_root, sid)
+    if not (src / "meta.json").exists():
+        raise SkinError("스킨이 없어요.")
+    dst_root.mkdir(parents=True, exist_ok=True)
+    tmp = dst_root / f".{sid}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(src, tmp)
+    shutil.rmtree(dst, ignore_errors=True)
+    tmp.rename(dst)
 
 
 def skin_dir(root: Path, sid: str) -> Path:

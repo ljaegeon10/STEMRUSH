@@ -1156,15 +1156,21 @@ const SkinUI = {
   async fill() {
     const list = await Skins.refresh();
     if (S.skin && !GEARS[S.skin] && !list.some((m) => m.id === S.skin)) { S.skin = ''; saveSettings(); }
+    const opt = (m) => `<option value="${esc(m.id)}">${esc(m.name)}${m.author ? ` (${esc(m.author)})` : ''}</option>`;
+    const own = list.filter((m) => !m.shared), pub = list.filter((m) => m.shared);
     $('#set-skin').innerHTML = '<option value="">기본 (STEMRUSH)</option>'
       + Object.entries(GEARS).map(([id, name]) => `<option value="${id}">${name}</option>`).join('')
-      + list.map((m) => `<option value="${esc(m.id)}">${esc(m.name)}${m.author ? ` (${esc(m.author)})` : ''}</option>`).join('');
+      + (own.length ? `<optgroup label="내 스킨">${own.map(opt).join('')}</optgroup>` : '')
+      + (pub.length ? `<optgroup label="공유 스킨 (${pub.length})">${pub.map(opt).join('')}</optgroup>` : '');
     $('#set-skin').value = S.skin;
     this.info();
   },
   info() {
     const m = Skins.list.find((x) => x.id === S.skin), box = $('#skin-info');
-    $('#skin-del').classList.toggle('hidden', !m);
+    $('#skin-del').classList.toggle('hidden', !m || (m.shared && !m.mine));
+    $('#skin-del').textContent = m && m.shared ? '공유에서 내리기' : '이 스킨 지우기';
+    // one of mine that isn't shared yet (the shared copy keeps the same id after "pub.")
+    $('#skin-share').classList.toggle('hidden', !m || m.shared || Skins.list.some((x) => x.id === 'pub.' + m.id));
     box.classList.toggle('hidden', !m && S.skin !== '@v2');
     if (S.skin === '@v2') {
       box.innerHTML = '<div><b>버전 2</b>기본 기어에 판정선 아래 정사각형 유리 키 추가. 누르면 곡 색으로 점등.</div>';
@@ -1174,7 +1180,7 @@ const SkinUI = {
     const modes = m.modes || [];
     const other = modes.includes(7) ? '5K, 6K는 7K 그래픽 사용.' : '다른 키 수는 4K 그래픽 사용.';
     box.innerHTML = `${m.preview ? `<img alt="" src="${esc(withAuth(`${API}/api/skins/${encodeURIComponent(m.id)}/f/${m.preview}`))}">` : ''}
-      <div><b>${esc(m.name)}</b>${m.author ? `${esc(m.author)} 제작. ` : ''}${modes.map((k) => `${k}K`).join(', ')} 포함. ${other}</div>`;
+      <div><b>${esc(m.name)}</b>${m.author ? `${esc(m.author)} 제작. ` : ''}${modes.map((k) => `${k}K`).join(', ')} 포함. ${other}${m.shared ? `<br>공유 스킨${m.by === '서버 컴퓨터' ? ', 서버 컴퓨터에서 올림' : m.by ? `, ${esc(m.by)}님이 올림` : ''}` : ''}</div>`;
   },
   async add(file) {
     const btn = $('.btn-file');
@@ -1192,9 +1198,22 @@ const SkinUI = {
       btn.classList.remove('busy');
     }
   },
+  // put one of mine in the shared folder: everyone signed in to this server can pick it
+  async share() {
+    const m = Skins.list.find((x) => x.id === S.skin);
+    if (!m || m.shared) return;
+    try {
+      const p = await api.post(`${API}/api/skins/${encodeURIComponent(m.id)}/share`, {});
+      S.skin = p.id; saveSettings();
+      await this.fill();
+      toast(`"${m.name}" 공유 폴더에 올림. 이 서버의 모두가 쓸 수 있음`, 3500);
+    } catch (e) { toast(e.message, 4000); }
+  },
   async remove() {
     const m = Skins.list.find((x) => x.id === S.skin);
-    if (!m || !confirm(`"${m.name}" 스킨을 삭제할까요? 같은 .qs 파일로 다시 불러올 수 있습니다.`)) return;
+    const ask = m && m.shared ? `"${m.name}" 스킨을 공유 폴더에서 내릴까요? 다른 사람도 더 이상 쓸 수 없습니다.`
+      : `"${m && m.name}" 스킨을 삭제할까요? 같은 .qs 파일로 다시 불러올 수 있습니다.`;
+    if (!m || !confirm(ask)) return;
     try {
       await api.del(`${API}/api/skins/${encodeURIComponent(m.id)}`);
       Skins.forget(m.id);
@@ -1207,6 +1226,7 @@ const SkinUI = {
 $('#set-skin').addEventListener('change', (e) => { S.skin = e.target.value; saveSettings(); SkinUI.info(); });
 $('#skin-file').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) SkinUI.add(f); });
 $('#skin-del').addEventListener('click', () => SkinUI.remove());
+$('#skin-share').addEventListener('click', () => SkinUI.share());
 
 const RESERVED = new Set(['Escape', 'Enter', 'NumpadEnter', 'Tab', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'MetaLeft', 'MetaRight', 'ContextMenu']);
 const KeyBind = {
