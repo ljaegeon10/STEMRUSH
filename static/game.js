@@ -1696,8 +1696,71 @@ const Tube = {
    player, so no ads). A muted <video> in the same layer as the YouTube player, with the same handles.
    prepare() says what the song has: 'video' (ready to play), 'cover' (a still picture: the blurred
    cover stays), 'pending' (still on its way), 'none', or 'old' (a program from before this). */
+/* The video is taken whole into memory (the light copy is a few MB) and played from there: streamed
+   through the tunnel it stalled now and then, and the game, waiting for it, froze the picture. Not here
+   in time for the start, it streams first and is changed for the whole one when that has come. */
 const MvFile = {
   el: null,
+  whole: null,   // {src, url}: the last video taken whole (one is kept: a retry needs no new download)
+  dl: null,      // {src, p}: the one coming
+  fetchWhole(src) {
+    if (this.whole?.src === src) return Promise.resolve(this.whole.url);
+    if (this.dl?.src === src) return this.dl.p;
+    const p = (async () => {
+      const r = ON_SERVER ? await net(src, { headers: Auth.headers() }) : await fetch(src);
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      let b = await r.blob();
+      if (!b.type) b = new Blob([b], { type: 'video/mp4' });
+      const old = this.whole;
+      this.whole = { src, url: URL.createObjectURL(b) };
+      // the one before goes, unless it is still on screen (then when it is changed)
+      if (old && this.el?.dataset.cur !== old.url) URL.revokeObjectURL(old.url);
+      return this.whole.url;
+    })();
+    this.dl = { src, p };
+    p.catch(() => null).then(() => { if (this.dl?.p === p) this.dl = null; });
+    return p;
+  },
+  make(src, cur) {
+    const v = document.createElement('video');
+    v.muted = true; v.playsInline = true; v.preload = 'auto'; v.tabIndex = -1;
+    v.setAttribute('playsinline', ''); v.setAttribute('aria-hidden', 'true');
+    v.dataset.src = src; v.dataset.cur = cur; v.src = cur;
+    return v;
+  },
+  // the streamed video changed for the whole one where it is, without a gap: the new one is set to the
+  // same place under the old, and takes its place once it shows that frame
+  swapIn(url, src) {
+    const old = this.el;
+    if (!old || old.dataset.src !== src || old.dataset.cur === url) return;
+    const v = this.make(src, url);
+    old.before(v);
+    let done = false;
+    const drop = () => { if (!done) { done = true; v.remove(); } };
+    const take = () => {
+      if (done) return;
+      done = true;
+      if (this.el !== old || old.dataset.src !== src) { v.remove(); return; }
+      if (old.paused) v.pause();
+      this.el = v;
+      old.pause(); old.removeAttribute('src'); old.load(); old.remove();
+      if (old.dataset.cur.startsWith('blob:') && old.dataset.cur !== this.whole?.url) URL.revokeObjectURL(old.dataset.cur);
+    };
+    setTimeout(drop, 15000);
+    v.addEventListener('loadeddata', () => {
+      if (done || this.el !== old) { drop(); return; }
+      v.addEventListener('seeked', () => {
+        if (done || this.el !== old) { drop(); return; }
+        if (old.paused) { take(); return; }
+        v.playbackRate = old.playbackRate;
+        v.play().then(() => {
+          v.currentTime = old.currentTime + 0.02;   // the old one moved on while this one started
+          v.addEventListener('seeked', take, { once: true });
+        }, drop);
+      }, { once: true });
+      v.currentTime = old.currentTime + (old.paused ? 0 : 0.3);
+    }, { once: true });
+  },
   async prepare(song) {
     let st, got;
     try { got = await api.get(`${API}/api/songs/${song.id}/mv`, 8000); st = got.state; } catch (_) { return 'old'; }
@@ -1707,16 +1770,20 @@ const MvFile = {
     const lift = got.lum > 0 ? clamp(88 / got.lum, 1, 2.4) : 1;
     $('#mv').style.setProperty('--mvbr', (0.78 * lift).toFixed(2));
     $('#mv').style.setProperty('--mvbs', (0.85 * Math.min(lift, 1.8)).toFixed(2));
-    if (!this.el) {
-      const v = document.createElement('video');
-      v.muted = true; v.playsInline = true; v.preload = 'auto'; v.tabIndex = -1;
-      v.setAttribute('playsinline', ''); v.setAttribute('aria-hidden', 'true');
-      $('#mv').appendChild(v);
-      this.el = v;
-    }
     const q = [(+S.mvblur || 0) >= 4 ? 'q=low' : '', got.v ? `v=${got.v}` : ''].filter(Boolean).join('&');
-    const v = this.el, src = withAuth(`${API}/api/songs/${song.id}/mv.mp4${q ? `?${q}` : ''}`);
-    if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
+    const src = withAuth(`${API}/api/songs/${song.id}/mv.mp4${q ? `?${q}` : ''}`);
+    // the whole video, if it comes while the song loads; else streamed for now
+    const whole = this.fetchWhole(src);
+    const url = await withTimeout(whole, 10000, '').catch(() => null);
+    const cur = url || src;
+    if (!this.el) { this.el = this.make(src, cur); $('#mv').appendChild(this.el); }
+    const v = this.el;
+    if (v.dataset.cur !== cur) {
+      const was = v.dataset.cur;
+      v.dataset.src = src; v.dataset.cur = cur; v.src = cur;
+      if (was?.startsWith('blob:') && was !== this.whole?.url) URL.revokeObjectURL(was);   // the last song's
+    }
+    if (!url) whole.then((u) => this.swapIn(u, src), () => null);
     v.pause();
     v.currentTime = 0;
     await withTimeout(new Promise((res, rej) => {
@@ -1739,8 +1806,10 @@ const MvFile = {
     const v = this.el;
     if (!v || !v.dataset.src) return;
     const src = v.dataset.src;
-    v.src = `${src}${src.includes('?') ? '&' : '?'}r=${Date.now() % 1e7}`;
+    v.dataset.cur = this.whole?.src === src ? this.whole.url : `${src}${src.includes('?') ? '&' : '?'}r=${Date.now() % 1e7}`;
+    v.src = v.dataset.cur;
     v.load();
+    if (!v.dataset.cur.startsWith('blob:')) this.fetchWhole(src).then((u) => this.swapIn(u, src), () => null);
   },
   // the stretch t .. t + s is already loaded
   has(t, s) {
