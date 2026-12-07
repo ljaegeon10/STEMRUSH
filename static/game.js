@@ -2757,7 +2757,7 @@ class Game {
       g.drawImage(this.bg, -20, -20, W + 40, H + 40);
       g.restore();
     }
-    g.fillStyle = `rgba(3,3,8,${this.mvOn ? shade * 0.82 : shade})`;
+    g.fillStyle = `rgba(3,3,8,${this.mvOn ? shade * 0.42 : shade})`;   // a music video stays visible under it
     g.fillRect(-20, -20, W + 40, H + 40);
     if (fxl) {
       const cx = this.fieldX + this.fieldW / 2;
@@ -2787,7 +2787,9 @@ class Game {
     // playfield
     const fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW, jy = this.judgeY;
     const neon = !!S.neon && fxl > 0;   // neon setting: the lanes light up like tubes in the theme colour
-    g.fillStyle = neon ? 'rgba(5,5,12,0.84)' : 'rgba(14,14,18,0.74)';
+    // over a music video the lanes are lighter, lightest when they fill the screen (tap mode)
+    const see = this.mvOn ? (this.compact ? 0.36 : 0.55) : 1;
+    g.fillStyle = neon ? `rgba(5,5,12,${0.84 * see})` : `rgba(14,14,18,${0.74 * see})`;
     g.fillRect(fx0, 0, fw, jy);
     const gl = this.groove.level;
     if (neon) {
