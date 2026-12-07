@@ -458,6 +458,8 @@ def mv_worker():
         try:
             if not mv.info(MV_DIR, vid):
                 mv.fetch_mv(MV_DIR, vid, meta)
+            if mv.info(MV_DIR, vid).get("kind") == "video":
+                mv.make_low(MV_DIR, vid)
         except Exception:  # noqa: BLE001
             traceback.print_exc()
         finally:
@@ -466,6 +468,22 @@ def mv_worker():
 
 
 threading.Thread(target=mv_worker, daemon=True, name="mv").start()
+
+
+def mv_low_backfill():
+    """light copies of the videos fetched before there were any"""
+    time.sleep(20)
+    for p in sorted(MV_DIR.glob("*.mp4")) if MV_DIR.is_dir() else []:
+        vid = p.name[:-4]
+        if "." in vid or mv.low_path(MV_DIR, vid).exists():
+            continue
+        try:
+            mv.make_low(MV_DIR, vid)
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+
+
+threading.Thread(target=mv_low_backfill, daemon=True, name="mv-low").start()
 
 
 def song_mv_id(d: Path) -> tuple[str | None, dict]:
@@ -2015,9 +2033,12 @@ def song_mv(sid: str):
 
 
 @app.get("/api/songs/{sid}/mv.mp4")
-def song_mv_file(sid: str):
+def song_mv_file(sid: str, q: str = ""):
+    """the video; q=low: the light copy (when it is ready), for playing blurred"""
     vid, _ = song_mv_id(song_dir(sid))
     p = MV_DIR / f"{vid}.mp4" if vid else None
+    if p and q == "low" and mv.low_path(MV_DIR, vid).exists():
+        p = mv.low_path(MV_DIR, vid)
     if not p or not p.exists():
         raise HTTPException(404)
     return FileResponse(p, media_type="video/mp4", headers={"Cache-Control": "max-age=86400"})

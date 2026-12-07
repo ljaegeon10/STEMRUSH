@@ -1645,7 +1645,7 @@ const MvFile = {
       $('#mv').appendChild(v);
       this.el = v;
     }
-    const v = this.el, src = withAuth(`${API}/api/songs/${song.id}/mv.mp4`);
+    const v = this.el, src = withAuth(`${API}/api/songs/${song.id}/mv.mp4${(+S.mvblur || 0) >= 4 ? '?q=low' : ''}`);
     if (v.dataset.src !== src) { v.dataset.src = src; v.src = src; }
     v.pause();
     v.currentTime = 0;
@@ -1662,6 +1662,12 @@ const MvFile = {
   rate(r) { if (this.el && Math.abs(this.el.playbackRate - r) > 0.005) this.el.playbackRate = r; },
   seek(t) { if (this.el) this.el.currentTime = Math.max(0, t); },
   time() { return this.el?.currentTime || 0; },
+  // the stretch t .. t + s is already loaded
+  has(t, s) {
+    const b = this.el?.buffered;
+    for (let i = 0; b && i < b.length; i++) if (b.start(i) <= t + 0.05 && b.end(i) >= t + s) return true;
+    return false;
+  },
   // the YouTube player's numbers: 1 playing, 2 paused, 3 waiting for data, 0 over
   state() {
     const v = this.el;
@@ -2059,7 +2065,7 @@ class Game {
       this.startCtx = ctx.currentTime + LEAD_IN;
       src.start(this.startCtx);
       this.source = src;
-      if (this.mvOn) { this.bgv.seek(0); this.mvs = { kick: 0, check: 0, seek: 0 }; }
+      if (this.mvOn) { this.bgv.seek(0); this.mvs = { kick: 0, check: 0, seek: 0, hold: false, vt: 0, moved: performance.now(), lead: 0.75 }; }
     }
     Tube.show(this.mvOn, this.bgv === MvFile);
     this.running = true;
@@ -2123,24 +2129,48 @@ class Game {
   mvTick(t, perf) {
     const m = this.mvs, v = this.bgv, st = v.state();
     if (t < 0) return;
-    const file = v === MvFile;   // starts at once, where it is told: no head start needed
+    if (v === MvFile) { this.mvFileTick(t, perf, st); return; }
     if (st !== 1 && st !== 3) {
-      if (st !== 0 && perf - m.kick > 1200) { m.kick = perf; v.seek(t + (file ? 0.03 : 0.2)); v.play(); }
-      return;
-    }
-    if (file) {   // the file follows closely: a little faster or slower, a jump only when far off
-      if (st === 1 && perf - m.check > 250) {
-        m.check = perf;
-        const err = v.time() - t;
-        if (Math.abs(err) > 0.5 && perf - m.seek > 2000) { m.seek = perf; v.seek(t + 0.03); }
-        else v.rate(Math.abs(err) < 0.02 ? 1 : clamp(1 - err * 0.8, 0.9, 1.1));
-      }
+      if (st !== 0 && perf - m.kick > 1200) { m.kick = perf; v.seek(t + 0.2); v.play(); }
       return;
     }
     if (st === 1 && perf - m.check > 400) {
       m.check = perf;
       if (Math.abs(v.time() - t) > 0.3 && perf - m.seek > 2500) { m.seek = perf; v.seek(t + 0.15); }
     }
+  }
+
+  /* The server's video file under the song. It catches up by playing a little faster, and waits (still)
+     when it is ahead. When it falls far behind or its picture stops (the data came too slowly, over a
+     phone or a far connection), it jumps ahead of the song by about the time the data takes to come,
+     longer each time that was not enough, and waits there for the song: so a slow connection shows a
+     few still moments, never a video stuck jumping to where it can't load in time. */
+  mvFileTick(t, perf, st) {
+    const m = this.mvs, v = MvFile;
+    if (st === 0) return;   // the video is over
+    const vt = v.time(), err = vt - t;
+    if (m.hold) {   // ahead of the song: still until it catches up
+      if (err <= 0.03 || err > 6) { m.hold = false; m.moved = perf; v.play(); }
+      return;
+    }
+    if (st === 2) {   // paused, not by us (the browser, power saving): again, where the song is
+      if (perf - m.kick > 1200) { m.kick = perf; m.moved = perf; v.seek(t + 0.03); v.play(); }
+      return;
+    }
+    if (Math.abs(vt - m.vt) > 0.01) { m.vt = vt; m.moved = perf; }
+    if (perf - m.check < 200) return;
+    m.check = perf;
+    if (err > 0.35) { m.hold = true; v.pause(); return; }
+    if (err < -2.5 || perf - m.moved > 1500) {
+      if (perf - m.seek > 2500) {
+        const ready = v.has(t, 1);
+        m.lead = ready ? 0.75 : Math.min(6, m.lead * 1.6);
+        m.seek = perf; m.moved = perf;
+        v.seek(t + (ready ? 0.03 : m.lead));
+      }
+      return;
+    }
+    if (st === 1) v.rate(err > -0.03 ? 1 : clamp(1 - err * 0.6, 1, 1.5));
   }
 
   /* ---------------- input */
@@ -2362,7 +2392,7 @@ class Game {
         const c = this.yc;
         if (c.mode === 'lead') { c.lead0 += performance.now() - c.pausedAt; if (c.played) Tube.play(); }
         else { c.perf = performance.now(); Tube.play(); }   // the clock waits until the video moves again
-      } else if (this.mvOn) this.mvs.kick = 0;
+      } else if (this.mvOn) Object.assign(this.mvs, { kick: 0, hold: false, moved: performance.now() });
     });
   }
   tuneInfo() {

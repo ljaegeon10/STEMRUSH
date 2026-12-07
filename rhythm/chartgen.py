@@ -566,6 +566,20 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
             last_lane = used[-1]
         return used
 
+    def free_hand_chord(lanes, t):
+        """6K / 7K: a chord while a hand holds a long note goes to the free fingers (the thumb first,
+        then the outer fingers of the free hand)"""
+        busy = {hand_of(K, l) for l in range(K) if ln_until[l] > t} - {"C"}
+        if not busy:
+            return lanes
+        free = [l for l in range(K) if hand_of(K, l) not in busy and avail(l, t)]
+        if len(free) < len(lanes):
+            return lanes
+        thumb = [l for l in free if hand_of(K, l) == "C"]
+        fingers = [l for l in free if hand_of(K, l) != "C"]
+        order = thumb + ([fingers[0], fingers[-1]] if len(fingers) > 1 else fingers) + fingers[1:-1]
+        return sorted(order[:len(lanes)])
+
     def group_lane(side):
         grp = {"L": L, "C": C, "R": R}[side] or (L + C + R)
         lane = grp[gptr[side] % len(grp)]
@@ -720,6 +734,8 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
         # single event / chord / long note
         if ev["size"] > 1:
             lanes = chord_shape(K, ev["size"], rng, ev["kind"])
+            if K >= 6:
+                lanes = free_hand_chord(lanes, ev["t"])
             place(lanes, ev)
         else:
             lanes = place([role_lane(ev)], ev)
@@ -947,6 +963,24 @@ def _ergo(notes: list, K: int, difficulty: str) -> list:
                 best = min(range(K), key=lambda l: (cost(l) + moved(l), abs(l - o)))
                 if cost(best) + moved(best) < base:
                     n["l"] = best
+        if len(grp) > 1 and all(x["e"] is None and x.get("f") == "chord" for x in grp):
+            def ccost(ls):
+                c = 0.0
+                for l in ls:
+                    if free_at[l] > t - jack_t + 1e-6 or any(h[1] == l for h in held):
+                        c += ERGO_W["jack"]
+                    if hand[l] != "C" and any(hand[h[1]] == hand[l] and h[1] != l for h in held):
+                        c += ERGO_W["hold"]
+                if last_t is not None and t - last_t < ERGO_FAST:
+                    for hd in ("L", "R"):
+                        if sum(1 for l in ls if hand[l] == hd) >= 2 and any(hand[q] == hd for q in last_lanes):
+                            c += ERGO_W["chord_hand"]
+                return c
+            mine = [x["l"] for x in grp]
+            flip = [K - 1 - l for l in mine]
+            if ccost(flip) + 0.5 < ccost(mine):
+                for x, l in zip(grp, flip):
+                    x["l"] = l
         lanes = [x["l"] for x in grp]
         for x in grp:
             if x["e"] is not None:

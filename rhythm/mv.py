@@ -2,6 +2,8 @@
 ads). One file per YouTube video, shared by every library that has the song:
 
     <data>/mv/<id>.mp4    the video, no sound, up to 720p, ready to stream (moov first)
+    <data>/mv/<id>.low.mp4  the same at 360p, a keyframe every 2 s: what plays blurred (a fraction of the
+                          data, so a phone or a far connection keeps up, and quick to jump in)
     <data>/mv/<id>.json   {"kind": "video" | "cover" | "error", ...}
 
 "cover": the upload is a still picture (an album cover, an art track): the game shows the song's cover
@@ -26,6 +28,38 @@ SAMPLE_EVERY, SAMPLE_W, SAMPLE_H = 4.0, 32, 18
 MOVE_DIFF, MIN_MOVING = 6.0, 0.25
 FORMAT = ("bv*[height<=720][fps<=30][vcodec^=avc1][ext=mp4]/bv*[height<=720][vcodec^=avc1]"
           "/bv*[height<=720][ext=mp4]/bv*[height<=720]")
+
+
+LOW_H = 360
+LOW_CRF = 32
+LOW_MAX = "450k"   # at most ~3.4 MB a minute, whatever moves on screen
+
+
+def low_path(root: Path, vid: str) -> Path:
+    return root / f"{vid}.low.mp4"
+
+
+def make_low(root: Path, vid: str, log=print) -> bool:
+    """the light copy of a video (once); runs below normal priority, so a song being made comes first"""
+    src, out = root / f"{vid}.mp4", low_path(root, vid)
+    if out.exists():
+        return True
+    if not src.exists():
+        return False
+    tmp = root / f"{vid}.low.part.mp4"
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    r = subprocess.run([fetch.FFMPEG, "-v", "error", "-y", "-i", str(src), "-an", "-vf", f"scale=-2:{LOW_H}",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", str(LOW_CRF), "-maxrate", LOW_MAX, "-bufsize", LOW_MAX,
+                        "-g", "48",
+                        "-pix_fmt", "yuv420p", "-movflags", "+faststart", "-threads", "2", str(tmp)],
+                       capture_output=True, timeout=3600, creationflags=flags)
+    if r.returncode != 0 or not tmp.exists():
+        tmp.unlink(missing_ok=True)
+        log(f"[mv] {vid}: light copy failed: {r.stderr.decode(errors='replace')[-200:]}")
+        return False
+    tmp.replace(out)
+    log(f"[mv] {vid}: light copy {out.stat().st_size / 1e6:.1f} MB (from {src.stat().st_size / 1e6:.1f} MB)")
+    return True
 
 
 def info(root: Path, vid: str) -> dict:
