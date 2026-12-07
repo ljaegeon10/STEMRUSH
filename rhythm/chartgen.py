@@ -166,6 +166,8 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
 def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds: bool, dens: float) -> dict:
     P0 = DIFFS[difficulty]
     P = dict(P0)
+    if K <= 4:   # two hands, four keys: at most two notes at once
+        P["chord"] = min(P["chord"], 2)
     LNP = LN[difficulty]
     if dens != 1.0:   # a denser or sparser version of the tier, to land it in its band
         P["npb"] *= dens
@@ -749,6 +751,7 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
     out_notes = _tidy(out_notes, beats, P["chord"])
     out_notes = _ergo(out_notes, K, difficulty)
     out_notes = _free_hold_hand(out_notes, K, difficulty)
+    out_notes = _cap_chords(out_notes, K, P["chord"])
     for nt in out_notes:
         nt.pop("f", None)
 
@@ -997,6 +1000,32 @@ def _ergo(notes: list, K: int, difficulty: str) -> list:
         last_t, last_lanes = t, lanes
     notes.sort(key=lambda n: (n["t"], n["l"]))
     return notes
+
+
+def _cap_chords(notes: list, K: int, cap: int) -> list:
+    """No more notes at one time than the tier's chord size (4K: two). Long notes stay first, then one
+    note per hand."""
+    from rhythm.patterns import hand_of
+    at: dict = {}
+    for n in notes:
+        at.setdefault(n["t"], []).append(n)
+    out = []
+    for t in sorted(at):
+        grp = at[t]
+        if len(grp) > cap:
+            grp = sorted(grp, key=lambda n: n["e"] is None)
+            keep, hands_used = [], set()
+            for n in grp:   # long notes, then a note for each hand not yet used
+                if n["e"] is not None or hand_of(K, n["l"]) not in hands_used:
+                    keep.append(n)
+                    hands_used.add(hand_of(K, n["l"]))
+            for n in grp:
+                if n not in keep:
+                    keep.append(n)
+            grp = keep[:cap]
+        out.extend(grp)
+    out.sort(key=lambda n: (n["t"], n["l"]))
+    return out
 
 
 def _free_hold_hand(notes: list, K: int, difficulty: str) -> list:
