@@ -560,7 +560,8 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
             elif ev["kind"] == "impact" and (n > 0 or src not in MELODIC_SRC):
                 src = "c"  # the extra lanes of a crash chord; a sung / played note keeps its colour
             out_notes.append({"t": round(t, 4), "l": lane,
-                              "e": None if ev["end"] is None else round(ev["end"], 4), "k": src})
+                              "e": None if ev["end"] is None else round(ev["end"], 4), "k": src,
+                              "f": ev.get("fam") or ("chord" if len(used) > 1 else None)})
         if used:
             last_lane = used[-1]
         return used
@@ -599,7 +600,7 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
                 return
         callouts.append({"t": round(t, 3), "id": fam, "ko": ko, "en": en + arrow})
 
-    def pick_family(run):
+    def pick_family(run, one_hand=False):
         n = len(run)
         srcs = [e["src"] for e in run]
         ps = [e["pn"] for e in run if e["pn"] is not None]
@@ -632,6 +633,8 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
             w["melody"] = 4.0 + 3.0 * mel_share  # the notes follow the tune itself
         if prev_family in w and prev_family != "melody":
             w[prev_family] *= 0.3
+        if one_hand:   # the other hand holds a long note: what one hand plays easily, rolls and trills
+            w = {"roll": 2.0 + (1.0 if direction else 0.0), "trill": 1.5 + (1.5 if hats >= 0.6 else 0.0)}
         fams = list(w)
         fam = rng.choices(fams, weights=[w[f] for f in fams])[0]
         return fam, direction, srcs
@@ -672,6 +675,15 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
         if len(run) >= P["run_min"]:
             t0, t1 = run[0]["t"], run[-1]["t"]
             blocked = [l for l in range(K) if ln_until[l] > t0]
+            one_hand = False
+            if K >= 6 and blocked and min(ln_until[l] for l in blocked) >= t1:
+                # 6K / 7K: a hand holding a long note through the whole run plays nothing else in it;
+                # the run goes to the other fingers
+                busy = {hand_of(K, l) for l in blocked} - {"C"}
+                rest = [l for l in range(K) if hand_of(K, l) not in busy]
+                if len(rest) >= 3:
+                    blocked = [l for l in range(K) if l not in rest]
+                    one_hand = True
             virt = [l for l in range(K) if l not in blocked] or list(range(K))
             Kv = len(virt)
             sig = (tuple(e["slot"] - run[0]["slot"] for e in run), (sbeat[run[0]["slot"]] - phase) % 4,
@@ -682,7 +694,7 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
                 if memo_uses[sig] % 2 == 0 and fam not in ("cross",):
                     seqv = mirror(seqv, Kv)
             else:
-                fam, direction, srcs = pick_family(run)
+                fam, direction, srcs = pick_family(run, one_hand)
                 prev_v = virt.index(last_lane) if last_lane in virt else None
                 ctx = Ctx(K=Kv, n=len(run), rng=rng, direction=direction, prev=prev_v,
                           srcs=srcs, allow_adjacent=P["adj"], pitches=[e["pn"] for e in run])
@@ -700,6 +712,7 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
             fam_count[fam] = fam_count.get(fam, 0) + 1
             prev_family = fam
             for e, lv in zip(run, seqv):
+                e["fam"] = fam
                 place([virt[x % Kv] for x in lv], e)
             i += len(run)
             continue
@@ -719,6 +732,10 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
 
     # no flams: notes a hair apart in different lanes read as a broken staircase
     out_notes = _tidy(out_notes, beats, P["chord"])
+    if K >= 6:
+        out_notes = _ergo(out_notes, K, difficulty)
+    for nt in out_notes:
+        nt.pop("f", None)
 
     # chord streams callout
     from collections import Counter
@@ -822,6 +839,131 @@ def _soeasy(an: dict, K: int, seed: str, vocals: bool, holds: bool) -> dict:
                 sources={"vocals": 0, "melody": 0, "bass": sum(1 for n in notes if n["k"] == "b"),
                          "drums": sum(1 for n in notes if n["k"] in ("k", "s", "h", "c"))})
     return dict(base, meta=meta, notes=notes, callouts=[])
+
+
+# ---------------------------------------------------------------- hands (6K / 7K)
+# Played on a keyboard, one finger per lane (SDF JKL, 7K with the thumb on the middle lane). The loose
+# notes (single notes and the melody) move to a lane the fingers take easily; the shaped patterns
+# (stairs, trills, rolls, jacks...), chords and long notes stay as they are.
+ERGO_FREE = (None, "melody", "cross")
+ERGO_FAST = 0.2                                                         # s: notes this close are played in one motion
+ERGO_JACK = {"easy": 0.45, "normal": 0.32, "hard": 0.22, "extreme": 0.16}  # the same finger again sooner: too fast
+ERGO_W = dict(jack=10.0, hold=4.0, same_hand=1.2, twist=3.0, run=3.0, chord_hand=2.0, thumb=1.5)
+
+
+def _ergo(notes: list, K: int, difficulty: str) -> list:
+    """Move each loose single note to the lane that is easiest after what came before it:
+    - not the finger that just played (a jack faster than the tier allows), nor one about to;
+    - not the other fingers of a hand holding a long note;
+    - fast notes alternate hands: no hand plays more than three fast notes alone, and inside a hand
+      the fingers roll one way (S D F) rather than turning back (S F D);
+    - the 7K thumb (middle lane) does not take two fast notes in a row.
+    A note keeps its lane when that is fine; otherwise it goes to the cheapest lane, the same finger of
+    the other hand first, so the shape of the line stays."""
+    from rhythm.patterns import hand_of
+    hand = [hand_of(K, l) for l in range(K)]
+    half = K // 2
+    mid = half if K % 2 else None
+    jack_t = ERGO_JACK.get(difficulty, 0.2)
+    notes = sorted(notes, key=lambda n: (n["t"], n["l"]))
+    times = sorted({n["t"] for n in notes})
+    at: dict = {}
+    for n in notes:
+        at.setdefault(n["t"], []).append(n)
+    # the fixed notes ahead, per lane, to keep a moved note from making a jack with them
+    fixed_next: dict = {}
+    for n in notes:
+        if not (len(at[n["t"]]) == 1 and n["e"] is None and n.get("f") in ERGO_FREE):
+            fixed_next.setdefault(n["l"], []).append(n["t"])
+    free_at = [-1e9] * K       # when each finger is free again (after a tap, or a long note's end)
+    held: list = []            # (end, lane) of long notes being held
+    prev: list = []            # recent single taps [(t, lane)] of the current fast stretch
+    last_t, last_lanes = None, []
+
+    def mirror(o):
+        if mid is not None and o == mid:
+            return None
+        return o + half + (1 if mid is not None else 0) if o < half else o - half - (1 if mid is not None else 0)
+
+    for t in times:
+        grp = at[t]
+        held = [h for h in held if h[0] > t + 1e-6]
+        n = grp[0]
+        movable = len(grp) == 1 and n["e"] is None and n.get("f") in ERGO_FREE
+        if movable:
+            fast = [(pt, pl) for pt, pl in prev if t - pt < ERGO_FAST * 3]
+            close = last_t is not None and t - last_t < ERGO_FAST
+            k = times.index(t) + 1
+            nxt = [x["l"] for x in at[times[k]]] if k < len(times) and times[k] - t < ERGO_FAST and len(at[times[k]]) > 1 else []
+
+            def cost(l):
+                c = 0.0
+                if free_at[l] > t - jack_t + 1e-6 or any(h[1] == l for h in held):
+                    c += ERGO_W["jack"]
+                ahead = fixed_next.get(l, [])
+                if any(t < x < t + jack_t for x in ahead):
+                    c += ERGO_W["jack"]
+                if hand[l] != "C" and any(hand[h[1]] == hand[l] and h[1] != l for h in held):
+                    c += ERGO_W["hold"]
+                if nxt and hand[l] != "C" and sum(1 for q in nxt if hand[q] == hand[l]) >= 2:
+                    c += ERGO_W["chord_hand"]
+                if close:
+                    if len(last_lanes) == 1:
+                        pl = last_lanes[0]
+                        if hand[pl] == hand[l]:
+                            c += ERGO_W["same_hand"] if hand[l] != "C" else ERGO_W["thumb"]
+                            # the stretch this hand has played alone, ending with the last note
+                            run = []
+                            for pt, q in reversed(fast):
+                                if hand[q] != hand[l]:
+                                    break
+                                run.append(q)
+                            run.reverse()
+                            if len(run) >= 3:
+                                c += ERGO_W["run"]
+                            if len(run) >= 2:
+                                a, b = run[-2], run[-1]
+                                if (b - a) * (l - b) < 0 and a != l:
+                                    c += ERGO_W["twist"]
+                    elif sum(1 for q in last_lanes if hand[q] == hand[l]) >= 2 and hand[l] != "C":
+                        c += ERGO_W["chord_hand"]
+                return c
+
+            o = n["l"]
+            base = cost(o)
+            if base >= 1.0:
+                m = mirror(o)
+
+                def moved(l):
+                    if l == o:
+                        return 0.0
+                    if l == m:
+                        return 0.5
+                    if hand[l] == hand[o]:
+                        return 0.6 * abs(l - o)
+                    return 1.0 + 0.3 * abs((l - (half + (1 if mid is not None else 0)) if l >= half else l)
+                                           - (o - (half + (1 if mid is not None else 0)) if o >= half else o))
+
+                best = min(range(K), key=lambda l: (cost(l) + moved(l), abs(l - o)))
+                if cost(best) + moved(best) < base:
+                    n["l"] = best
+        lanes = [x["l"] for x in grp]
+        for x in grp:
+            if x["e"] is not None:
+                free_at[x["l"]] = x["e"]
+                held.append((x["e"], x["l"]))
+            else:
+                free_at[x["l"]] = t
+        if len(grp) == 1 and grp[0]["e"] is None:
+            if last_t is not None and t - last_t < ERGO_FAST:
+                prev.append((t, grp[0]["l"]))
+            else:
+                prev = [(t, grp[0]["l"])]
+        else:
+            prev = []
+        last_t, last_lanes = t, lanes
+    notes.sort(key=lambda n: (n["t"], n["l"]))
+    return notes
 
 
 def _tidy(notes: list, beats, cap: int) -> list:
