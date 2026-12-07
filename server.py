@@ -1355,9 +1355,16 @@ PUBLIC_FILE = DATA_ROOT / "public.json"
 PUBLIC = {"on": False, "port": int(os.environ.get("STEMRUSH_PUBLIC_PORT", "8775")), "listening": False}
 
 
+# The tunnel (Tailscale Funnel) keeps connections to us open and reuses them for up to 90 s. uvicorn
+# closes an idle one after 5 s by default: a request the tunnel sends down it at that moment is lost,
+# and the page (another site) sees an error without CORS headers, "서버 연결 끊김". So outlast the tunnel.
+KEEP_ALIVE = 120
+
+
 def listen(gate, port: int) -> bool:
     """another local port into the same game API, behind a gate"""
-    server = uvicorn.Server(uvicorn.Config(gate, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
+    server = uvicorn.Server(uvicorn.Config(gate, host="127.0.0.1", port=port, log_level="warning", lifespan="off",
+                                           timeout_keep_alive=KEEP_ALIVE))
     threading.Thread(target=server.run, daemon=True).start()
     for _ in range(50):
         if server.started:
@@ -2323,7 +2330,7 @@ def main():
             threading.Timer(1.5, lambda: set_public(True)).start()
     except Exception:  # noqa: BLE001
         pass
-    uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning")
+    uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning", timeout_keep_alive=KEEP_ALIVE)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import io
 import json
 import re
 import shutil
+import threading
 import zipfile
 from pathlib import Path, PurePosixPath
 
@@ -155,11 +156,15 @@ def copy_skin(src_root: Path, dst_root: Path, sid: str) -> None:
     if not (src / "meta.json").exists():
         raise SkinError("스킨이 없어요.")
     dst_root.mkdir(parents=True, exist_ok=True)
-    tmp = dst_root / f".{sid}.tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(src, tmp)
-    shutil.rmtree(dst, ignore_errors=True)
-    tmp.rename(dst)
+    with _copy_lock:   # the same skin shared twice at once (a double tap) used to collide on the temp folder
+        tmp = dst_root / f".{sid}.tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        shutil.copytree(src, tmp)
+        shutil.rmtree(dst, ignore_errors=True)
+        tmp.rename(dst)
+
+
+_copy_lock = threading.Lock()
 
 
 def skin_dir(root: Path, sid: str) -> Path:
