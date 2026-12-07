@@ -1850,8 +1850,8 @@ class Game {
     addEventListener('resize', () => this.resize());
     addEventListener('keydown', (e) => this.onKeyDown(e));
     addEventListener('keyup', (e) => this.onKeyUp(e));
-    addEventListener('blur', () => { if (this.running && !this.paused && !this.finished) this.pause(); });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && this.running && !this.paused && !this.finished) this.pause(); });
+    addEventListener('blur', () => { if (this.running && (!this.paused || this.cd) && !this.finished) this.pause(); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && this.running && (!this.paused || this.cd) && !this.finished) this.pause(); });
     // touch / pen / mouse: every lane is a touch pad over its whole height
     this.ptrLane = new Map();
     this.ptrPos = new Map();   // pointer -> where it last was, to tell a real finger from a lost one
@@ -1866,7 +1866,7 @@ class Game {
       addEventListener(ev, (e) => { if (!e.touches.length) this.ptrAllUp(e.timeStamp); else this.ptrHeal(e.touches, e.timeStamp); }, true);
     }
     this.cv.addEventListener('contextmenu', (e) => e.preventDefault());
-    $('#btn-pause').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.running && !this.finished) (this.paused ? this.resume() : this.pause()); });
+    $('#btn-pause').addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (this.running && !this.finished) (this.paused && !this.cd ? this.resume() : this.pause()); });
     $$('#pause-overlay [data-act]').forEach((b) => b.addEventListener('click', () => this.action(b.dataset.act)));
     $('#yt-tap').addEventListener('click', () => { Tube.play(); $('#yt-tap').classList.add('hidden'); });
     Tube.onError = (why) => {
@@ -2129,7 +2129,7 @@ class Game {
       return;
     }
     if (!this.running) return;
-    if (e.code === 'Escape') { e.preventDefault(); this.paused ? this.resume() : this.pause(); return; }
+    if (e.code === 'Escape') { e.preventDefault(); this.paused && !this.cd ? this.resume() : this.pause(); return; }
     if (e.code === 'F3' || e.code === 'F4') { e.preventDefault(); S.speed = clamp(+(S.speed + (e.code === 'F4' ? 0.1 : -0.1)).toFixed(1), 1, 10); saveSettings(); this.tuneInfo(); return; }
     if (e.code === 'F7' || e.code === 'F8') {  // F7/F8 키 딜레이, Shift 화면 싱크, Ctrl 유튜브 싱크
       e.preventDefault();
@@ -2286,7 +2286,9 @@ class Game {
 
   /* ---------------- pause / flow */
   pause() {
-    if (!this.running || this.paused) return;
+    if (!this.running) return;
+    if (this.cd) { this.cdStop(); $('#pause-overlay').classList.remove('hidden'); return; }   // during the countdown
+    if (this.paused) return;
     this.paused = true;
     AudioSys.ctx.suspend();
     if (this.yt) {
@@ -2302,9 +2304,28 @@ class Game {
     this.tuneInfo();
     $('#pause-overlay').classList.remove('hidden');
   }
+  // 계속하기: 5, 4, 3, 2, 1 over the frozen field, then the song moves again
   resume() {
-    if (!this.paused) return;
+    if (!this.paused || this.cd) return;
     $('#pause-overlay').classList.add('hidden');
+    const el = $('#countdown'), num = $('b', el);
+    let n = 5;
+    const tick = () => {
+      if (n === 0) { this.cdStop(); this.resumeNow(); return; }
+      num.textContent = n--;
+      num.style.animation = 'none'; void num.offsetWidth; num.style.animation = '';   // the pop again
+      this.cd = setTimeout(tick, 1000);
+    };
+    el.classList.remove('hidden');
+    tick();
+  }
+  cdStop() {
+    clearTimeout(this.cd);
+    this.cd = 0;
+    $('#countdown').classList.add('hidden');
+  }
+  resumeNow() {
+    if (!this.paused) return;
     for (let l = 0; l < this.keys; l++) {
       const n = this.holding[l];
       if (n) { this.holding[l] = null; n.state = 2; this.judge(MISS, 0, n, l, true); }
@@ -2331,7 +2352,7 @@ class Game {
   action(a) {
     if (a === 'settings') { $('#btn-settings').click(); return; }
     if (a === 'resume') this.resume();
-    if (a === 'restart') { $('#pause-overlay').classList.add('hidden'); AudioSys.ctx.resume(); this.start(); }
+    if (a === 'restart') { this.cdStop(); $('#pause-overlay').classList.add('hidden'); AudioSys.ctx.resume(); this.start(); }
     if (a === 'quit') { this.quit(); }
   }
   // settings changed on the pause screen: the look and sound now; chart, vocals, skin and video next song
@@ -2343,6 +2364,7 @@ class Game {
     this.tuneInfo();
   }
   quit() {
+    this.cdStop();
     this.running = false;
     this.stopSource();
     Tube.show(false);

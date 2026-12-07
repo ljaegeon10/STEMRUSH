@@ -348,6 +348,14 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 #loading-overlay.tap #loading-text { font-size: var(--fs-lg); font-weight: 700; color: var(--label); }
 .overlay { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(0, 0, 0, .3); -webkit-backdrop-filter: blur(22px) saturate(160%); backdrop-filter: blur(22px) saturate(160%); z-index: 5; gap: 18px; color: var(--label-2); }
 .spinner { width: 40px; height: 40px; border-radius: 50%; border: 3px solid var(--fill-3); border-top-color: #fff; animation: spin .8s linear infinite; }
+/* the count back into a paused song */
+.countdown { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  background: rgba(0, 0, 0, .28); pointer-events: none; }
+.countdown b { font-size: clamp(84px, 22vh, 180px); font-weight: 900; line-height: 1; color: #fff; font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 18px rgba(255, 255, 255, .35); animation: cd-pop 1s ease-out both; }
+.countdown span { font-size: var(--fs-sm); color: var(--label-2); }
+@keyframes cd-pop { 0% { transform: scale(1.35); opacity: 0; } 18% { transform: scale(1); opacity: 1; } 80% { opacity: 1; } 100% { transform: scale(.92); opacity: .25; } }
+@media (hover: none) { .countdown span { display: none; } }
 .pause-box { display: flex; flex-direction: column; gap: 8px; min-width: 320px; padding: 26px 22px 20px; border-radius: var(--r-xl); color: var(--label); }
 .pause-box h2 { margin: 0 0 10px; text-align: center; font-size: var(--fs-xl); font-weight: 800; }
 .pause-box > button { justify-content: space-between; padding: 13px 20px; font-weight: 600; }
