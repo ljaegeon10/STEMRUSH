@@ -584,7 +584,31 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .mac-cmd { display: inline-block; margin: 8px 6px 8px 0; padding: 7px 11px; border-radius: var(--r-sm); background: rgba(0, 0, 0, .35); box-shadow: inset 0 0 0 1px var(--stroke); font: 13px/1.4 ui-monospace, Menlo, Consolas, monospace; color: var(--label); user-select: all; word-break: break-all; text-align: left; }
 
 /* sign in, accounts */
-.login-box { max-width: 420px; }
+/* start: the title over the six stems, then the sign-in */
+.start { position: fixed; inset: 0; z-index: 25; display: flex; align-items: center; padding: clamp(24px, 7vw, 112px);
+  background: #121216; transition: opacity .5s ease, visibility .5s; }
+.start.gone { opacity: 0; visibility: hidden; pointer-events: none; }
+#start-stems { position: absolute; inset: 0; width: 100%; height: 100%; }
+.start-main { position: relative; width: min(560px, 100%); }
+.start-mark { margin: 0; font-size: clamp(54px, 10vw, 120px); font-weight: 900; line-height: .86; letter-spacing: -.055em; }
+.start-lead { margin: 18px 0 32px; color: var(--label); font-size: clamp(19px, 2.2vw, var(--fs-2xl)); font-weight: 700; letter-spacing: -.02em; }
+.start-panel { max-width: 400px; padding: 18px; border-radius: var(--r-lg); }
+.start [data-for] { display: none; }
+.start[data-state="wait"] [data-for="wait"], .start[data-state="go"] [data-for="go"] { display: block; }
+.start[data-state="login"] [data-for="login"] { display: flex; }
+.start-wait { margin: 4px 2px; color: var(--label-2); }
+.start-go { width: 100%; justify-content: center; padding: 15px; font-size: var(--fs-lg); font-weight: 800; }
+.start-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.start-acts button { justify-content: center; padding: 12px; font-weight: 700; }
+.start-hint { margin: 10px 2px 0; color: var(--label-3); font-size: var(--fs-sm); line-height: 1.45; }
+.start-hint b { color: var(--label); }
+.start-hint a { color: rgb(var(--tint-rgb)); font-weight: 700; }
+.start .login-form { margin-top: 0; }
+@media (max-width: 640px) {
+  .start { align-items: flex-end; padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); }
+  .start-lead { margin-bottom: 20px; }
+  .start-panel { max-width: none; }
+}
 .login-form { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
 .login-form input { padding: 11px 14px; border-radius: var(--r-sm); border: 0; font: inherit; color: var(--label); background: var(--stroke); box-shadow: inset 0 0 0 1px var(--fill-2); }
 .login-err { min-height: 1.2em; margin: 0; color: #ff8a80; font-size: var(--fs-sm); }

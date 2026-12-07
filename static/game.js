@@ -302,13 +302,13 @@ const Auth = {
     return this.ask();
   },
   ask() {
-    $('#login').classList.remove('hidden');
+    Start.set('login');
     $('#login-err').textContent = '';
-    setTimeout(() => (this.name ? $('#login-pw') : $('#login-name')).focus(), 50);
     if (this.name) $('#login-name').value = this.name;
     return new Promise((res) => this.waiters.push(res));
   },
   async send(kind) {
+    AudioSys.unlock();   // the tap that signs in also lets sound play (a new account goes straight to calibration)
     const name = $('#login-name').value.trim(), password = $('#login-pw').value;
     const err = $('#login-err'), btns = $$('#login button');
     if (!name || !password) { err.textContent = '이름과 비밀번호를 입력하세요'; return; }
@@ -319,9 +319,12 @@ const Auth = {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.detail || '로그인 실패');
       this.set(j.token, j.name);
-      $('#login').classList.add('hidden');
+      Start.hide();
       $('#login-pw').value = '';
-      toast(kind === 'signup' ? `가입 완료: ${j.name}` : `${j.name} 로그인`);
+      if (kind === 'signup') {   // a new player: sync first, then songs
+        toast(`가입 완료: ${j.name}. 싱크 보정부터 합니다`, 3500);
+        Calib.open('audio');
+      } else toast(`${j.name} 로그인`);
       this.waiters.splice(0).forEach((f) => f(true));
     } catch (e) {
       err.textContent = e.message;
@@ -4324,12 +4327,103 @@ const LiquidGlass = {
   },
 };
 
+/* ------------------------------------------------------------------ start screen
+   The title over the six stems a song is split into (each line in its notes' colour), then: 시작, or
+   signing in on a server computer. Its tap also lets the page play sound. */
+const Start = {
+  raf: 0, t0: 0,
+  STEMS: [['v', '보컬'], ['g', '기타'], ['p', '피아노'], ['o', '신스'], ['b', '베이스'], ['k', '드럼']],
+  get shown() { return !$('#start').classList.contains('gone'); },
+  set(state, who) {
+    const el = $('#start');
+    el.dataset.state = state;
+    el.classList.remove('gone');
+    $('#start-who').innerHTML = who ? `<b>${esc(who)}</b> 계정으로 시작합니다. <a href="#" id="start-switch">다른 계정으로 로그인</a>` : '';
+    if (state === 'login') setTimeout(() => (Auth.name ? $('#login-pw') : $('#login-name')).focus(), 50);
+    if (state === 'go') setTimeout(() => $('#start-go').focus(), 50);
+    this.run();
+  },
+  hide() {
+    $('#start').classList.add('gone');
+    cancelAnimationFrame(this.raf);
+    this.raf = 0;
+  },
+  go() { AudioSys.unlock(); this.hide(); },
+  run() {
+    if (this.raf) return;
+    if (!this.t0) this.t0 = performance.now();
+    const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const step = (now) => {
+      this.draw((now - this.t0) / 1000, still);
+      this.raf = still || !this.shown ? 0 : requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
+  },
+  // one line per stem, drawn in once from the left, then drifting slowly; each moves the way its part does
+  draw(t, still) {
+    const cv = $('#start-stems'), dpr = Math.min(2, devicePixelRatio || 1);
+    const W = cv.clientWidth, H = cv.clientHeight;
+    if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+    const g = cv.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const n = this.STEMS.length, top = H * 0.12, gap = (H * 0.8) / (n - 1);
+    const reveal = still ? 1 : clamp((t - 0.15) / 1.4, 0, 1), ph = still ? 0 : t * 0.9;
+    const xEnd = W * (1 - Math.pow(1 - reveal, 3));
+    g.font = `600 12px ${FF}`;
+    g.textAlign = 'right';
+    this.STEMS.forEach(([k, name], i) => {
+      const y0 = top + gap * i, col = SRC[k].mid, a = Math.min(gap * 0.34, 34);
+      g.beginPath();
+      for (let x = 0; x <= xEnd; x += 3) {
+        const u = x / W;
+        let y;
+        if (k === 'k') {   // drums: a hit every beat, ringing out
+          const b = (u * 16 + ph * 0.5) % 1;
+          y = -Math.exp(-b * 9) * Math.sin(b * 70) * a;
+        } else if (k === 'b') {   // bass: slow and deep
+          y = Math.sin(u * 9 + ph * 0.6) * a * 0.8;
+        } else if (k === 'p') {   // piano: struck notes fading
+          const b = (u * 7 + ph * 0.2) % 1;
+          y = Math.exp(-b * 4) * Math.sin(u * 90) * a * 0.7;
+        } else {   // voice, guitar, synth: phrases that swell and rest
+          const f = { v: 34, g: 58, o: 22 }[k], env = Math.max(0, Math.sin(u * { v: 5, g: 8, o: 3.5 }[k] + ph * 0.3 + i));
+          y = Math.sin(u * f + ph * (k === 'o' ? 0.4 : 1.1)) * env * a;
+        }
+        if (x === 0) g.moveTo(x, y0 + y); else g.lineTo(x, y0 + y);
+      }
+      g.strokeStyle = col;
+      g.globalAlpha = 0.5;
+      g.lineWidth = 1.6;
+      g.stroke();
+      g.globalAlpha = 0.55 * reveal;
+      g.fillStyle = col;
+      g.fillText(name, W - 16, y0 - a - 6);
+    });
+    g.globalAlpha = 1;
+  },
+};
+$('#start-go').addEventListener('click', () => Start.go());
+document.addEventListener('click', (e) => {
+  if (e.target.id !== 'start-switch') return;
+  e.preventDefault();
+  Auth.set('', Auth.name);   // keeps the name typed in; the next request asks again
+  Auth.ask().then(() => loadLibrary());
+});
+addEventListener('keydown', (e) => {
+  if (Start.shown && $('#start').dataset.state === 'go' && (e.key === 'Enter' || e.key === ' ') && e.target.tagName !== 'BUTTON') {
+    e.preventDefault(); Start.go();
+  }
+});
+
 /* ------------------------------------------------------------------ boot */
 LiquidGlass.init();
+Start.set('wait');
 findPc().catch(() => false).then(async (ok) => {
   PC_OK = !!ok;
   loadEngine();
   if (ON_SERVER && PC_OK) { await Auth.ready(); Local.offer(); }
+  if (Start.shown) Start.set('go', ON_SERVER ? Auth.name : '');
   loadLibrary();
   // just switched to 이 컴퓨터 and its program is not there yet: the settings, at the installer
   if (sessionStorage.getItem('stemrush.install')) {
