@@ -1114,7 +1114,10 @@ function bindSeg(id, key) {
   const box = $(id);
   if (!box) return;   // a page from before this setting (cached): the rest still runs
   const upd = () => $$('button', box).forEach((b) => b.classList.toggle('on', +b.dataset.v === S[key]));
-  $$('button', box).forEach((b) => b.addEventListener('click', () => { S[key] = +b.dataset.v; saveSettings(); upd(); }));
+  $$('button', box).forEach((b) => b.addEventListener('click', () => {
+    S[key] = +b.dataset.v; saveSettings(); upd();
+    $('#skin-preview').dispatchEvent(new Event('skin'));   // the skin preview shows the new setting
+  }));
   upd();
 }
 bindRange('#set-speed', 'speed', (x) => x.toFixed(1));
@@ -1168,6 +1171,7 @@ const SkinUI = {
     this.info();
   },
   info() {
+    $('#skin-preview').dispatchEvent(new Event('skin'));
     const m = Skins.list.find((x) => x.id === S.skin), box = $('#skin-info');
     $('#skin-del').classList.toggle('hidden', !m || (m.shared && !m.mine));
     $('#skin-del').textContent = m && m.shared ? '공유에서 내리기' : '이 스킨 지우기';
@@ -2677,9 +2681,8 @@ class Game {
     this.edgeR = this.fieldX + this.fieldW + bw(sk.right);
   }
 
-  resize() {
+  resize(W = innerWidth, H = innerHeight) {   // a size of its own: the skin preview in the settings
     const dpr = Math.min(2, devicePixelRatio || 1);
-    const W = innerWidth, H = innerHeight;
     this.W = W; this.H = H; this.dpr = dpr;
     this.cv.width = Math.round(W * dpr);
     this.cv.height = Math.round(H * dpr);
@@ -2706,7 +2709,7 @@ class Game {
     this.fieldX = Math.round((W - this.fieldW) / 2);
     this.topH = this.compact ? 0 : Math.round(clamp(H * 0.082, 74, 100));
     this.ts = Math.min(this.laneW, 96, Math.round(H * 0.2));   // what text, notes and glows scale with
-    this.noteH = Math.max(12, Math.round(this.ts * 0.24));
+    this.noteH = Math.max(12, Math.round(this.ts * (S.tap ? 0.4 : 0.24)));   // tap mode: thick notes, easy to see on a phone
     this.edgeL = this.fieldX; this.edgeR = this.fieldX + this.fieldW;   // outer edges of the gear
     if (this.sk) { this.skinLayout(W, H, K); this.ts = Math.min(this.laneW, 96, Math.round(H * 0.2)); }
     // "now playing" panel right of the gear: disc next to the lanes, info under it
@@ -4327,6 +4330,103 @@ $('#calib-canvas').addEventListener('pointerdown', (e) => {
 });
 
 const game = new Game();
+
+/* the gear with the chosen skin, playing a short loop by itself in the settings: the real game's drawing
+   on a game of its own (no song, no sound), sized to the settings panel */
+const SkinPreview = {
+  box: $('#skin-preview'),
+  p: null, raf: 0, seen: false, last: 0, want: '', T: 4,
+  // two bars at 120 BPM: stairs, chords, a long note, a trill; three copies so the lane is full when it loops
+  chart(K) {
+    const L = (i) => ((i % K) + K) % K, n = [], T = this.T, srcs = 'kshbgpov';
+    const one = [[0.5, 0], [0.75, 1], [1, 2], [1.25, 3], [1.5, 0, 0, K - 1], [2, 1, 2.75], [2, K - 2], [2.25, K - 1], [2.5, K - 2],
+      [2.75, K - 1], [3, Math.floor(K / 2) - 1, 0, Math.ceil(K / 2)], [3.25, K - 1], [3.5, 0], [3.625, 1], [3.75, 2], [3.875, 3]];
+    for (let c = 0; c < 3; c++) {
+      one.forEach(([t, l, e, l2], i) => {
+        const k = srcs[i % srcs.length];
+        n.push({ t: t + c * T, l: L(l), e: e ? e + c * T : null, k });
+        if (l2 != null) n.push({ t: t + c * T, l: L(l2), e: null, k });
+      });
+    }
+    n.sort((a, b) => a.t - b.t || a.l - b.l);
+    const beats = Array.from({ length: 3 * T * 2 }, (_, i) => i * 0.5);
+    return { notes: n, beats, bars: beats.filter((_, i) => i % 4 === 0), callouts: [], meta: { judgements: n.length },
+      fx: { drums: [], bass: [], impacts: [], melody: [], leads: [] } };
+  },
+  async show() {
+    const id = S.skin, K = S.keys || 4;
+    this.want = id + '|' + K;
+    let sk = null;
+    if (id && !GEARS[id]) {
+      try { sk = await Skins.forKeys(id, K); } catch { sk = null; }
+    }
+    if (this.want !== id + '|' + K) return;   // picked another one meanwhile
+    const cv = this.box.querySelector('canvas');
+    const p = Object.create(Game.prototype);
+    Object.assign(p, { cv, g: cv.getContext('2d'), keyBox: this.box.querySelector('.gear-keys'), keyEls: [], keyOn: [],
+      bg: document.createElement('canvas'), thumb: null, ptrLane: new Map(), ptrPos: new Map(), keys: K, sk, gearV: id === '@v2' ? 2 : 1,
+      chart: this.chart(K), tint: DEFAULT_TINT, mvOn: false, yt: false, running: false, paused: false });
+    p.drawHud = () => {}; p.drawSpectrum = () => {};
+    p.build();
+    p.auto = true;
+    this.p = p;
+    this.size();
+    this.box.querySelector('small').textContent = `${K}K 미리보기${sk ? '' : id === '@v2' ? ' · 버전 2' : ''}`;
+    this.go();
+  },
+  size() {
+    const p = this.p;
+    if (!p) return;
+    const W = this.box.clientWidth || 360, H = Math.round(clamp(W * 0.56, 220, 340));
+    this.box.style.height = H + 'px';
+    p.resize(W, H);
+    p.cv.style.width = W + 'px'; p.cv.style.height = H + 'px';
+  },
+  go() { if (!this.raf && this.seen && this.p) { this.last = performance.now(); this.raf = requestAnimationFrame((x) => this.frame(x)); } },
+  frame(now) {
+    this.raf = 0;
+    const p = this.p;
+    if (!p || !this.seen) return;
+    const dt = Math.min(0.1, (now - this.last) / 1000), T = this.T;
+    this.last = now;
+    const t = T + ((now / 1000) % T);
+    if (p.now > t || t - p.now > 0.3) {   // looped (the notes come back), or first shown / back on screen
+      for (const n of p.notes) n.state = n.t < t ? 2 : 0;
+      p.holding.fill(null);
+    }
+    p.now = p.view = t;
+    for (let l = 0; l < p.keys; l++) {
+      for (const n of p.lanes[l]) {
+        if (n.t > t) break;
+        if (n.state === 0) {
+          p.beam[l] = 1;
+          p.hitFx(l, n, JUDGES[0], false);
+          if (n.end != null) { n.state = 1; p.holding[l] = n; } else n.state = 2;
+        }
+        if (n.state === 1 && t >= n.end) { n.state = 2; p.holding[l] = null; p.hitFx(l, n, JUDGES[0], true); }
+      }
+      if (!p.holding[l]) p.beam[l] = Math.max(0, p.beam[l] - dt * 7);
+      p.laneFlash[l] = Math.max(0, p.laneFlash[l] - dt * 4);
+    }
+    p.pulse = Math.max(0, p.pulse - dt * 5);
+    for (const q of p.particles) { q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += q.g * dt; q.vx *= 0.985; }
+    p.particles = p.particles.filter((q) => q.life > 0);
+    for (const r of p.rings) { r.life -= dt; r.r += r.vr * dt; }
+    p.rings = p.rings.filter((r) => r.life > 0);
+    for (const e of p.pillars) e.life -= dt;
+    p.pillars = p.pillars.filter((e) => e.life > 0);
+    for (const e of p.glows) e.life -= dt;
+    p.glows = p.glows.filter((e) => e.life > 0);
+    try { p.render(t); } catch (e) { console.warn('skin preview', e); return; }
+    this.raf = requestAnimationFrame((x) => this.frame(x));
+  },
+};
+SkinPreview.box.addEventListener('skin', () => SkinPreview.show());
+// draws only while it is on the screen
+// (shown again: rebuilt, the key count or tap mode may have changed meanwhile)
+new IntersectionObserver(([e]) => { SkinPreview.seen = e.isIntersecting; if (e.isIntersecting) SkinPreview.show(); })
+  .observe(SkinPreview.box);
+addEventListener('resize', () => SkinPreview.size());
 ['pointerdown', 'keydown'].forEach((ev) => addEventListener(ev, () => {
   if (MvFile.blocked && game.mvOn && game.bgv === MvFile && !game.paused) MvFile.play();
 }, { capture: true, passive: true }));
