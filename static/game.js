@@ -4332,7 +4332,7 @@ const LiquidGlass = {
    signing in on a server computer. Its tap also lets the page play sound. */
 const Start = {
   raf: 0, t0: 0,
-  STEMS: [['v', '보컬'], ['g', '기타'], ['p', '피아노'], ['o', '신스'], ['b', '베이스'], ['k', '드럼']],
+  STEMS: [['v', 'Vocals'], ['g', 'Guitar'], ['p', 'Piano'], ['o', 'Synth'], ['b', 'Bass'], ['k', 'Drums']],
   get shown() { return !$('#start').classList.contains('gone'); },
   set(state, who) {
     const el = $('#start');
@@ -4370,7 +4370,7 @@ const Start = {
     const n = this.STEMS.length, top = H * 0.12, gap = (H * 0.8) / (n - 1);
     const reveal = still ? 1 : clamp((t - 0.15) / 1.4, 0, 1), ph = still ? 0 : t * 0.9;
     const xEnd = W * (1 - Math.pow(1 - reveal, 3));
-    g.font = `600 12px ${FF}`;
+    g.font = `500 10px ${FF}`;
     g.textAlign = 'right';
     this.STEMS.forEach(([k, name], i) => {
       const y0 = top + gap * i, col = SRC[k].mid, a = Math.min(gap * 0.34, 34);
@@ -4398,7 +4398,7 @@ const Start = {
       g.stroke();
       g.globalAlpha = 0.55 * reveal;
       g.fillStyle = col;
-      g.fillText(name, W - 16, y0 - a - 6);
+      g.fillText(name, W - 16, y0 - a - 4);
     });
     g.globalAlpha = 1;
   },
