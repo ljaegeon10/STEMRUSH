@@ -60,7 +60,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, full: 1, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the music video behind the notes now comes from the server as a plain file (no YouTube player, which
@@ -1130,6 +1130,7 @@ bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
 bindSeg('#set-ytp', 'ytp');
 bindSeg('#set-full', 'full');
+bindSeg('#set-persp', 'persp');
 /* YouTube sign-in: the video player uses whatever YouTube account this browser is signed in to, so a
    Premium account plays without ads. The PC program keeps its own cookies: it opens the sign-in in a
    window of its own, a browser in a new tab. */
@@ -2717,8 +2718,62 @@ class Game {
       this.discR = this.panel ? Math.round(clamp(Math.min(this.panel.w * 0.36, H * 0.135), 46, 118)) : 20;
     }
     this.disc = null;
+    this.layoutPersp(W, H);
     this.drawBackground();
     this.layoutKeys();
+  }
+
+  /* Tap mode (S.persp): the lanes lean back into the screen, narrowing toward the top, so a short phone
+     screen still shows a long stretch of lane. The field is drawn flat on a taller canvas (Hv long, as long
+     as the computer's lanes read) and laid onto the screen row by row in perspective: full width and full
+     size at the judgement line (where the thumbs are, so the touch lanes stay where they were), SMIN of the
+     width at the far end. Notes take as long to come down as in keyboard mode. */
+  layoutPersp(W, H) {
+    this.persp = null;
+    if (!(S.tap && S.persp && this.compact && !this.sk)) return;
+    const SMIN = 0.3, jy = this.judgeY, yTop = Math.round(Math.max(10, H * 0.035));
+    const D = (jy - yTop) / (1 - SMIN);          // eye distance: rows near the line keep their size
+    const Hv = Math.round((jy - yTop) / SMIN);   // the flat field's length above the line
+    const r = Math.min(this.dpr, 1.5), h = Hv + (H - jy);
+    const P = this.persp = { yTop, D, Hv, r, h, cx: this.fieldX + this.fieldW / 2, cv: this.pcv || document.createElement('canvas') };
+    this.pcv = P.cv;
+    P.cv.width = Math.round(W * r); P.cv.height = Math.round(h * r);
+    P.g = P.cv.getContext('2d');
+  }
+  // the field's two outer edges, straight on the screen (drawn through the bands they would come out stepped)
+  perspEdges(g) {
+    const P = this.persp, jy = this.judgeY, cx = P.cx, sc = 1 - (jy - P.yTop) / P.D, gl = this.groove.level;
+    const xl = this.fieldX, xr = this.fieldX + this.fieldW;
+    const neon = !!S.neon && S.fx > 0, a = clamp(0.6 + this.pulse * 0.4 + (gl >= 3 ? 0.2 : 0), 0, 1);
+    const edge = (w, style) => {
+      g.lineWidth = w; g.strokeStyle = style; g.beginPath();
+      g.moveTo(xl, jy); g.lineTo(cx - (cx - xl) * sc, P.yTop);
+      g.moveTo(xr, jy); g.lineTo(cx + (xr - cx) * sc, P.yTop);
+      g.stroke();
+    };
+    g.lineCap = 'round';
+    if (neon) {
+      g.globalCompositeOperation = 'lighter';
+      edge(14, this.tc(0.12 * a)); edge(6, this.tc(0.3 * a));
+      g.globalCompositeOperation = 'source-over';
+      edge(3, this.tc(0.95 * a)); edge(1, `rgba(255,255,255,${0.8 * a})`);
+    } else {
+      const c = gl >= 3 ? this.tc(1) : gl === 2 ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)';
+      g.globalAlpha = 0.6 + this.pulse * 0.4; edge(3, c); g.globalAlpha = 1;
+    }
+  }
+  // the flat field onto the screen: each band of rows shrunk toward the middle as it lies farther away
+  warpField(g) {
+    const P = this.persp, jy = this.judgeY, W = this.W, H = this.H, r = P.r, cx = P.cx;
+    const src = (y) => P.Hv - P.D * ((jy - y) / P.D) / (1 - (jy - y) / P.D);   // screen row -> flat row
+    const step = 2;
+    for (let y1 = jy; y1 > P.yTop; y1 -= step) {
+      const y0 = Math.max(P.yTop, y1 - step), v0 = Math.max(0, src(y0)), v1 = src(y1);
+      if (v1 <= v0) continue;
+      const sc = 1 - (jy - (y0 + y1) / 2) / P.D;
+      g.drawImage(P.cv, 0, v0 * r, W * r, (v1 - v0) * r, cx - cx * sc, y0, W * sc, y1 - y0);
+    }
+    g.drawImage(P.cv, 0, P.Hv * r, W * r, (H - jy) * r, 0, jy, W, H - jy);   // under the line: as it is
   }
 
   // the judgement word: about a third down, but always clear of the combo (short screens: sideways phones)
@@ -2818,9 +2873,22 @@ class Game {
 
   // the built-in gear: lanes, notes, judgement line and particle effects
   renderGear(g, t) {
+    if (this.persp) {
+      const P = this.persp;
+      P.g.setTransform(P.r, 0, 0, P.r, 0, 0);
+      P.g.clearRect(0, 0, this.W, P.h);
+      this.drawField(P.g, t, P.Hv, P.Hv, P.h);
+      this.warpField(g);
+      this.perspEdges(g);
+    } else this.drawField(g, t, this.judgeY, this.judgeY - this.topH, this.H);
+    this.drawLine(g, t);
+  }
+
+  // above the judgement line: lanes, their light and the notes. jy: the line, len: how much lane the
+  // notes cross before it (the reading time stays the same whatever it is), bottom: the lowest row drawn
+  drawField(g, t, jy, len, bottom) {
     const H = this.H, K = this.keys, fxl = S.fx;
-    // playfield
-    const fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW, jy = this.judgeY;
+    const fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW;
     const neon = !!S.neon && fxl > 0;   // neon setting: the lanes light up like tubes in the theme colour
     // over a music video the lanes are lighter, lightest when they fill the screen (tap mode)
     const see = this.mvOn ? (this.compact ? 0.36 : 0.55) : 1;
@@ -2833,8 +2901,8 @@ class Game {
       fl.addColorStop(0, this.tc(0.18 + this.bassGlow * 0.16)); fl.addColorStop(1, this.tc(0));
       g.fillStyle = fl; g.fillRect(fx0, jy - fh, fw, fh);
       const ra = clamp(0.6 + this.pulse * 0.4 + (gl >= 3 ? 0.2 : 0), 0, 1);
-      this.neonV(g, fx0 - 1.5, 0, jy, ra); this.neonV(g, fx0 + fw + 1.5, 0, jy, ra);
-    } else {
+      if (!this.persp) { this.neonV(g, fx0 - 1.5, 0, jy, ra); this.neonV(g, fx0 + fw + 1.5, 0, jy, ra); }
+    } else if (!this.persp) {
       const edge = gl >= 3 ? this.tc(1) : gl === 2 ? 'rgba(255,255,255,0.75)' : 'rgba(255,255,255,0.3)';
       g.fillStyle = edge;
       g.globalAlpha = 0.6 + this.pulse * 0.4;
@@ -2890,7 +2958,7 @@ class Game {
 
     // bar lines
     // scroll speed is measured against the visible lane (judge line up to the score cap), so the reading time stays put
-    const pps = S.speed * (jy - this.topH) * (0.3 / 0.82);
+    const pps = S.speed * len * (0.3 / 0.82);
     const yOf = (tt) => jy - (tt - t) * pps;
     g.fillStyle = neon ? this.tc(0.26) : 'rgba(255,255,255,0.14)';
     for (const bt of this.chart.bars) {
@@ -2901,9 +2969,14 @@ class Game {
     }
 
     // notes
-    this.drawNotes(g, t, yOf);
+    this.drawNotes(g, t, yOf, jy, bottom);
+  }
 
-    // judge line
+  // the judgement line, the keys under it and the hit effects, on the screen as it is
+  drawLine(g, t) {
+    const H = this.H, K = this.keys, fxl = S.fx;
+    const fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW, jy = this.judgeY;
+    const neon = !!S.neon && fxl > 0;
     const beatPh = this.beatPhase(t);
     if (neon) {
       const jp = 0.55 + 0.45 * (1 - beatPh), jh = 20;
@@ -3174,8 +3247,8 @@ class Game {
     g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
   }
 
-  drawNotes(g, t, yOf) {
-    const lw = this.laneW, nh = this.noteH, jy = this.judgeY;
+  drawNotes(g, t, yOf, jy = this.judgeY, bottom = this.H) {
+    const lw = this.laneW, nh = this.noteH;
     const notes = this.notes;
     while (this.drawStart < notes.length && notes[this.drawStart].state === 2 && (notes[this.drawStart].end ?? notes[this.drawStart].t) < t - 1) this.drawStart++;
     for (let i = this.drawStart; i < notes.length; i++) {
@@ -3191,7 +3264,7 @@ class Game {
         const headY = holding ? jy : yh;
         if (ye > jy) continue;
         const bw = lw * 0.62, bx = x + (lw - bw) / 2;
-        const top = Math.max(-10, ye), bot = Math.min(headY, this.H);
+        const top = Math.max(-10, ye), bot = Math.min(headY, bottom);
         if (bot > top) {
           const lg = g.createLinearGradient(0, top, 0, bot);
           lg.addColorStop(0, holding ? c.hi : c.mid);
@@ -3208,7 +3281,7 @@ class Game {
         if (!holding && yh > jy + nh) continue;
         this.drawCap(g, x, headY, lw, nh, c, 1);
       } else {
-        if (yh > this.H + nh) continue;
+        if (yh > bottom + nh) continue;
         this.drawCap(g, x, yh, lw, nh, c, 1);
       }
     }
