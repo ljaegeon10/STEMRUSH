@@ -139,18 +139,25 @@ function coverFallback(song, size = 256) {
   return c;
 }
 const coverVer = {};
-const coverUrl = (s) => (!s.has_cover ? coverFallback(s).toDataURL()
-  : withAuth(`${API}/api/songs/${s.id}/cover?v=${coverVer[s.id] || 0}`));
+// a YouTube song's own thumbnail: what is shown when the cover can't be had (the server restarting,
+// the network), so the picture never turns into the drawn stand-in for a song that has one
+const ytThumb = (s) => (s && (s.source === 'youtube' || /youtu/.test(s.url || '')) && /^[\w-]{11}$/.test(s.id)
+  ? `https://i.ytimg.com/vi/${s.id}/hqdefault.jpg` : null);
+// the pictures to try, best first: the cover, the thumbnail, the drawn one
+const coverSrcs = (s) => [s.has_cover ? withAuth(`${API}/api/songs/${s.id}/cover?v=${coverVer[s.id] || 0}`) : null,
+  ytThumb(s)].filter(Boolean);
+const coverUrl = (s) => coverSrcs(s)[0] || coverFallback(s).toDataURL();
 async function loadCover(song) {
-  if (song.has_cover) {
-    const img = new Image(); img.crossOrigin = 'anonymous';
-    img.src = coverUrl(song);
-    try { await img.decode(); if (img.naturalWidth) return img; } catch (_) { /* fall through */ }
+  for (const src of coverSrcs(song)) {
+    const img = new Image(); img.crossOrigin = 'anonymous'; img.referrerPolicy = 'no-referrer';
+    img.src = src;
+    try { await img.decode(); if (img.naturalWidth) return img; } catch (_) { /* the next one */ }
   }
   return coverFallback(song, 512);
 }
 function discImg(img, song) {
-  img.onerror = () => { img.onerror = null; img.src = coverFallback(song).toDataURL(); };
+  const next = [...coverSrcs(song).slice(1), coverFallback(song).toDataURL()];
+  img.onerror = () => { const u = next.shift(); if (!u) { img.onerror = null; return; } img.src = u; };
   img.src = coverUrl(song);
 }
 const DIFF_NAMES = { soeasy: 'So Easy', easy: 'Easy', normal: 'Normal', hard: 'Hard', extreme: 'Extreme' };
@@ -246,8 +253,7 @@ function applyTint(rgb) {
 }
 const Wall = {
   els: [...document.querySelectorAll('#wall i')], cur: 0, key: null,
-  set(song) {
-    const url = song ? coverUrl(song) : null;
+  set(song, url = song ? coverUrl(song) : null) {
     if (url === this.key) return;
     this.key = url;
     if (!url) { this.els.forEach((e) => e.classList.remove('on')); applyTint(null); return; }
@@ -261,7 +267,13 @@ const Wall = {
       this.els[this.cur ^ 1].classList.remove('on');
       applyTint(pickTint(img));
     };
-    img.onerror = () => { if (song.has_cover) { song.has_cover = false; this.key = null; this.set(song); } };
+    // the cover not had this time: the next picture, for now (the song keeps its cover for next time;
+    // it used to be marked as having none, and its cover was gone everywhere till a reload)
+    img.onerror = () => {
+      if (this.key !== url) return;
+      const all = [...coverSrcs(song), coverFallback(song).toDataURL()], i = all.indexOf(url);
+      if (i >= 0 && i + 1 < all.length) { this.key = null; this.set(song, all[i + 1]); }
+    };
     img.src = url;
   },
 };
@@ -586,26 +598,36 @@ const Made = {
   list: [],
   tab: 'lib',
   async load() {
-    let list = [];
-    try { list = await api.get(API + '/api/made', 8000); } catch (_) { list = []; }
-    this.list = Array.isArray(list) ? list : [];
+    let list = null;
+    try { list = await api.get(API + '/api/made', 8000); } catch (_) { list = null; }
+    // a look that failed (the server busy making a song, the network) keeps what was there: the tab
+    // used to vanish with it
+    if (!Array.isArray(list)) { if (this.list.length) return; list = []; }
+    this.list = list;
     const box = $('#made-list'), tabBtn = $('#lib-tabs [data-t="made"]');
-    tabBtn.classList.toggle('hidden', !this.list.length);
+    // on a computer with its own program the list is that computer's: nobody else's songs are on it.
+    // The tab stays, saying where they are
+    const here = ON_WEB && !ON_SERVER;
+    tabBtn.classList.toggle('hidden', !this.list.length && !here);
     $('#made-count').textContent = this.list.length ? `${this.list.length}곡` : '';
-    box.innerHTML = this.list.length ? '<p class="made-hint">분석이 끝난 곡이라 누르면 바로 보관함에 추가됩니다.</p>' + this.list.map((s, i) => `
+    box.innerHTML = !this.list.length ? (here ? `<div class="made-hint made-away">이 컴퓨터의 프로그램에 연결되어 있어서 이 컴퓨터에 있는 곡만 보입니다.
+      다른 사람이 만든 곡은 서버 컴퓨터에 연결하면 바로 불러올 수 있습니다.
+      <button type="button" class="primary" id="made-to-server">서버 컴퓨터로 연결</button></div>` : '')
+      : '<p class="made-hint">분석이 끝난 곡이라 누르면 바로 보관함에 추가됩니다.</p>' + this.list.map((s, i) => `
       <button class="card" data-i="${i}" title="${esc(songTitle(s))}">
         <span class="card-no"></span>
         <div class="card-art"><img alt="" loading="lazy" draggable="false" referrerpolicy="no-referrer" src="https://i.ytimg.com/vi/${encodeURIComponent(s.id)}/mqdefault.jpg"><span class="card-meta">바로 불러오기</span></div>
         <div class="card-text"><div class="card-title">${esc(songTitle(s))}</div>
         <div class="card-sub">${esc(songArtist(s) || fmtTime(s.duration || 0))}</div></div>
         <span class="card-len"><b>${s.duration ? fmtTime(s.duration) : ''}</b><span>바로 불러오기</span></span>
-      </button>`).join('') : '';
+      </button>`).join('');
+    $('#made-to-server')?.addEventListener('click', () => Where.pick('server'));
     $$('.card', box).forEach((b) => b.addEventListener('click', () => {
       const s = this.list[+b.dataset.i];
       b.disabled = true; b.classList.add('busy');
       trackJob(api.post(API + '/api/analyze', { url: s.url || `https://www.youtube.com/watch?v=${s.id}` }), songTitle(s));
     }));
-    if (!this.list.length && this.tab === 'made') this.show('lib');
+    if (!this.list.length && !here && this.tab === 'made') this.show('lib');
     else libFind();
   },
   show(t) {

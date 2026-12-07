@@ -192,6 +192,8 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .lib-tabs button .muted { margin-left: 4px; font-size: var(--fs-md); font-weight: 500; }
 .lib-tabs button:focus-visible { outline: 2px solid rgba(var(--tint-rgb), .9); outline-offset: 4px; }
 .made-hint { grid-column: 1 / -1; margin: -6px 2px 0; font-size: var(--fs-sm); color: var(--label-2); }
+.made-hint.made-away { margin: 8px 2px; max-width: 46ch; line-height: 1.6; font-size: var(--fs-md); }
+.made-away button { display: block; margin-top: 14px; }
 #made-list .card.busy { opacity: .45; }
 .library { display: grid; grid-template-columns: repeat(auto-fill, minmax(164px, 1fr)); gap: 24px 20px; }
 .card { display: block; text-align: left; padding: 0; background: none; box-shadow: none; border-radius: var(--r-md); color: inherit; min-width: 0; }
