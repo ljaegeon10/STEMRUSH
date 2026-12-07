@@ -590,27 +590,20 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .start.gone { opacity: 0; visibility: hidden; pointer-events: none; }
 #start-stems { position: absolute; inset: 0; width: 100%; height: 100%; }
 .start-main { position: relative; width: min(560px, 100%); }
-/* light streaks in the stem colours running through the title, each on its own beat */
-.start-logo { position: relative; isolation: isolate; }
-.start-neon { position: absolute; z-index: -1; inset: -14% -45% -14% -30vw; overflow: hidden; pointer-events: none;
-  -webkit-mask: linear-gradient(90deg, transparent, #000 18%, #000 78%, transparent); mask: linear-gradient(90deg, transparent, #000 18%, #000 78%, transparent); }
-.start-neon i { position: absolute; left: 0; width: 34%; height: 3px; border-radius: 2px; opacity: 0; transform: translateX(-110%);
-  background: linear-gradient(90deg, transparent, var(--c) 72%, #fff);
-  filter: drop-shadow(0 0 3px var(--c)) drop-shadow(0 0 10px var(--c)) drop-shadow(0 0 24px var(--c));
-  animation: start-streak var(--d, 3.4s) cubic-bezier(.45, 0, .2, 1) var(--w, 0s) infinite; }
-.start-neon i:nth-child(1) { top: 16%; --d: 3.6s; --w: .3s; }
-.start-neon i:nth-child(2) { top: 37%; --d: 4.4s; --w: 1.5s; height: 4px; }
-.start-neon i:nth-child(3) { top: 55%; --d: 3.1s; --w: 2.4s; }
-.start-neon i:nth-child(4) { top: 74%; --d: 5.2s; --w: .9s; height: 2px; }
-.start-neon i:nth-child(5) { top: 90%; --d: 4s; --w: 3.2s; }
-@keyframes start-streak {
-  0% { transform: translateX(-110%); opacity: 0; }
-  4% { opacity: 1; }
-  55% { transform: translateX(300%); opacity: 1; }
-  59%, 100% { transform: translateX(300%); opacity: 0; }
+.start-logo { position: relative; }
+/* the title glows like a tube, its halo drifting slowly through the stem colours */
+@property --glow { syntax: '<color>'; inherits: true; initial-value: #ff696155; }
+.start-mark { --glow: #ff696155;
+  text-shadow: 0 0 1px rgba(255, 255, 255, .55), 0 0 10px var(--glow), 0 0 30px var(--glow), 0 0 64px var(--glow);
+  animation: start-glow 14s linear infinite; }
+@keyframes start-glow {
+  0%, 100% { --glow: #ff696155; }
+  20% { --glow: #ff9f0a50; }
+  40% { --glow: #30d15848; }
+  60% { --glow: #64d2ff55; }
+  80% { --glow: #7d7aff60; }
 }
-.start-mark { text-shadow: 0 0 1px rgba(255, 255, 255, .2); }
-@media (prefers-reduced-motion: reduce) { .start-neon { display: none; } }
+@media (prefers-reduced-motion: reduce) { .start-mark { animation: none; } }
 .start-mark { margin: 0; font-size: clamp(54px, 10vw, 120px); font-weight: 900; line-height: .86; letter-spacing: -.055em; }
 .start-lead { margin: 18px 0 32px; color: var(--label); font-size: clamp(19px, 2.2vw, var(--fs-2xl)); font-weight: 700; letter-spacing: -.02em; }
 .start-panel { max-width: 400px; padding: 18px; border-radius: var(--r-lg); }
