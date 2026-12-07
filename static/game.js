@@ -2187,6 +2187,7 @@ class Game {
     this.melTrail = []; this.lead = null; this.leadT = -9;
     this.callout = null;
     this.milestone = null;
+    this.fcShow = null;
     this.displayScore = 0;
     this.lastNoteEnd = this.notes.reduce((m, n) => Math.max(m, n.end ?? n.t), 0);
     this.finished = false;
@@ -2499,6 +2500,11 @@ class Game {
     }
     if (!tail) this.timeline.push([note.t, jd === MISS ? null : d]);
     this.judgeFx = { jd, d, t: this.now, tail };
+    // the last note, and not one missed: said on the field right away, not only on the results
+    if (this.notesDone() && !this.fcShow && !this.auto && this.counts.miss === 0) {
+      this.fcShow = { t: this.now, ap: this.counts.great === 0 && this.counts.good === 0 };
+      this.flash = 1;
+    }
   }
 
   notesDone() { return this.notes && this.judged >= this.total; }
@@ -2679,7 +2685,8 @@ class Game {
 
     if (!this.finished) {
       const dur = this.dur;
-      if (t > dur + 0.3 || (this.notesDone() && t > this.lastNoteEnd + 1.5 && t > dur - 0.1)) this.finish();
+      // a full combo's banner is seen out before the results come
+      if (t > dur + 0.3 || (this.notesDone() && t > this.lastNoteEnd + (this.fcShow ? 3 : 1.5) && t > dur - 0.1)) this.finish();
     }
   }
 
@@ -3672,6 +3679,37 @@ class Game {
       g.strokeStyle = 'rgba(255,255,255,0.6)'; g.lineWidth = 1;
       g.strokeText(`${m.n} COMBO`, cx, Math.max(H * 0.15, this.topH + 56));
       g.restore();
+    }
+
+    // full combo / all perfect, from the last note till the results
+    const fcs = this.fcShow;
+    if (fcs) {
+      const age = this.now - fcs.t;
+      const pop = clamp(age / 0.22, 0, 1), a = clamp((3.2 - age) / 0.5, 0, 1);
+      if (a > 0) {
+        const big = Math.min(64, fw * 0.13, W * 0.12);
+        const y = H * 0.42;
+        g.save();
+        g.textAlign = 'center';
+        g.globalAlpha = a * pop;
+        g.translate(cx, y);
+        const sc = 1.35 - 0.35 * (1 - (1 - pop) ** 3);
+        g.scale(sc, sc);
+        g.font = `900 ${Math.round(big)}px ${FF}`;
+        const tw = g.measureText(fcs.ap ? 'ALL PERFECT' : 'FULL COMBO').width;
+        const grad = g.createLinearGradient(-tw / 2, 0, tw / 2, 0);
+        if (fcs.ap) { grad.addColorStop(0, '#ffe58a'); grad.addColorStop(0.5, '#fff'); grad.addColorStop(1, '#ffc24d'); }
+        else { grad.addColorStop(0, '#7dffb0'); grad.addColorStop(0.5, '#fff'); grad.addColorStop(1, '#5ee0ff'); }
+        g.shadowColor = fcs.ap ? 'rgba(255,200,80,0.8)' : 'rgba(80,255,170,0.7)';
+        g.shadowBlur = 24;
+        g.fillStyle = grad;
+        g.fillText(fcs.ap ? 'ALL PERFECT' : 'FULL COMBO', 0, 0);
+        g.shadowBlur = 0;
+        g.font = `800 ${Math.round(big * 0.38)}px ${FF}`;
+        g.fillStyle = 'rgba(255,255,255,0.85)';
+        g.fillText(fcs.ap ? '올 퍼펙트' : '풀 콤보', 0, big * 0.62);
+        g.restore();
+      }
     }
 
     // lead-in

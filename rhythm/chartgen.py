@@ -351,7 +351,10 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
         idx = np.arange(a, z)
         vc = idx[v_valid[idx]]
         fc = idx[f_valid[idx]]
-        if vc.size == 0 and fc.size == 0:
+        mc = idx[m_valid[idx]]
+        # a bar with only the melody (an intro on the piano or guitar, before the drums and the voice
+        # come in) is charted from the melody: it used to be left empty
+        if vc.size == 0 and fc.size == 0 and mc.size == 0:
             continue
         bar_beats = (z - a) / 4
         e_bar = float(E[idx].mean())
@@ -389,7 +392,6 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
             if fits(int(j)):
                 taken.append(int(j))
         # 3) the melody instrument (guitar / piano / synth), strongest notes first
-        mc = idx[m_valid[idx]]
         for j in mc[np.argsort(-m_rank[mc], kind="stable")]:
             if len(taken) >= total:
                 break
@@ -851,6 +853,26 @@ def _soeasy(an: dict, K: int, seed: str, vocals: bool, holds: bool) -> dict:
             if key in downs and key not in seen:
                 seen.add(key)
                 notes.append({"t": n["t"], "l": n["l"], "e": None, "k": n["k"]})
+    else:
+        # a bar the bass sits out (an intro on the piano, a break): one note of Easy's, which follows
+        # the melody there, so the chart doesn't stop
+        have = np.array(sorted(n["t"] for n in notes))
+        et = sorted(base["notes"], key=lambda n: n["t"])
+        ets = np.array([n["t"] for n in et]) if et else np.zeros(0)
+        for b in range(phase, nb, 4):
+            a = float(beats[b]); z = float(beats[b + 4]) if b + 4 < nb else dur
+            if a > dur - 0.3:
+                break
+            lo_, hi_ = a - 0.05, z - 0.05
+            if have.size and np.any((have >= lo_) & (have < hi_)):
+                continue
+            i = int(np.searchsorted(ets, lo_))
+            if i < len(et) and et[i]["t"] < hi_:
+                n = et[i]
+                if have.size and np.min(np.abs(have - n["t"])) < 0.3:
+                    continue   # too close to a bass note of the next bar
+                notes.append({"t": n["t"], "l": n["l"], "e": None, "k": n["k"]})
+        notes.sort(key=lambda n: n["t"])
     level, nps_avg, nps_peak = _level(notes, dur)
     meta = dict(base["meta"], difficulty="soeasy", level=level, notes=len(notes), taps=len(notes), longs=0,
                 judgements=len(notes), nps_avg=round(nps_avg, 2), nps_peak=round(nps_peak, 2), patterns={},
