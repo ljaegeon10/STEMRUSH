@@ -2731,7 +2731,7 @@ class Game {
   layoutPersp(W, H) {
     this.persp = null;
     if (!(S.tap && S.persp && this.compact && !this.sk)) return;
-    const SMIN = 0.3, jy = this.judgeY, yTop = Math.round(Math.max(10, H * 0.035));
+    const SMIN = 0.24, jy = this.judgeY, yTop = Math.round(Math.max(10, H * 0.035));
     const D = (jy - yTop) / (1 - SMIN);          // eye distance: rows near the line keep their size
     const Hv = Math.round((jy - yTop) / SMIN);   // the flat field's length above the line
     const r = Math.min(this.dpr, 1.5), h = Hv + (H - jy);
