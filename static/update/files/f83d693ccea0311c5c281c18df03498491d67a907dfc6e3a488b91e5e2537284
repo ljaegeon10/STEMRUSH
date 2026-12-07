@@ -2014,6 +2014,79 @@ def audio(sid: str, request: Request):
     return FileResponse(p, media_type="audio/flac")
 
 
+PREVIEW_LEN = 20.0                 # s: the highlight played when a song is picked in the list
+preview_lock = threading.Lock()
+
+
+def highlight_start(an: dict) -> float:
+    """Where the song is at its height: the bar line (or section-change hit) starting the loudest
+    PREVIEW_LEN seconds, an early one preferred (most often the first chorus, not the last one)."""
+    import bisect
+    beats, energy = an.get("beats") or [], an.get("energy") or []
+    dur = float(an.get("duration") or 0)
+    n = min(len(beats), len(energy))
+    if n < 8 or dur < PREVIEW_LEN + 10:
+        return max(0.0, dur * 0.3)
+    lo, hi = max(5.0, dur * 0.1), dur - PREVIEW_LEN - 2
+
+    def loud(t):
+        i, j = bisect.bisect_left(beats, t, 0, n), bisect.bisect_left(beats, t + PREVIEW_LEN, 0, n)
+        return sum(energy[i:j]) / max(1, j - i)
+
+    # every bar line can start it; a section-change hit on one counts a little extra, and so does an early
+    # place (the first chorus rather than the last)
+    ph = int(an.get("downbeat_phase") or 0)
+    hits = an.get("impacts") or []
+    starts = [beats[k] for k in range(n) if (k - ph) % 4 == 0 and lo <= beats[k] <= hi]
+    starts += [x for x in hits if lo <= x <= hi]
+    if not starts:
+        return max(0.0, dur * 0.3)
+
+    def score(t):
+        hit = any(abs(t - x) < 0.3 for x in hits)
+        return loud(t) * (1.0 - 0.25 * t / dur) * (1.06 if hit else 1.0)
+
+    return max(0.0, max(starts, key=score) - 0.15)
+
+
+def preview_clip(d: Path) -> Path | None:
+    """the highlight as a small AAC file (every browser plays it), cut once and kept with the song"""
+    src = audio_path(d)
+    if not src.exists():
+        return None
+    out = d / "preview.m4a"
+    an_p = d / "analysis.json"
+    newest = max(src.stat().st_mtime, an_p.stat().st_mtime if an_p.exists() else 0)
+    with preview_lock:
+        if out.exists() and out.stat().st_mtime >= newest:
+            return out
+        try:
+            an = json.loads(an_p.read_text(encoding="utf-8")) if an_p.exists() else {}
+        except (OSError, ValueError):
+            an = {}
+        t0 = highlight_start(an)
+        import subprocess
+        part = d / "preview.part.m4a"
+        fade = f"afade=t=in:d=0.6,afade=t=out:st={PREVIEW_LEN - 1.5:.2f}:d=1.5"
+        r = subprocess.run([fetch.FFMPEG, "-v", "error", "-y", "-ss", f"{t0:.3f}", "-t", f"{PREVIEW_LEN:.1f}", "-i", str(src),
+                            "-vn", "-af", fade, "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(part)],
+                           capture_output=True, timeout=120, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0 or not part.exists():
+            part.unlink(missing_ok=True)
+            return None
+        part.replace(out)
+    return out
+
+
+@app.get("/api/songs/{sid}/preview")
+def song_preview(sid: str):
+    """the song's highlight, about 20 s, for the song list"""
+    p = preview_clip(song_dir(sid))
+    if not p:
+        raise HTTPException(404, "미리듣기를 만들지 못했어요")
+    return FileResponse(p, media_type="audio/mp4")
+
+
 @app.get("/api/songs/{sid}/cover")
 def cover_img(sid: str):
     d = song_dir(sid)

@@ -455,6 +455,7 @@ function toast(msg, ms = 2600) {
 }
 
 function show(screen) {
+  if (screen !== 'home') Preview.stop();
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === screen));
   if (screen === 'home') setTimeout(() => Version.maybeReload(), 1500);
 }
@@ -566,6 +567,7 @@ async function loadLibrary(selectId) {
     $$('.card', lib).forEach((c, i) => {
       discImg($('img', c), songs[i]);
       c.addEventListener('click', () => {
+        Preview.pick(c.dataset.id);
         selectSong(c.dataset.id);
         if (matchMedia('(max-width: 699px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
@@ -652,6 +654,61 @@ function renderDetailEmpty() {
 }
 
 let detailState = { levels: null, imps: null };
+/* the picked song's highlight, looping softly in the list until a game starts or another screen opens */
+const Preview = {
+  want: '', cur: null, cache: new Map(),
+  // inside the tap: Safari opens the sound only there
+  pick(id) {
+    if (!(S.music > 0)) return;
+    AudioSys.unlock();
+    this.play(id);
+  },
+  async play(id) {
+    if (this.want === id && this.cur) return;
+    this.want = id;
+    let buf = this.cache.get(id);
+    if (!buf) {
+      try {
+        const url = `${API}/api/songs/${id}/preview`;
+        const r = ON_SERVER ? await net(url, { headers: Auth.headers() }) : await fetch(url);
+        if (!r.ok) return;
+        const ab = await r.arrayBuffer();
+        buf = await new Promise((res, rej) => {
+          const p = AudioSys.ctx.decodeAudioData(ab, res, rej);
+          if (p && p.then) p.then(res, rej);
+        });
+      } catch (_) { return; }
+      this.cache.set(id, buf);
+      while (this.cache.size > 6) this.cache.delete(this.cache.keys().next().value);
+    }
+    if (this.want !== id || !$('#home').classList.contains('active') || document.hidden) return;
+    this.stop(0.25);
+    this.want = id;
+    const ctx = AudioSys.ctx, now = ctx.currentTime;
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = buf; src.loop = true;
+    g.gain.setValueAtTime(0, now);
+    g.gain.linearRampToValueAtTime(S.music * 0.8, now + 0.7);
+    src.connect(g).connect(ctx.destination);
+    src.start(now);
+    this.cur = { src, g };
+  },
+  stop(fade = 0.4) {
+    this.want = '';
+    const c = this.cur;
+    if (!c) return;
+    this.cur = null;
+    const now = AudioSys.ctx.currentTime;
+    try {
+      c.g.gain.cancelScheduledValues(now);
+      c.g.gain.setValueAtTime(c.g.gain.value, now);
+      c.g.gain.linearRampToValueAtTime(0, now + fade);
+      c.src.stop(now + fade + 0.05);
+    } catch (_) { /* empty */ }
+  },
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) Preview.stop(0.1); });
+
 async function selectSong(id) {
   selected = songs.find((s) => s.id === id);
   $$('.card').forEach((c) => c.classList.toggle('sel', c.dataset.id === id));
@@ -956,6 +1013,7 @@ const YtSearch = {
       const it = res.items[+row.dataset.i], b = $('.yt-go', row);
       b.addEventListener('click', () => {
         if (b.dataset.act === 'open') {
+          Preview.pick(it.id);
           selectSong(it.id);
           if (matchMedia('(max-width: 699px)').matches) $('#detail').scrollIntoView({ behavior: 'smooth', block: 'start' });
         } else if (b.dataset.act === 'make') {
@@ -1917,6 +1975,7 @@ class Game {
   }
 
   async open(song, keys, diff) {
+    Preview.stop(0.2);
     this.song = song; this.keys = keys; this.diff = diff;
     // the sound first, while the Play tap is fresh: Firefox spends the tap on the fullscreen below,
     // and Safari / Firefox leave a resume() asked for after that pending for good
