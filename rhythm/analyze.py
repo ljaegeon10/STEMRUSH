@@ -381,7 +381,9 @@ def analyze(song_dir: Path, method: str, progress=None) -> dict:
         if progress:
             progress(x)
 
-    mix = _load(song_dir / "audio.flac")
+    from rhythm.store import audio_path
+
+    mix = _load(audio_path(song_dir))
     drums = _load(song_dir / "drums.flac")
     bass = _load(song_dir / "bass.flac")
     n = min(mix.size, drums.size, bass.size)

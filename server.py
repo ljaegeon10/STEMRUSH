@@ -33,7 +33,8 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from rhythm import analyze, chartgen, cover, fetch, mv, osu, separate, share, skins  # noqa: E402
+from rhythm import analyze, chartgen, cover, fetch, mv, osu, separate, share, skins, store  # noqa: E402
+from rhythm.store import audio_path, has_audio  # noqa: E402
 
 
 
@@ -91,6 +92,8 @@ GUEST_DATA = DATA_ROOT / "guest"
 GUEST_KEEP = 6 * 3600
 # music videos for the game's background, one per YouTube video, shared by every library (rhythm/mv.py)
 MV_DIR = DATA_ROOT / "mv"
+# audio no song folder holds any more, still played by others (rhythm/store.py)
+AUDIO_DIR = DATA_ROOT / "audio"
 # the game page; ?pc= tells it which port this program is on
 WEB_URL = os.environ.get("STEMRUSH_WEB", "https://ljaegeon10.github.io/STEMRUSH/")
 ANALYSIS_VERSION = 3
@@ -255,9 +258,9 @@ _retime_seen: set[str] = set()
 
 def stems_for(d: Path) -> Path | None:
     """the folder with this song's separated stems: its own, or the same song in another library"""
-    need = ("audio.flac", "drums.flac", "bass.flac")
+    need = ("drums.flac", "bass.flac")
     for o in [d, DATA / d.name, *USERS_DIR.glob(f"*/songs/{d.name}")]:
-        if all((o / f).exists() for f in need):
+        if has_audio(o) and all((o / f).exists() for f in need):
             return o
     return None
 
@@ -309,6 +312,19 @@ def retime_later(d: Path, an: dict):
     threading.Thread(target=work, daemon=True, name="retime").start()
 
 
+def song_dirs() -> list[Path]:
+    """every song folder on this computer (the guest area aside)"""
+    bases = [DATA, *(u / "songs" for u in USERS_DIR.iterdir())] if USERS_DIR.exists() else [DATA]
+    return [d for b in bases if b.is_dir() for d in b.iterdir() if d.is_dir()]
+
+
+def release_audio(d: Path):
+    try:
+        store.release(d, song_dirs(), AUDIO_DIR)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+
+
 def forget_song(d: Path):
     analysis_cache.pop(str(d), None)
     for k in [k for k in chart_cache if k[0] == str(d)]:
@@ -317,7 +333,7 @@ def forget_song(d: Path):
 
 def is_ready(d: Path) -> bool:
     p = d / "analysis.json"
-    if not (p.exists() and (d / "audio.flac").exists() and (d / "meta.json").exists()):
+    if not (p.exists() and has_audio(d) and (d / "meta.json").exists()):
         return False
     try:
         return read_json(p).get("version") == ANALYSIS_VERSION
@@ -328,7 +344,7 @@ def is_ready(d: Path) -> bool:
 def is_stale(d: Path) -> bool:
     """Analysed by an older version (e.g. before melody notes) but the audio is still here."""
     p = d / "analysis.json"
-    if not (p.exists() and (d / "audio.flac").exists() and (d / "meta.json").exists()):
+    if not (p.exists() and has_audio(d) and (d / "meta.json").exists()):
         return False
     try:
         return read_json(p).get("version") != ANALYSIS_VERSION
@@ -468,7 +484,13 @@ def copy_song(src: Path, d: Path) -> bool:
         return False
     d.mkdir(parents=True, exist_ok=True)
     for f in SONG_FILES[1:]:
-        if (src / f).exists():
+        if f == "audio.flac":
+            a = audio_path(src)
+            if GUEST_DATA in a.parents:   # the guest area is emptied after a while: a copy of its own
+                shutil.copy2(a, d / f)
+            else:
+                store.point(d, a)
+        elif (src / f).exists():
             shutil.copy2(src / f, d / f)
     m = read_json(src / "meta.json")
     m["created"] = time.time()
@@ -609,7 +631,7 @@ def separate_and_analyze(job: dict, d: Path, sid: str, meta: dict):
     st = separate.demucs_status()
     label = f"Demucs · {st.get('device_name')}" if st["available"] else "HPSS (간이 분리)"
     set_stage(job, "separate", 0.02, f"드럼 · 베이스 · 기타 · 피아노 · 보컬을 분리하는 중… ({label})")
-    sep = separate.separate(d / "audio.flac", d, progress=lambda p: set_stage(job, "separate", p))
+    sep = separate.separate(audio_path(d), d, progress=lambda p: set_stage(job, "separate", p))
     set_stage(job, "separate", 1.0)
 
     set_stage(job, "analyze", 0.05, "비트 · 드럼 · 베이스 · 멜로디 라인을 분석하는 중…")
@@ -641,7 +663,7 @@ def run_osu_import(job: dict):
     sid = job["song_id_hint"]
     if job.get("dir"):   # another computer's song: its audio and analysis came with the job
         d = Path(job["dir"])
-        if job.get("stash") and not (d / "audio.flac").exists():
+        if job.get("stash") and not has_audio(d):
             fetch.to_flac(Path(job["stash"]), d / "audio.flac")
         an = read_json(d / "analysis.json")
     else:
@@ -659,7 +681,7 @@ def run_osu_import(job: dict):
         raise osu.OsuError("이 채보 묶음엔 4~7키 osu!mania 채보가 없어요.")
     set_stage(job, "sync", 0.05, "원곡 음원과 비교해서 싱크를 맞추는 중…")
     import librosa
-    y, _ = librosa.load(str(d / "audio.flac"), sr=osu.SR, mono=True)
+    y, _ = librosa.load(str(audio_path(d)), sr=osu.SR, mono=True)
     ours = osu.onset_env(y)
     del y
     out = d / "imports"
@@ -1029,6 +1051,8 @@ class Accounts:
             for h in [h for h, v in cls.sess.items() if v["user"] == key]:
                 cls.sess.pop(h, None)
             cls.save()
+        for d in list((user_home(key) / "songs").glob("*")):
+            release_audio(d)
         shutil.rmtree(user_home(key), ignore_errors=True)
         return True
 
@@ -1389,7 +1413,7 @@ def all_made() -> list:
             sid = d.name
             if sid in seen or sid.startswith("up_") or not ID_RE.match(sid):
                 continue
-            if not all((d / f).exists() for f in ("meta.json", "analysis.json", "audio.flac")):
+            if not ((d / "meta.json").exists() and (d / "analysis.json").exists() and has_audio(d)):
                 continue
             try:
                 m = read_json(d / "meta.json")
@@ -1485,7 +1509,7 @@ def job_file(jid: str, name: str, request: Request):
         m = read_json(d / "meta.json")
         return m | {"has_thumb": (d / "thumb.jpg").exists(), "has_cover": ensure_cover(d)}
     if name == "audio":
-        p = d / "audio.flac"
+        p = audio_path(d)
         if not p.exists():
             raise HTTPException(404)
         fmt = request.query_params.get("fmt", "opus")
@@ -1542,7 +1566,7 @@ def songs(request: Request):
 @app.post("/api/songs/{sid}/reanalyze")
 def reanalyze(sid: str, request: Request):
     d = song_dir(sid)
-    if not (d / "audio.flac").exists() or not (d / "meta.json").exists():
+    if not has_audio(d) or not (d / "meta.json").exists():
         raise HTTPException(404, "원본 오디오가 없어요.")
     busy = [j for j in jobs.values() if j.get("song_id_hint") == sid and j["status"] in ("queued", "running")]
     if busy:
@@ -1932,11 +1956,11 @@ def guest_audio(p: Path, fmt: str = "opus") -> Path:
     """Other computers get the song compressed (about 1/7 of the FLAC, so it starts in seconds over the
     tunnel instead of half a minute)."""
     ext, args, _ = GUEST_FORMATS.get(fmt, GUEST_FORMATS["opus"])
-    out = p.with_name(f"audio.guest.{ext}")
+    out = p.with_name(f"{p.stem}.guest.{ext}")
     with guest_audio_lock:
         if not out.exists() or out.stat().st_mtime < p.stat().st_mtime:
             import subprocess
-            part = out.with_name(f"audio.guest.part.{ext}")
+            part = out.with_name(f"{p.stem}.guest.part.{ext}")
             r = subprocess.run([fetch.FFMPEG, "-v", "error", "-y", "-i", str(p), *args, str(part)],
                                capture_output=True, timeout=300, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             if r.returncode != 0 or not part.exists():
@@ -1957,7 +1981,7 @@ def analysis_json(sid: str):
 
 @app.get("/api/songs/{sid}/audio")
 def audio(sid: str, request: Request):
-    p = song_dir(sid) / "audio.flac"
+    p = audio_path(song_dir(sid))
     if not p.exists():
         raise HTTPException(404)
     if is_guest(request):   # compressed for the trip (Opus, or AAC for Safari: ?fmt=m4a)
@@ -2025,6 +2049,7 @@ def delete_song(sid: str, request: Request):
         raise HTTPException(403, "곡 삭제는 서버 컴퓨터에서만 할 수 있어요.")
     d = song_dir(sid)
     if d.exists():
+        release_audio(d)
         shutil.rmtree(d, ignore_errors=True)
     forget_song(d)
     return {"ok": True}
