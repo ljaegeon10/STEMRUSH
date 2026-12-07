@@ -1726,6 +1726,16 @@ const MvFile = {
   rate(r) { if (this.el && Math.abs(this.el.playbackRate - r) > 0.005) this.el.playbackRate = r; },
   seek(t) { if (this.el) this.el.currentTime = Math.max(0, t); },
   time() { return this.el?.currentTime || 0; },
+  // the download broke (the tunnel dropped a moment, the server computer restarted): the element stays
+  // broken for good, so it is loaded again (and set to the song's place by the tick)
+  broken() { const v = this.el; return !!v && (!!v.error || v.networkState === 3); },
+  reload() {
+    const v = this.el;
+    if (!v || !v.dataset.src) return;
+    const src = v.dataset.src;
+    v.src = `${src}${src.includes('?') ? '&' : '?'}r=${Date.now() % 1e7}`;
+    v.load();
+  },
   // the stretch t .. t + s is already loaded
   has(t, s) {
     const b = this.el?.buffered;
@@ -2130,7 +2140,7 @@ class Game {
       this.startCtx = ctx.currentTime + LEAD_IN;
       src.start(this.startCtx);
       this.source = src;
-      if (this.mvOn) { this.bgv.seek(0); this.mvs = { kick: 0, check: 0, seek: 0, hold: false, vt: 0, moved: performance.now(), lead: 0.75 }; }
+      if (this.mvOn) { this.bgv.seek(0); this.mvs = { kick: 0, check: 0, seek: 0, hold: false, vt: 0, moved: performance.now(), lead: 0.75, good: performance.now(), reload: 0 }; }
     }
     Tube.show(this.mvOn, this.bgv === MvFile);
     this.running = true;
@@ -2212,8 +2222,21 @@ class Game {
      few still moments, never a video stuck jumping to where it can't load in time. */
   mvFileTick(t, perf, st) {
     const m = this.mvs, v = MvFile;
-    if (st === 0) return;   // the video is over
+    const dur = v.el.duration || 0;
+    if (st === 0 && t >= dur - 0.5) return;   // the video is over
+    // broken, over too early, or not playing right for a long while with nothing coming in (a download
+    // still under way is left to finish: loading again would only start it over): load it again
+    const idle = v.el.networkState !== 2 && !v.blocked;   // (a phone waiting for a tap to play is not stuck)
+    if (v.broken() || st === 0 || (idle && perf - (m.good || perf) > 8000)) {
+      if (perf - (m.reload || 0) > 4000) {
+        m.reload = perf; m.good = perf; m.hold = false; m.moved = perf; m.kick = 0; m.lead = Math.max(m.lead, 1.5);
+        v.reload();
+      }
+      return;
+    }
     const vt = v.time(), err = vt - t;
+    // playing along with the song (or waiting for it on purpose): all is well
+    if (m.hold || (st === 1 && Math.abs(err) < 1.5)) m.good = perf;
     if (m.hold) {   // ahead of the song: still until it catches up
       if (err <= 0.03 || err > 6) { m.hold = false; m.moved = perf; v.play(); }
       return;
@@ -2457,7 +2480,7 @@ class Game {
         const c = this.yc;
         if (c.mode === 'lead') { c.lead0 += performance.now() - c.pausedAt; if (c.played) Tube.play(); }
         else { c.perf = performance.now(); Tube.play(); }   // the clock waits until the video moves again
-      } else if (this.mvOn) Object.assign(this.mvs, { kick: 0, hold: false, moved: performance.now() });
+      } else if (this.mvOn) Object.assign(this.mvs, { kick: 0, hold: false, moved: performance.now(), good: performance.now() });
     });
   }
   tuneInfo() {
