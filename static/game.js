@@ -742,9 +742,11 @@ function renderDetail() {
         <div class="d-facts">${facts.join('')}</div></div>
     </div>
     <div class="d-body">
+      <div class="d-label">플레이 방식 <small>${S.tap ? '레인이 화면을 가득 채우고 곡 정보는 위에' : '가운데 기어, 옆에 곡 정보'}</small></div>
+      <div class="seg" id="tapseg"><button data-v="0" class="${S.tap ? '' : 'on'}">키보드</button><button data-v="1" class="${S.tap ? 'on' : ''}">탭</button></div>
       <div class="d-label">키 모드</div>
       <div class="seg" id="keyseg">${[4, 5, 6, 7].map((k) => `<button data-k="${k}" class="${k === S.keys ? 'on' : ''}">${k}K</button>`).join('')}</div>
-      <div class="d-keys">${KEYMAPS[S.keys].map((c) => `<kbd>${esc(keyName(c))}</kbd>`).join('')}</div>
+      ${S.tap ? '' : `<div class="d-keys">${KEYMAPS[S.keys].map((c) => `<kbd>${esc(keyName(c))}</kbd>`).join('')}</div>`}
       <div class="d-label">난이도 <small>음원 분석 채보</small></div>
       <div class="diffs">${['soeasy', 'easy', 'normal', 'hard', 'extreme'].map((df) => {
         const pk = pickedImport(s.id, imps, df), n = linkedImports(imps, df).length;
@@ -781,6 +783,7 @@ function renderDetail() {
   d.scrollTop = keep;
   Board.show(s.id, pick ? pick.keys : S.keys, pick ? `osu:${pick.id}` : S.diff);
   $$('#keyseg button', d).forEach((b) => b.addEventListener('click', () => { S.keys = +b.dataset.k; saveSettings(); selectSong(s.id); }));
+  $$('#tapseg button', d).forEach((b) => b.addEventListener('click', () => { S.tap = +b.dataset.v; saveSettings(); renderDetail(); }));
   $$('.diff', d).forEach((b) => b.addEventListener('click', () => { S.diff = b.dataset.d; saveSettings(); renderDetail(); }));
   $$('.var', d).forEach((b) => b.addEventListener('click', () => {
     const k = pickKey(s.id, S.keys, S.diff);
@@ -1092,7 +1095,7 @@ addEventListener('keydown', (e) => {
   for (const id of ['osu-modal']) {
     if (!$('#' + id).classList.contains('hidden')) { $('#' + id).classList.add('hidden'); e.stopPropagation(); return; }
   }
-  if (!$('#settings').classList.contains('hidden')) { closeSettings(); e.stopPropagation(); }
+  if (!$('#settings').classList.contains('hidden')) { closeSettings(); e.stopImmediatePropagation(); }   // not also the game's Esc (resume)
 });
 
 /* ------------------------------------------------------------------ settings modal */
@@ -1122,7 +1125,6 @@ bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
 bindSeg('#set-ytp', 'ytp');
-bindSeg('#set-tap', 'tap');
 /* YouTube sign-in: the video player uses whatever YouTube account this browser is signed in to, so a
    Premium account plays without ads. The PC program keeps its own cookies: it opens the sign-in in a
    window of its own, a browser in a new tab. */
@@ -1367,6 +1369,7 @@ function closeSettings() {
   KeyBind.stop();
   Where.stop();
   $('#settings').classList.add('hidden');
+  if (game.running) { game.applySettings(); return; }   // opened from the pause screen
   if (S.vocals !== vocalsAtOpen && selected) selectSong(selected.id);
   vocalsAtOpen = S.vocals;
 }
@@ -1859,6 +1862,7 @@ class Game {
       toast(why, 4000);
       if (this.yt) this.quit(); else if (this.bgv === Tube) { this.mvOn = false; Tube.show(false); }
     };
+    $$('#pause-tap button').forEach((b) => b.addEventListener('click', () => { S.tap = +b.dataset.v; saveSettings(); this.applySettings(); }));
     $$('#pause-overlay [data-tune]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.tune, d = +b.dataset.d;
       if (k === 'speed') S.speed = clamp(+(S.speed + d).toFixed(1), 1, 10);
@@ -2104,6 +2108,7 @@ class Game {
 
   /* ---------------- input */
   onKeyDown(e) {
+    if (!$('#settings').classList.contains('hidden')) return;   // settings over the pause screen: keys are theirs
     if (!$('#game').classList.contains('active')) {
       if ($('#result').classList.contains('active')) {
         if (e.code === 'KeyR') { e.preventDefault(); this.retry(); }
@@ -2307,13 +2312,23 @@ class Game {
     $('#pause-offset').textContent = fmtMs(S.offset);
     $('#pause-voffset').textContent = fmtMs(S.voffset);
     $('#pause-yoffset').textContent = fmtMs(S.yoff);
+    $$('#pause-tap button').forEach((b) => b.classList.toggle('on', +b.dataset.v === S.tap));
     $('#tune-yt').classList.toggle('hidden', !this.yt);
     this.tuneT = this.now;
   }
   action(a) {
+    if (a === 'settings') { $('#btn-settings').click(); return; }
     if (a === 'resume') this.resume();
     if (a === 'restart') { $('#pause-overlay').classList.add('hidden'); AudioSys.ctx.resume(); this.start(); }
     if (a === 'quit') { this.quit(); }
+  }
+  // settings changed on the pause screen: the look and sound now; chart, vocals, skin and video next song
+  applySettings() {
+    this.resize();
+    Tube.look();
+    if (AudioSys.music) AudioSys.music.gain.value = S.music;
+    if (this.yt && Tube.player) Tube.player.setVolume(Math.round(S.music * 100));
+    this.tuneInfo();
   }
   quit() {
     this.running = false;

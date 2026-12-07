@@ -355,6 +355,8 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .pause-tune b { color: var(--label); min-width: 64px; text-align: center; font-weight: 700; }
 .tune-row { display: flex; align-items: center; gap: 6px; }
 .tune-row > span { flex: 1; }
+.pause-box .tune-row .seg { flex: 0 0 auto; }
+.pause-box .tune-row .seg button { padding: 6px 14px; white-space: nowrap; }
 .pause-box .tune-row button.mini { width: 36px; height: 32px; padding: 0; font-size: var(--fs-lg); font-weight: 600; }
 .kbd-hint { min-width: 96px; text-align: right; }
 
