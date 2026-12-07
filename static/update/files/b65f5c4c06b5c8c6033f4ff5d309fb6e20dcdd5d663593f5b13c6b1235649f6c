@@ -2,10 +2,10 @@
 
 Steps
   1. Put every sung syllable, instrument onset and drum hit on a 16th-note slot of the beat grid.
-  2. Pick notes bar by bar. Wherever someone sings, the vocal line comes first: its syllables
-     become notes at the singer's timing (snapped to the grid when within 35 ms). What is left
-     of the bar's budget goes to bass, guitar, piano and synth, and drums only fill whatever
-     is still empty. Bars without singing are led by the strongest instrument instead.
+  2. Pick notes bar by bar, the tune first: the vocal line wherever someone sings (its syllables
+     at the singer's timing), then the bar's melody instrument (guitar, piano or synth). Bass and
+     drums only take the room the tune leaves: little where the voice and melody are busy, the
+     whole bar where there is no tune or it thins out (intros, breaks, drops).
      The budget follows how loud/busy the song is.
   3. Decide long notes (held sung notes, sustained bass / instrument notes) and chords
      (crashes, drops, strong downbeats, strummed chords).
@@ -82,6 +82,10 @@ FLOOR = {"easy": 0.8, "normal": 0.7, "hard": 0.8, "extreme": 0.9}         # a su
 DRUM_W = {"easy": 0.45, "normal": 0.45, "hard": 0.5, "extreme": 0.55}     # drums rank below bass and instruments
 SPACE = {"easy": 2, "normal": 1, "hard": 1, "extreme": 1}                 # min 16th slots between picked notes
 SPACE_V = {"easy": 2, "normal": 2, "hard": 1, "extreme": 1}               # ... between a fill note and a sung note
+# bass and drums follow the tune: the share of a bar's free room they may fill, from R_MIN when the
+# voice and melody fill the bar to all of it when the tune covers less than a third of it
+R_MIN = {"easy": 0.15, "normal": 0.15, "hard": 0.2, "extreme": 0.25}
+R_SLOPE = 1.5
 
 
 def pick_leads(an: dict, bar_t: np.ndarray, use_vocals: bool = True):
@@ -307,27 +311,34 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
     v_ok = (ssub % 2 == 0) | ((voc_s >= v16) if v16 is not None else np.zeros(NS, bool))
     v_valid = v_ok & in_song & (voc_s >= VOC_THR[difficulty])
 
-    # everything else: bass and instruments first, drums below them
+    # the melody: the bar's lead instrument, next after the voice
+    long_ins = (ins_end - st) > beat_len[sbeat] * 0.9
+    i_sc = MEL_W[difficulty] * ins_s + 0.12 * long_ins * (ins_s > 0)
+    m_rank = i_sc * metric ** (0.6 * P["mpow"]) * (0.7 + 0.3 * E)
+    m_ok = (ssub % 2 == 0) | ((ins_s >= P["s16"]) if P["s16"] is not None else np.zeros(NS, bool))
+    m_valid = m_ok & in_song & (ins_s >= P["thr"])
+
+    # bass and drums: the groove, in whatever room the tune leaves
     drum_sc = np.maximum.reduce([kick, 0.95 * snare, P["w_hat"] * hat, crash.astype(float)])
     drum_sc = drum_sc + 0.2 * (kick + snare + P["w_hat"] * hat - drum_sc)
     long_bass = (bass_end - st) > beat_len[sbeat] * 0.9
     b_sc = 0.85 * bass_s + 0.15 * long_bass * (bass_s > 0)
-    long_ins = (ins_end - st) > beat_len[sbeat] * 0.9
-    i_sc = MEL_W[difficulty] * ins_s + 0.12 * long_ins * (ins_s > 0)
     d_sc = DRUM_W[difficulty] * drum_sc
-    comps = np.sort(np.vstack([d_sc, b_sc, i_sc]), axis=0)
-    score = comps[-1] + 0.2 * comps[-2]
+    score = np.maximum(d_sc, b_sc) + 0.2 * np.minimum(d_sc, b_sc)
     score *= metric ** P["mpow"]
     score *= 0.55 + 0.45 * E
+    impact = np.zeros(NS, bool)
     for j in impact_slots:   # a section change, if something sounds there (not the silence before a song)
         if 0 <= j < NS and (kick[j] + snare[j] + hat[j] + bass_s[j] + ins_s[j] + voc_s[j] > 0 or crash[j]):
             score[j] = max(score[j], 0.9)
+            impact[j] = True
     allowed = (ssub % 2 == 0)
     if P["s16"] is not None:
         allowed = allowed | (score >= P["s16"])
     f_valid = allowed & in_song & (score >= P["thr"])
 
     v_sel = np.zeros(NS, bool)
+    m_sel = np.zeros(NS, bool)
     selected = np.zeros(NS, bool)
     bar_starts = [s for s in range(0, NS, 4) if (sbeat[s] - phase) % 4 == 0 and ssub[s] == 0]
     bounds = [0] + bar_starts + [NS]
@@ -368,14 +379,33 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
                                  len(taken) + int(round(FILL[difficulty] * target))))
         else:
             total = target
-        # 2) bass / guitar / piano / synth, then drums, into the rest of the bar
-        for j in fc[np.argsort(-score[fc], kind="stable")]:
+        def fits(j):
+            return not v_sel[j] and all(abs(j - k) >= (sp_v if v_sel[k] else sp) for k in taken)
+
+        # 2) a section change is always played (it becomes a crash chord)
+        for j in idx[impact[idx] & f_valid[idx]]:
+            if fits(int(j)):
+                taken.append(int(j))
+        # 3) the melody instrument (guitar / piano / synth), strongest notes first
+        mc = idx[m_valid[idx]]
+        for j in mc[np.argsort(-m_rank[mc], kind="stable")]:
             if len(taken) >= total:
                 break
             j = int(j)
-            if v_sel[j] or not all(abs(j - k) >= (sp_v if v_sel[k] else sp) for k in taken):
-                continue
-            taken.append(j)
+            if fits(j):
+                taken.append(j)
+                m_sel[j] = True
+        # 4) bass and drums: a little where the tune fills the bar, all the room where it thins out
+        tune_n = int(v_sel[idx].sum() + m_sel[idx].sum())
+        frac = float(np.clip(R_SLOPE * (1.0 - tune_n / max(1, total)), R_MIN[difficulty], 1.0))
+        r_room = int(round(max(0, total - len(taken)) * frac))
+        r_goal = len(taken) + r_room
+        for j in fc[np.argsort(-score[fc], kind="stable")]:
+            if len(taken) >= r_goal:
+                break
+            j = int(j)
+            if not m_sel[j] and fits(j) and j not in taken:
+                taken.append(j)
         selected[taken] = True
 
     sel = np.nonzero(selected)[0]
@@ -395,8 +425,8 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
                 t = float(voc_t[j])  # sung off the grid (syncopation, rubato): follow the singer
         else:
             srcs = {"k": kick[j] * DRUM_W[difficulty], "s": snare[j] * 0.95 * DRUM_W[difficulty],
-                    "h": hat[j] * P["w_hat"] * DRUM_W[difficulty], "b": b_sc[j], "m": i_sc[j]}
-            src = max(srcs, key=srcs.get)
+                    "h": hat[j] * P["w_hat"] * DRUM_W[difficulty], "b": b_sc[j]}
+            src = "m" if m_sel[j] else max(srcs, key=srcs.get)
             if src == "m":
                 src = ins_src[j] or "o"
                 pn = None if np.isnan(ins_pn[j]) else float(ins_pn[j])
