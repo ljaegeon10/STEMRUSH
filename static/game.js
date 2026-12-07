@@ -294,6 +294,7 @@ const AUDIO_FMT = !WEBKIT && /probably|maybe/.test(new Audio().canPlayType('audi
 const Auth = {
   token: localStorage.getItem('stemrush.token') || '',
   name: localStorage.getItem('stemrush.user') || '',
+  admin: false,   // may look after the other accounts (the server says so)
   waiters: [],
   headers() { return { 'X-Stemrush-Client': CLIENT_ID, ...(this.token ? { 'X-Stemrush-Token': this.token } : {}) }; },
   set(token, name) {
@@ -306,7 +307,7 @@ const Auth = {
     if (this.token) {
       try {
         const r = await net(API + '/api/auth/me', { headers: this.headers(), signal: timeout(10000) });
-        if (r.ok) { this.name = (await r.json()).name; return true; }
+        if (r.ok) { const j = await r.json(); this.name = j.name; this.admin = !!j.admin; return true; }
         if (r.status !== 401) return true;   // the server is busy or odd: carry on, requests will say
       } catch (_) { return false; }
       this.set('', '');
@@ -331,6 +332,7 @@ const Auth = {
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.detail || '로그인 실패');
       this.set(j.token, j.name);
+      this.admin = !!j.admin;
       Full.auto();
       Start.hide();
       $('#login-pw').value = '';
@@ -1365,8 +1367,10 @@ const Where = {
     const host = !ON_SERVER && serverStatus && !serverStatus.guest;
     $('#where-account').classList.toggle('hidden', !ON_SERVER || !Auth.name);
     $('#acct-name').textContent = Auth.name ? `${Auth.name} 로그인 중. 곡은 이 계정에 저장` : '';
-    $('#where-users').classList.toggle('hidden', !host);
-    if (host) this.users();
+    // the accounts: on the server computer itself, or signed in there as an admin
+    const admin = ON_SERVER && Auth.admin;
+    $('#where-users').classList.toggle('hidden', !host && !admin);
+    if (host || admin) this.users();
     $('#where-public').classList.toggle('hidden', !host);
     $('#where-share').classList.toggle('hidden', !host);
     if (!host) $('#share-info').classList.add('hidden');
@@ -1386,11 +1390,29 @@ const Where = {
     const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return !t ? '' : m < 2 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
     const made = (t) => { if (!t) return ''; const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0');
       return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} 가입`; };
-    box.innerHTML = list.length ? list.map((u) => `<div class="user-row" data-name="${esc(u.name)}"><b>${esc(u.name)}</b>
-      <span>${[made(u.created), `곡 ${u.songs}개`, `${u.mb}MB`, u.last ? `${ago(u.last)} 접속` : ''].filter(Boolean).join(', ')}</span><button type="button" class="btn-del-user">지우기</button></div>`).join('')
+    box.innerHTML = list.length ? list.map((u) => `<div class="user-item" data-name="${esc(u.name)}"><div class="user-row">
+      <button type="button" class="user-open" aria-expanded="false"><b>${esc(u.name)}</b>${u.admin ? '<i class="user-admin">관리자</i>' : ''}</button>
+      <span>${[made(u.created), `곡 ${u.songs}개`, `${u.mb}MB`, u.last ? `${ago(u.last)} 접속` : ''].filter(Boolean).join(', ')}</span>
+      ${u.admin ? '' : '<button type="button" class="btn-del-user">지우기</button>'}</div><div class="user-songs hidden"></div></div>`).join('')
       : '<p class="muted">가입한 계정 없음</p>';
+    // an account opened: the songs it put in its library, newest first
+    $$('.user-open', box).forEach((b) => b.addEventListener('click', async () => {
+      const item = b.closest('.user-item'), out = $('.user-songs', item), open = b.getAttribute('aria-expanded') !== 'true';
+      b.setAttribute('aria-expanded', open);
+      out.classList.toggle('hidden', !open);
+      if (!open) return;
+      out.innerHTML = '<p class="muted">불러오는 중</p>';
+      let got;
+      try { got = await api.get(`${API}/api/users/${encodeURIComponent(item.dataset.name)}/songs`, 10000); } catch (e) { out.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+      const day = (t) => { if (!t) return ''; const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0');
+        return `${d.getMonth() + 1}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+      out.innerHTML = got.length ? got.map((x) => `<div class="user-song"><time>${day(x.created)}</time>
+        ${/^https:\/\//.test(x.url) ? `<a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(songTitle(x))}</a>` : `<b>${esc(songTitle(x))}</b>`}
+        <span>${[x.source === 'upload' ? '파일' : '', x.duration ? fmtTime(x.duration) : '', `${x.mb}MB`, x.ready ? '' : '만드는 중'].filter(Boolean).join(', ')}</span></div>`).join('')
+        : '<p class="muted">곡 없음</p>';
+    }));
     $$('.btn-del-user', box).forEach((b) => b.addEventListener('click', async () => {
-      const name = b.closest('.user-row').dataset.name;
+      const name = b.closest('.user-item').dataset.name;
       if (!confirm(`${name} 계정과 곡을 모두 삭제할까요? 되돌릴 수 없습니다.`)) return;
       try { await api.del(`${API}/api/users/${encodeURIComponent(name)}`); toast(`${name} 계정 삭제됨`); } catch (e) { toast(e.message); }
       this.users();

@@ -933,6 +933,9 @@ def guest_may(method: str, path: str, user: str | None) -> int:
     if not user:
         return 401
     if any(path == h or path.startswith(h + "/") for h in HOST_ONLY):
+        # an admin account looks after the accounts from anywhere (turning the server on and off stays here)
+        if (path == "/api/users" or path.startswith("/api/users/")) and Accounts.is_admin(user):
+            return 0
         return 403
     return 0 if path.startswith("/api/") else 403
 
@@ -1017,6 +1020,12 @@ class Accounts:
         return u["name"]
 
     @classmethod
+    def is_admin(cls, name: str | None) -> bool:
+        """an account that may look after the others from any computer ("admin": true in users.json,
+        set on the server computer: no page can give it)"""
+        return bool(name) and bool(cls.users.get(name.lower(), {}).get("admin"))
+
+    @classmethod
     def new_session(cls, key: str) -> str:
         token = secrets.token_urlsafe(32)
         now = time.time()
@@ -1092,14 +1101,14 @@ Accounts.load()
 async def auth_signup(req: Request):
     b = await req.json()
     token, name = await run_in_threadpool(Accounts.signup, b.get("name"), b.get("password"))
-    return {"token": token, "name": name}
+    return {"token": token, "name": name, "admin": Accounts.is_admin(name)}
 
 
 @app.post("/api/auth/login")
 async def auth_login(req: Request):
     b = await req.json()
     token, name = await run_in_threadpool(Accounts.login, b.get("name"), b.get("password"), client_key(req))
-    return {"token": token, "name": name}
+    return {"token": token, "name": name, "admin": Accounts.is_admin(name)}
 
 
 @app.post("/api/auth/logout")
@@ -1197,7 +1206,7 @@ def auth_me(request: Request):
     u = Accounts.user_of(request.headers.get("x-stemrush-token", ""))
     if not u:
         raise HTTPException(401, "로그인해 주세요.")
-    return {"name": u}
+    return {"name": u, "admin": Accounts.is_admin(u)}
 
 
 def dir_size(d: Path) -> int:
@@ -1209,23 +1218,48 @@ def dir_size(d: Path) -> int:
 
 @app.get("/api/users")
 def users_list(request: Request):
-    """the accounts on this server, for this computer's own page"""
-    if not is_local(request):
+    """the accounts on this server, for this computer's own page and an admin account's"""
+    if not is_local(request) and not Accounts.is_admin(USER.get()):
         raise HTTPException(403, "서버 컴퓨터에서만 볼 수 있어요.")
     out = []
     for key, u in list(Accounts.users.items()):
         songs_d = user_home(key) / "songs"
         n = sum(1 for d in songs_d.iterdir() if is_ready(d)) if songs_d.exists() else 0
         out.append({"name": u["name"], "created": u.get("created", 0), "last": u.get("last", 0), "songs": n,
-                    "mb": round(dir_size(user_home(key)) / 1048576, 1)})
+                    "mb": round(dir_size(user_home(key)) / 1048576, 1), "admin": bool(u.get("admin"))})
     out.sort(key=lambda x: x["last"], reverse=True)
+    return out
+
+
+@app.get("/api/users/{name}/songs")
+def users_songs(name: str, request: Request):
+    """what an account has put in its library: the songs it made or brought in, newest first"""
+    if not is_local(request) and not Accounts.is_admin(USER.get()):
+        raise HTTPException(403, "서버 컴퓨터에서만 볼 수 있어요.")
+    if name.lower() not in Accounts.users:
+        raise HTTPException(404, "없는 계정이에요.")
+    songs_d = user_home(name) / "songs"
+    out = []
+    for d in songs_d.iterdir() if songs_d.exists() else []:
+        if not d.is_dir() or not (d / "meta.json").exists():
+            continue
+        try:
+            m = read_json(d / "meta.json")
+        except Exception:  # noqa: BLE001
+            continue
+        out.append({"id": d.name, "title": m.get("title") or d.name, "artist": m.get("artist") or "",
+                    "source": m.get("source") or "", "url": m.get("url") or "", "duration": m.get("duration") or 0,
+                    "created": m.get("created") or 0, "ready": is_ready(d), "mb": round(dir_size(d) / 1048576, 1)})
+    out.sort(key=lambda s: -s["created"])
     return out
 
 
 @app.delete("/api/users/{name}")
 def users_delete(name: str, request: Request):
-    if not is_local(request):
+    if not is_local(request) and not Accounts.is_admin(USER.get()):
         raise HTTPException(403, "서버 컴퓨터에서만 할 수 있어요.")
+    if Accounts.is_admin(name):
+        raise HTTPException(400, "관리자 계정은 지울 수 없어요.")
     if not Accounts.remove(name):
         raise HTTPException(404, "없는 계정이에요.")
     return {"ok": True}
