@@ -144,9 +144,9 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .col-left::-webkit-scrollbar, .detail-scroll::-webkit-scrollbar, .osu-results::-webkit-scrollbar { width: 6px; }
 .col-left::-webkit-scrollbar-thumb, .detail-scroll::-webkit-scrollbar-thumb, .osu-results::-webkit-scrollbar-thumb { background: var(--fill-3); border-radius: 3px; }
 
-.add { padding: 30px 32px 26px; border-radius: var(--r-xl); }
-.add h1 { margin: 0 0 8px; font-size: 34px; line-height: 1.2; font-weight: 800; }
-.add .sub { margin: 0 0 22px; max-width: 34em; color: var(--label-2); line-height: 1.6; }
+.add { padding: 16px 18px 18px; border-radius: var(--r-xl); }
+.add-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0 4px 12px; }
+.add h1 { margin: 0; font-size: var(--fs-xl); line-height: 1.2; font-weight: 800; }
 /* song search results, under the search box */
 .yt-results { margin: 14px -8px 0; padding: 0 8px; max-height: min(52vh, 470px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
 .yt-results::-webkit-scrollbar { width: 6px; }
@@ -163,7 +163,7 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .yt-ch { margin-top: 3px; font-size: var(--fs-sm); color: var(--label-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .yt-go { padding: 9px 14px; font-size: var(--fs-sm); white-space: nowrap; }
 .yt-note { padding: 10px 4px 6px; font-size: var(--fs-md); line-height: 1.55; color: var(--label-2); }
-.file-label { display: inline-block; margin: 14px 0 0 16px; font-size: var(--fs-md); font-weight: 600; color: var(--label-2); cursor: pointer; }
+.file-label { display: inline-block; margin: 0; font-size: var(--fs-sm); font-weight: 600; color: var(--label-2); cursor: pointer; }
 .file-label:hover { color: var(--label); }
 .file-label input { display: none; }
 
@@ -181,7 +181,7 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .job-stage.active { color: var(--label); border-top-color: rgb(var(--tint-rgb)); }
 .job-stage.done { color: var(--label-2); border-top-color: rgba(255, 255, 255, .55); }
 
-.lib-head { display: flex; align-items: baseline; gap: 10px; margin: 34px 2px 16px; }
+.lib-head { display: flex; align-items: baseline; gap: 10px; margin: 24px 2px 14px; }
 .lib-head h2 { margin: 0; font-size: var(--fs-xl); font-weight: 800; }
 /* 보관함 | 다른 사람이 만든 곡: two headings, the one showing is bright */
 .lib-tabs { display: flex; align-items: baseline; gap: 18px; min-width: 0; }
@@ -517,9 +517,7 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
   .toolbar .lbl, #engine-badge { display: none; }
   .tb { padding: 9px 11px; }
   .home-grid { padding: 0 12px 24px; gap: 16px; }
-  .add { padding: 22px 18px 18px; border-radius: var(--r-xl); }
-  .add h1 { font-size: var(--fs-2xl); }
-  .add .sub { font-size: var(--fs-md); margin-bottom: 16px; }
+  .add { padding: 14px 14px 14px; }
   .field { flex-wrap: wrap; border-radius: var(--r-lg); padding: 6px 6px 6px 14px; }
   .yt-results { max-height: none; overflow: visible; }
   .yt-row { grid-template-columns: 96px minmax(0, 1fr); gap: 8px 12px; }
@@ -527,9 +525,8 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
   .yt-go { grid-column: 1 / -1; }
   .field input { flex-basis: 60%; }
   .field button { flex-basis: 100%; margin-top: 2px; }
-  .file-label { margin-left: 8px; }
   .library { grid-template-columns: 1fr 1fr; gap: 18px 14px; }
-  .lib-head { margin-top: 26px; }
+  .lib-head { margin-top: 20px; }
   .col-right { border-radius: var(--r-xl); }
   .d-head { padding: 22px 18px 4px; gap: 14px; }
   .d-head .disc { width: 92px; height: 92px; }
@@ -654,9 +651,9 @@ html.solid .game-pause { background: #2a2b33; }
 @media (min-width: 700px) and (max-height: 520px) {
   .topbar { padding: calc(8px + env(safe-area-inset-top)) 20px 8px; }
   .home-grid { height: calc(100% - 66px); padding-bottom: 10px; }
-  .add { padding: 18px 20px 16px; border-radius: var(--r-xl); }
-  .add h1 { font-size: var(--fs-xl); }
-  .add .sub { font-size: var(--fs-sm); margin-bottom: 12px; }
+  .add { padding: 12px 16px 14px; }
+  .add-head { margin-bottom: 8px; }
+  .add h1 { font-size: var(--fs-lg); }
   .d-head { padding: 16px 18px 4px; gap: 14px; }
   .d-head .disc { width: 72px; height: 72px; }
   .d-title { font-size: var(--fs-lg); }
@@ -702,8 +699,8 @@ html.solid .game-pause { background: #2a2b33; }
   #made-list { flex: 1 1 0; min-height: 0; overflow-y: auto; align-content: start; margin: 0 -10px 0 -6px; padding: 4px 10px 40px 6px; }
   #made-list::-webkit-scrollbar { width: 6px; }
   #made-list::-webkit-scrollbar-thumb { background: var(--fill-3); border-radius: 3px; }
-  /* the song search and the library share the column half and half; each scrolls inside */
-  .col-left > .add { flex: 1 1 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  /* the song search takes what it needs (search results up to half the column); the library the rest */
+  .col-left > .add { flex: 0 1 auto; max-height: 50%; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
   .col-left > .add::-webkit-scrollbar { width: 6px; }
   .col-left > .add::-webkit-scrollbar-thumb { background: var(--fill-3); border-radius: 3px; }
   .col-left > .add .yt-results { max-height: none; overflow: visible; }

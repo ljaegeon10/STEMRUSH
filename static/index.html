@@ -50,15 +50,16 @@
   <main class="home-grid">
     <div class="col-left">
       <div class="add glass">
-        <h1>곡 찾기</h1>
-        <p class="sub">제목이나 가수로 검색하거나 유튜브 링크를 넣으면, 보컬과 악기를 분리해 노래 박자대로 채보를 만듭니다.</p>
+        <div class="add-head">
+          <h1>곡 찾기</h1>
+          <label class="file-label">음악 파일로 만들기<input id="file-input" type="file" accept="audio/*,video/*"></label>
+        </div>
         <form id="url-form" class="field" autocomplete="off">
           <svg class="ic" aria-hidden="true"><use href="#i-music"/></svg>
           <input id="url-input" type="search" enterkeyhint="search" placeholder="곡 제목, 가수 또는 유튜브 링크" required aria-label="곡 검색 또는 유튜브 링크">
           <button type="submit" class="primary" id="btn-analyze">검색</button>
         </form>
         <div id="yt-results" class="yt-results hidden" aria-live="polite"></div>
-        <label class="file-label">음악 파일로 만들기<input id="file-input" type="file" accept="audio/*,video/*"></label>
       </div>
 
       <div id="jobs"></div>
