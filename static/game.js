@@ -1112,6 +1112,7 @@ function bindRange(id, key, fmt) {
 }
 function bindSeg(id, key) {
   const box = $(id);
+  if (!box) return;   // a page from before this setting (cached): the rest still runs
   const upd = () => $$('button', box).forEach((b) => b.classList.toggle('on', +b.dataset.v === S[key]));
   $$('button', box).forEach((b) => b.addEventListener('click', () => { S[key] = +b.dataset.v; saveSettings(); upd(); }));
   upd();
