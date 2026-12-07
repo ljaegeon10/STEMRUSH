@@ -1384,8 +1384,10 @@ const Where = {
     let list;
     try { list = await api.get(API + '/api/users', 5000); } catch (_) { box.innerHTML = ''; return; }
     const ago = (t) => { const m = Math.round((Date.now() / 1000 - t) / 60); return !t ? '' : m < 2 ? '방금' : m < 60 ? `${m}분 전` : m < 1440 ? `${Math.round(m / 60)}시간 전` : `${Math.round(m / 1440)}일 전`; };
+    const made = (t) => { if (!t) return ''; const d = new Date(t * 1000), p = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}.${p(d.getMonth() + 1)}.${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} 가입`; };
     box.innerHTML = list.length ? list.map((u) => `<div class="user-row" data-name="${esc(u.name)}"><b>${esc(u.name)}</b>
-      <span>곡 ${u.songs}개, ${u.mb}MB, ${ago(u.last)} 접속</span><button type="button" class="btn-del-user">지우기</button></div>`).join('')
+      <span>${[made(u.created), `곡 ${u.songs}개`, `${u.mb}MB`, u.last ? `${ago(u.last)} 접속` : ''].filter(Boolean).join(', ')}</span><button type="button" class="btn-del-user">지우기</button></div>`).join('')
       : '<p class="muted">가입한 계정 없음</p>';
     $$('.btn-del-user', box).forEach((b) => b.addEventListener('click', async () => {
       const name = b.closest('.user-row').dataset.name;
