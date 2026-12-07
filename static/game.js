@@ -60,7 +60,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, ytp: 0, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 0, mvblur: 16, ytp: 0, tap: -1, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the YouTube video behind the notes drops frames all through a song (measured: 102 in 40 s at 200 Hz, none
@@ -103,6 +103,9 @@ let TOUCH = matchMedia('(pointer: coarse)').matches;
 // a phone (not a tablet): touch screen whose short side is under 600 CSS px
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
 addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') TOUCH = true; }, true);
+// how songs are played: 0 keyboard (the gear in the middle, song card beside it), 1 tap (the lanes
+// across the whole screen, the song on one line at the top). Until picked: tap on touch screens.
+if (S.tap !== 0 && S.tap !== 1) S.tap = TOUCH ? 1 : 0;
 
 // "Song (Official MV) [가사/해석]" -> "Song"
 function cleanTitle(t) {
@@ -1119,6 +1122,7 @@ bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
 bindSeg('#set-ytp', 'ytp');
+bindSeg('#set-tap', 'tap');
 /* YouTube sign-in: the video player uses whatever YouTube account this browser is signed in to, so a
    Premium account plays without ads. The PC program keeps its own cookies: it opens the sign-in in a
    window of its own, a browser in a new tab. */
@@ -2506,13 +2510,13 @@ class Game {
       const sp = 220 + Math.random() * 520 * (lvl === 2 ? 1.3 : 1);
       this.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, g: 900, life: 0.35 + Math.random() * 0.35, max: 0.7, size: 1.5 + Math.random() * 2.8, color: Math.random() < 0.3 ? '#ffffff' : col.mid });
     }
-    if (lvl > 0) this.rings.push({ x, y, r: this.laneW * 0.25, vr: this.laneW * (lvl === 2 ? 4.2 : 3), life: 0.32, max: 0.32, color: jd.id === 'perfect' ? col.hi : jd.color, w: 3 });
-    if (lvl === 2 && jd.id === 'perfect' && !tail) this.rings.push({ x, y, r: 4, vr: this.laneW * 1.6, life: 0.22, max: 0.22, color: '#ffffff', w: 6 });
+    if (lvl > 0) this.rings.push({ x, y, r: this.ts * 0.25, vr: this.ts * (lvl === 2 ? 4.2 : 3), life: 0.32, max: 0.32, color: jd.id === 'perfect' ? col.hi : jd.color, w: 3 });
+    if (lvl === 2 && jd.id === 'perfect' && !tail) this.rings.push({ x, y, r: 4, vr: this.ts * 1.6, life: 0.22, max: 0.22, color: '#ffffff', w: 6 });
     const perfect = jd.id === 'perfect';
     // bloom at the hit point, a column of light up the lane, a flat shock wave along the line, fast streaks
-    this.glows.push({ x, y, r: this.laneW * (perfect ? 1.3 : 0.95), life: 0.2, max: 0.2, color: perfect ? col.hi : jd.color, a: tail ? 0.5 : 0.9 });
+    this.glows.push({ x, y, r: this.ts * (perfect ? 1.3 : 0.95), life: 0.2, max: 0.2, color: perfect ? col.hi : jd.color, a: tail ? 0.5 : 0.9 });
     if (lvl > 0 && !tail) this.pillars.push({ l, life: 0.3, max: 0.3, color: perfect ? col.mid : jd.color, a: perfect ? 1 : 0.6 });
-    if (lvl > 0 && !tail) this.rings.push({ x, y, r: this.laneW * 0.3, vr: this.laneW * (perfect ? 6 : 4), life: 0.26, max: 0.26, color: perfect ? '#ffffff' : jd.color, w: 2.5, flat: 0.22 });
+    if (lvl > 0 && !tail) this.rings.push({ x, y, r: this.ts * 0.3, vr: this.ts * (perfect ? 6 : 4), life: 0.26, max: 0.26, color: perfect ? '#ffffff' : jd.color, w: 2.5, flat: 0.22 });
     if (lvl > 0) {
       const ns = Math.round((perfect ? 7 : 4) * (lvl === 2 ? 1.5 : 1) * (tail ? 0.5 : 1));
       for (let i = 0; i < ns; i++) {
@@ -2540,7 +2544,7 @@ class Game {
   grooveUp() {
     if (S.fx === 0 || this.sk) return;
     const x = this.fieldX + this.fieldW / 2;
-    this.rings.push({ x, y: this.H * 0.3, r: 20, vr: this.fieldW * 2.2, life: 0.5, max: 0.5, color: this.tc(1), w: 6 });
+    this.rings.push({ x, y: this.H * 0.3, r: 20, vr: Math.min(this.fieldW, 560) * 2.2, life: 0.5, max: 0.5, color: this.tc(1), w: 6 });
   }
 
   /* ---------------- layout */
@@ -2576,12 +2580,13 @@ class Game {
     const K = this.keys || 6;
     // phones held upright get a wide, thumb-sized field and a compact HUD; sideways phones and
     // tablets get the computer's layout
-    this.compact = W < 760 && H > W;
+    // tap mode: that layout on every screen, the lanes from edge to edge
+    this.compact = !!S.tap || (W < 760 && H > W);
     this.tight = !this.compact && PHONE;   // a phone held sideways
     if (this.compact) {
-      const fw = W > H ? Math.min(W * 0.62, 640) : W - 12;
+      const fw = S.tap || W <= H ? W - 12 : Math.min(W * 0.62, 640);
       this.laneW = Math.floor(fw / K);
-      this.judgeY = Math.round(H * (W > H ? 0.7 : 0.72));
+      this.judgeY = Math.round(H * (W > H ? (S.tap ? 0.76 : 0.7) : 0.72));
     } else if (this.tight) {
       this.laneW = Math.floor(Math.min(W * 0.5, 560) / K);
       this.judgeY = Math.round(H * 0.67);
@@ -2594,9 +2599,10 @@ class Game {
     this.fieldW = this.laneW * K;
     this.fieldX = Math.round((W - this.fieldW) / 2);
     this.topH = this.compact ? 0 : Math.round(clamp(H * 0.082, 74, 100));
-    this.noteH = Math.max(12, Math.round(this.laneW * 0.24));
+    this.ts = Math.min(this.laneW, 96, Math.round(H * 0.2));   // what text, notes and glows scale with
+    this.noteH = Math.max(12, Math.round(this.ts * 0.24));
     this.edgeL = this.fieldX; this.edgeR = this.fieldX + this.fieldW;   // outer edges of the gear
-    if (this.sk) this.skinLayout(W, H, K);
+    if (this.sk) { this.skinLayout(W, H, K); this.ts = Math.min(this.laneW, 96, Math.round(H * 0.2)); }
     // "now playing" panel right of the gear: disc next to the lanes, info under it
     const margin = W - this.edgeR;
     if (this.tight) {
@@ -2613,8 +2619,8 @@ class Game {
 
   // the judgement word: about a third down, but always clear of the combo (short screens: sideways phones)
   judgeTextY() {
-    const cs = Math.round(this.laneW * 0.7), top = this.compact ? 84 : this.topH;
-    return Math.max(this.H * 0.31, top + 26 + Math.round(cs * 0.76) + Math.round(this.laneW * 0.25) + 14);
+    const cs = Math.round(this.ts * 0.7), top = this.compact ? 84 : this.topH;
+    return Math.max(this.H * 0.31, top + 26 + Math.round(cs * 0.76) + Math.round(this.ts * 0.25) + 14);
   }
 
   // design version 2: square glass keys floating under the judgement line, one per lane. Page elements over
@@ -2862,7 +2868,7 @@ class Game {
       for (let l = 0; l < K; l++) {
         if (!this.holding[l]) continue;
         const x = this.laneX(l) + lw / 2, c = (SRC[this.holding[l].src] || SRC.c).mid;
-        const r = lw * (0.75 + 0.12 * Math.sin(this.now * 30 + l));
+        const r = this.ts * (0.75 + 0.12 * Math.sin(this.now * 30 + l));
         const rg3 = g.createRadialGradient(x, jy, 0, x, jy, r);
         rg3.addColorStop(0, c); rg3.addColorStop(1, 'rgba(0,0,0,0)');
         g.globalAlpha = 0.55;
@@ -3203,7 +3209,7 @@ class Game {
       const bump = 1 + Math.max(0, 0.18 - age) * 1.6;
       g.save();
       // right under the score plate (phones: under the header), the "COMBO" label above the number
-      const cs = Math.round(this.laneW * 0.7), top = this.compact ? 84 : this.topH;
+      const cs = Math.round(this.ts * 0.7), top = this.compact ? 84 : this.topH;
       g.translate(cx, top + 26 + Math.round(cs * 0.76));
       g.scale(bump, bump);
       g.textAlign = 'center';
@@ -3231,7 +3237,7 @@ class Game {
       g.scale(sc, sc);
       g.globalAlpha = clamp(1 - (age - 0.32) / 0.18, 0, 1);
       g.textAlign = 'center';
-      g.font = `800 ${Math.round(this.laneW * 0.25)}px ${FF}`;
+      g.font = `800 ${Math.round(this.ts * 0.25)}px ${FF}`;
       if (S.fx > 0) { g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 12; }
       g.fillStyle = j.jd.color;
       g.fillText(j.jd.name, 0, 0);
