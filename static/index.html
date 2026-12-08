@@ -68,12 +68,14 @@
         <div class="lib-tabs" id="lib-tabs" role="tablist" aria-label="곡 목록">
           <button type="button" role="tab" class="on" data-t="lib" aria-selected="true">보관함 <span id="lib-count" class="muted"></span></button>
           <button type="button" role="tab" class="hidden" data-t="made" aria-selected="false">다른 사람이 만든 곡 <span id="made-count" class="muted"></span></button>
+          <button type="button" role="tab" data-t="rank" aria-selected="false">랭킹</button>
         </div>
         <input type="search" id="lib-find" class="lib-find" placeholder="보관함에서 찾기" aria-label="보관함에서 찾기" autocomplete="off" spellcheck="false">
         <div class="seg lib-view" id="lib-view" role="group" aria-label="보관함 보기"><button type="button" data-v="0">카드</button><button type="button" data-v="1">목록</button></div>
       </div>
       <div id="library" class="library"></div>
       <div id="made-list" class="library hidden" role="tabpanel" aria-label="다른 사람이 만든 곡"></div>
+      <div id="rank-list" class="rank-panel hidden" role="tabpanel" aria-label="랭킹"></div>
     </div>
 
     <aside class="col-right glass">

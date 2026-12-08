@@ -1162,6 +1162,28 @@ class Scores:
         rows.sort(key=lambda wr: (-wr[1]["score"], wr[1]["at"]))
         return [r | {"name": cls.name_of(w, r.get("name", "?")), "me": w == me} for w, r in rows[:limit]]
 
+    # what the player had set for the clear, shown to everyone on the board: numbers clamped to the
+    # ranges the game allows, switches as 0/1, the skin by its name
+    SET_NUM = {"speed": (1.0, 10.0), "offset": (-300, 300), "voffset": (-300, 300), "yoff": (-300, 300)}
+    SET_FLAG = ("tap", "yt", "persp", "mv")
+
+    @classmethod
+    def clean_set(cls, st) -> dict | None:
+        if not isinstance(st, dict):
+            return None
+        out: dict = {}
+        for k, (lo, hi) in cls.SET_NUM.items():
+            v = st.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v):
+                v = min(hi, max(lo, float(v)))
+                out[k] = round(v, 1) if k == "speed" else int(round(v))
+        for k in cls.SET_FLAG:
+            if k in st:
+                out[k] = 1 if st.get(k) else 0
+        if isinstance(st.get("skin"), str) and st["skin"].strip():
+            out["skin"] = st["skin"].strip()[:40]
+        return out or None
+
     @classmethod
     def add(cls, key: str, b: dict) -> bool:
         try:
@@ -1170,6 +1192,12 @@ class Scores:
                  "at": time.time()}
         except (KeyError, TypeError, ValueError):
             raise HTTPException(400, "bad score") from None
+        st = cls.clean_set(b.get("set"))
+        if st:
+            r["set"] = st
+        for k in ("title", "artist"):   # so the ranking can name songs nobody here has any more
+            if isinstance(b.get(k), str) and b[k].strip():
+                r[k] = b[k].strip()[:160]
         if not (0 <= r["score"] <= 1_000_000 and 0 <= r["rate"] <= 100 and r["rank"] in cls.RANKS):
             raise HTTPException(400, "bad score")
         if r["rank"] == "D":   # played to the end, but not cleared
@@ -1186,6 +1214,67 @@ class Scores:
             board[who] = r
             write_json(cls.FILE, cls.data)
         return True
+
+
+    @classmethod
+    def ranking(cls, limit: int = 100, top: int = 30) -> list:
+        """every player's clears added up: total of their best scores, how many clears, S or better,
+        full combos; each with their best records (song, key mode, difficulty, settings)"""
+        me = cls.who()
+        with cls.lock:
+            data = {k: {w: dict(r) for w, r in v.items()} for k, v in cls.load().items()}
+        known = {m["id"]: m for m in all_made()}
+        info: dict = {}
+
+        def song(sid: str, r: dict) -> dict:
+            if sid not in info:
+                m = known.get(sid)
+                if m is None:
+                    d = made_copy(sid)
+                    try:
+                        m = read_json(d / "meta.json") if d else None
+                    except Exception:  # noqa: BLE001
+                        m = None
+                info[sid] = {k: m.get(k) for k in ("title", "artist", "track", "music_artist")} if m else None
+            if r.get("private"):
+                return {"title": "직접 올린 곡", "artist": "", "private": True}
+            t = info[sid] or named.get(sid)   # what a player's game called it, from any of its records
+            return t or {"title": "알 수 없는 곡", "artist": ""}
+
+        players: dict = {}
+        named: dict = {}
+        for key, board in data.items():
+            parts = key.split("|", 2)
+            if len(parts) != 3:
+                continue
+            sid, keys, diff = parts
+            for w, r in board.items():
+                r = r | {"sid": sid, "keys": int(keys), "diff": diff}
+                if sid.startswith("up_") and w != me:   # someone's own file: not ours to name
+                    r.pop("title", None); r.pop("artist", None); r["private"] = True
+                elif r.get("title"):
+                    named.setdefault(sid, {"title": r["title"], "artist": r.get("artist") or ""})
+                players.setdefault(w, []).append(r)
+        out = []
+        for w, recs in players.items():
+            recs.sort(key=lambda r: (-r["score"], r.get("at", 0)))
+            last = max(recs, key=lambda r: r.get("at", 0))
+            out.append({
+                "name": cls.name_of(w, last.get("name", "?")), "me": w == me,
+                "total": sum(r["score"] for r in recs), "clears": len(recs),
+                "s": sum(r["rank"] in ("S+", "S") for r in recs), "fc": sum(bool(r.get("fc")) for r in recs),
+                "ap": sum(bool(r.get("ap")) for r in recs),
+                "rate": round(sum(r["rate"] for r in recs) / len(recs), 2), "at": last.get("at", 0),
+                "recs": [{k: r[k] for k in ("sid", "keys", "diff", "score", "rate", "rank", "fc", "ap", "at") if k in r}
+                         | {"set": r.get("set"), "song": song(r["sid"], r)} for r in recs[:top]],
+            })
+        out.sort(key=lambda p: (-p["total"], -p["clears"], p["name"]))
+        return out[:limit]
+
+
+@app.get("/api/ranking")
+def ranking_get():
+    return Scores.ranking()
 
 
 @app.get("/api/scores/{sid}")

@@ -647,8 +647,13 @@ const Made = {
     $$('#lib-tabs button').forEach((b) => { const on = b.dataset.t === t; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
     $('#library').classList.toggle('hidden', t !== 'lib');
     $('#made-list').classList.toggle('hidden', t !== 'made');
+    $('#rank-list').classList.toggle('hidden', t !== 'rank');
+    // the ranking is people, not songs: nothing to search or lay out as cards
+    $('#lib-find').classList.toggle('hidden', t === 'rank');
+    $('#lib-view').classList.toggle('hidden', t === 'rank');
     $('#lib-find').placeholder = t === 'lib' ? '보관함에서 찾기' : '만든 곡에서 찾기';
     libFind();
+    if (t === 'rank') Rank.load();
   },
 };
 $$('#lib-tabs button').forEach((b) => b.addEventListener('click', () => Made.show(b.dataset.t)));
@@ -673,7 +678,7 @@ function libFind() {
   if (Made.list.length) $('#made-count').textContent = q ? `${m} / ${Made.list.length}곡` : `${Made.list.length}곡`;
   const onLib = Made.tab === 'lib', total = onLib ? songs.length : Made.list.length;
   let none = $('#lib-none');
-  if (q && !(onLib ? n : m) && total) {
+  if (q && !(onLib ? n : m) && total && Made.tab !== 'rank') {
     if (!none) { none = document.createElement('div'); none.id = 'lib-none'; none.className = 'empty-lib'; }
     $(onLib ? '#library' : '#made-list').after(none);
     none.textContent = `"${$('#lib-find').value.trim()}" 검색 결과 없음. 위 검색창에서 유튜브로 찾을 수 있습니다.`;
@@ -820,19 +825,102 @@ const Board = {
     this.cache.set(k, { at: Date.now(), list });
     if (this.shown === k && $('#d-board')) this.fill($('#d-board'), list, diff);
   },
+  open: '',   // the row showing its settings: "<board key>|<name>"
   fill(box, list, diff) {
-    const head = `<div class="d-label">이 난이도를 깬 사람 <small>${list.length ? `${list.length}명, 점수 높은 순` : 'C 랭크(75%) 이상으로 완주하면 등록'}</small></div>`;
+    const head = `<div class="d-label">이 난이도를 깬 사람 <small>${list.length ? `${list.length}명, 눌러서 설정 보기` : 'C 랭크(75%) 이상으로 완주하면 등록'}</small></div>`;
     if (!list.length) { box.innerHTML = `${head}<div class="board-empty">아직 기록 없음</div>`; return; }
+    const at = (r) => `${this.shown}|${r.name}`;
     box.innerHTML = head + `<ol class="board">${list.map((r, i) => `<li class="${r.me ? 'me' : ''}">
+      <button type="button" class="b-row" data-i="${i}" aria-expanded="${this.open === at(r)}">
       <span class="b-no">${i + 1}</span><span class="b-name">${esc(r.name)}${r.me ? ' <small>나</small>' : ''}</span>
-      <span class="b-rank r-${r.rank === 'S+' ? 'sp' : r.rank.toLowerCase()}">${r.rank}</span>
-      <span class="b-score">${r.score.toLocaleString()}<small>${r.rate.toFixed(2)}%${r.ap ? ' · AP' : r.fc ? ' · FC' : ''}</small></span></li>`).join('')}</ol>`;
+      ${rankTag(r.rank)}
+      <span class="b-score">${r.score.toLocaleString()}<small>${r.rate.toFixed(2)}%${r.ap ? ' · AP' : r.fc ? ' · FC' : ''}</small></span></button>
+      <div class="b-set${this.open === at(r) ? '' : ' hidden'}">${setChips(r.set)}</div></li>`).join('')}</ol>`;
+    $$('.b-row', box).forEach((b) => b.addEventListener('click', () => {
+      const r = list[+b.dataset.i], on = b.getAttribute('aria-expanded') !== 'true';
+      $$('.b-row', box).forEach((x) => { x.setAttribute('aria-expanded', 'false'); x.nextElementSibling.classList.add('hidden'); });
+      b.setAttribute('aria-expanded', on); b.nextElementSibling.classList.toggle('hidden', !on);
+      this.open = on ? at(r) : '';
+    }));
   },
   async submit(sid, keys, diff, res) {
     try {
       const r = await api.post(`${API}/api/scores/${encodeURIComponent(sid)}`, { keys, diff, ...res });
       if (r && Array.isArray(r.board)) this.cache.set(this.key(sid, keys, diff), { at: Date.now(), list: r.board });
+      Rank.at = 0;   // the next look at the ranking asks again
     } catch (_) { /* offline, or an older server program: the board just isn't there */ }
+  },
+};
+
+const rankTag = (rank) => `<span class="b-rank r-${rank === 'S+' ? 'sp' : rank.toLowerCase()}">${rank}</span>`;
+const diffLabel = (d) => (isImport(d) ? '가져온 채보' : DIFF_NAMES[d] || d);
+
+/* What someone played a clear with, as the result screen sent it. Records from before this was kept
+   have none. Keyboard play goes by the key delay, YouTube audio by its own sync. */
+function setChips(st) {
+  if (!st) return '<p class="set-none">설정 기록 없음 (설정을 저장하기 전에 깬 기록)</p>';
+  const c = [['방식', st.tap ? '탭' : '키보드']];
+  if (st.tap && st.persp != null) c.push(['원근', st.persp ? '켬' : '끔']);
+  if (st.speed != null) c.push(['속도', st.speed.toFixed(1)]);
+  c.push(['음원', st.yt ? '유튜브' : '내 PC']);
+  if (st.yt) { if (st.yoff != null) c.push(['유튜브 싱크', fmtMs(st.yoff)]); }
+  else if (st.offset != null) c.push(['키 딜레이', fmtMs(st.offset)]);
+  if (st.voffset != null) c.push(['화면 싱크', fmtMs(st.voffset)]);
+  c.push(['스킨', st.skin || '기본']);
+  if (st.mv != null) c.push(['뮤비 배경', st.mv ? '켬' : '끔']);
+  return `<dl class="set-chips">${c.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(String(v))}</dd></div>`).join('')}</dl>`;
+}
+
+/* The ranking tab: everyone on the server computer, by the sum of their best score on each chart they
+   cleared. A player opens to the charts they cleared, best first, each with the settings it was played with. */
+const Rank = {
+  list: null, at: 0, open: '',
+  note: (t) => `<p class="rank-note">${t}</p>`,
+  async load() {
+    const box = $('#rank-list');
+    if (this.list) this.fill(); else box.innerHTML = this.note('불러오는 중…');
+    if (this.list && Date.now() - this.at < 30000) return;
+    let list;
+    try { list = await api.get(API + '/api/ranking', 8000); } catch (e) {
+      if (!this.list) box.innerHTML = this.note(/404|Not Found/i.test(e.message) ? '서버 프로그램이 예전 버전이라 랭킹이 없습니다. 서버를 업데이트하면 보입니다.' : `랭킹을 불러오지 못했습니다. ${esc(e.message)}`);
+      return;
+    }
+    if (!Array.isArray(list)) return;
+    this.list = list; this.at = Date.now();
+    if (Made.tab === 'rank') this.fill();
+  },
+  fill() {
+    const box = $('#rank-list'), L = this.list;
+    if (!L.length) { box.innerHTML = this.note('아직 완주한 사람이 없습니다. C 랭크(75%) 이상으로 끝까지 치면 여기에 올라옵니다.'); return; }
+    box.innerHTML = this.note('곡과 난이도마다 가장 높은 점수를 모두 더한 순서입니다. 이름을 누르면 깬 곡과 그때 쓴 설정이 보입니다.')
+      + `<ol class="rk-players">${L.map((p, i) => {
+        const on = this.open === p.name;
+        return `<li class="${p.me ? 'me' : ''}">
+        <button type="button" class="rk-row" data-i="${i}" aria-expanded="${on}">
+          <span class="rk-no">${i + 1}</span>
+          <span class="rk-who"><b>${esc(p.name)}${p.me ? ' <small>나</small>' : ''}</b>
+            <span class="rk-stats">${p.clears}곡 완주, S 이상 ${p.s}, FC ${p.fc}${p.ap ? `, AP ${p.ap}` : ''}, 평균 ${p.rate.toFixed(2)}%</span></span>
+          <span class="rk-total">${p.total.toLocaleString()}<small>합계 점수</small></span>
+        </button>
+        <div class="rk-recs${on ? '' : ' hidden'}">${on ? this.recs(p) : ''}</div></li>`;
+      }).join('')}</ol>`;
+    $$('.rk-row', box).forEach((b) => b.addEventListener('click', () => {
+      const p = L[+b.dataset.i];
+      this.open = this.open === p.name ? '' : p.name;
+      const keep = box.scrollTop;
+      this.fill();
+      box.scrollTop = keep;
+    }));
+  },
+  recs(p) {
+    const more = p.clears > p.recs.length ? `<p class="rank-note">점수 높은 ${p.recs.length}곡만 표시</p>` : '';
+    return `<ol class="rk-list">${p.recs.map((r) => `<li>
+      <div class="rk-rec">
+        <span class="rk-song"><b>${esc(r.song.track || r.song.title || '')}</b><small>${esc(r.song.music_artist || r.song.artist || '')}</small></span>
+        <span class="rk-chart" style="--c:${DIFF_COLORS[r.diff] || '#bf5af2'}">${r.keys}K ${esc(diffLabel(r.diff))}</span>
+        ${rankTag(r.rank)}
+        <span class="b-score">${r.score.toLocaleString()}<small>${r.rate.toFixed(2)}%${r.ap ? ' · AP' : r.fc ? ' · FC' : ''}</small></span>
+      </div>${setChips(r.set)}</li>`).join('')}</ol>${more}`;
   },
 };
 
@@ -2178,6 +2266,13 @@ const Skins = {
 };
 
 class Game {
+  // the settings this play ran with, kept with a clear so others can see them on the board
+  playSet() {
+    const skin = GEARS[S.skin] || (this.sk ? (Skins.list.find((m) => m.id === S.skin)?.name || '사용자 스킨') : '');
+    return { speed: S.speed, offset: S.offset, voffset: S.voffset, yoff: S.yoff, tap: S.tap > 0 ? 1 : 0,
+      yt: this.yt ? 1 : 0, persp: this.persp ? 1 : 0, mv: this.mvOn ? 1 : 0, skin };
+  }
+
   constructor() {
     this.cv = $('#game-canvas');
     this.g = this.cv.getContext('2d');
@@ -4360,7 +4455,10 @@ class Game {
     const prev = BEST[key];
     let newBest = false;
     if (!this.auto && (!prev || score > prev.score)) { BEST[key] = { score, rate, rank, fc }; saveBest(); newBest = true; }
-    if (!this.auto && rank !== 'D') Board.submit(this.song.id, this.keys, this.diff, { score, rate, rank, fc, ap, combo: this.maxCombo });
+    if (!this.auto && rank !== 'D') {
+      Board.submit(this.song.id, this.keys, this.diff, { score, rate, rank, fc, ap, combo: this.maxCombo,
+        set: this.playSet(), title: songTitle(this.song), artist: songArtist(this.song) });
+    }
 
     $('#res-rank').textContent = rank;
     $('#res-rank').style.animation = 'none'; void $('#res-rank').offsetWidth; $('#res-rank').style.animation = '';
