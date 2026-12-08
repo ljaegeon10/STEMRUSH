@@ -2265,7 +2265,68 @@ const Skins = {
   },
 };
 
+/* Glows in the game, made once through an SVG filter and then only copied. The canvas's shadowBlur
+   blurred the combo, the judgement word and the disc's halo again on every frame; now a picture is
+   blurred when what it shows changes (a new combo number, another song's colour) and drawn as it is
+   otherwise. Browsers whose canvas has no filter make the same picture once with shadowBlur. */
+const Glow = {
+  pics: new Map(), ids: new Map(), MAX: 32,
+  svg: typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype,
+  // the filter for a halo of this colour and blur (in pixels of the picture); keep: the shape stays on top
+  filter(sd, color, keep) {
+    const k = `${sd}|${color}|${keep}`;
+    let id = this.ids.get(k);
+    if (!id) {
+      id = `glow-${this.ids.size + 1}`;
+      $('#fx-defs').insertAdjacentHTML('beforeend', `<filter id="${id}" x="-50%" y="-50%" width="200%" height="200%" color-interpolation-filters="sRGB">
+        <feFlood flood-color="${color}" result="c"/><feComposite in="c" in2="SourceAlpha" operator="in" result="s"/>
+        <feGaussianBlur in="s" stdDeviation="${sd}" result="b"/>
+        ${keep ? '<feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>' : ''}</filter>`);
+      this.ids.set(k, id);
+    }
+    return id;
+  },
+  // what draw() puts in a w x h box (CSS pixels), with a halo like shadowBlur = blur in that colour
+  make(key, w, h, dpr, blur, color, draw, keep = true) {
+    let c = this.pics.get(key);
+    if (c) { this.pics.delete(key); this.pics.set(key, c); return c; }   // kept: last used goes last
+    const pad = Math.ceil(blur * 1.5) + 2, W = Math.max(1, Math.ceil((w + pad * 2) * dpr)), H = Math.max(1, Math.ceil((h + pad * 2) * dpr));
+    const a = document.createElement('canvas'); a.width = W; a.height = H;
+    const ag = a.getContext('2d');
+    ag.scale(dpr, dpr); ag.translate(pad, pad); draw(ag);
+    c = document.createElement('canvas'); c.width = W; c.height = H;
+    const cg = c.getContext('2d');
+    if (this.svg) {
+      cg.filter = `url(#${this.filter(+(blur * dpr / 2).toFixed(1), color, keep)})`;
+      cg.drawImage(a, 0, 0);
+      cg.filter = 'none';
+    } else {
+      cg.shadowColor = color; cg.shadowBlur = blur * dpr;
+      if (keep) cg.drawImage(a, 0, 0);
+      else { cg.shadowOffsetX = W; cg.drawImage(a, -W, 0); }   // the halo alone
+    }
+    c.pad = pad; c.cw = W / dpr; c.ch = H / dpr;
+    this.pics.set(key, c);
+    if (this.pics.size > this.MAX) this.pics.delete(this.pics.keys().next().value);
+    return c;
+  },
+  // a picture from make(), its box's corner at x, y
+  put(g, c, x, y) { g.drawImage(c, x - c.pad, y - c.pad, c.cw, c.ch); },
+};
+
 class Game {
+  // a line of text centred on (0, 0) of its baseline, with a glow; fill: a colour, or (ctx, width) => a gradient
+  glowText(g, text, size, font, fill, color, blur) {
+    g.font = font;
+    const tw = g.measureText(text).width, fk = typeof fill === 'string' ? fill : fill.key;
+    const c = Glow.make(`t|${font}|${fk}|${color}|${blur}|${this.dpr}|${text}`, tw, size * 1.3, this.dpr, blur, color, (x) => {
+      x.font = font; x.textBaseline = 'alphabetic';
+      x.fillStyle = typeof fill === 'string' ? fill : fill(x, tw);
+      x.fillText(text, 0, size);
+    });
+    Glow.put(g, c, -tw / 2, -size);
+  }
+
   // the settings this play ran with, kept with a clear so others can see them on the board
   playSet() {
     const skin = GEARS[S.skin] || (this.sk ? (Skins.list.find((m) => m.id === S.skin)?.name || '사용자 스킨') : '');
@@ -3881,9 +3942,8 @@ class Game {
       g.font = `700 ${cs}px ${FF}`;
       g.fillStyle = this.groove.level >= 3 ? this.tc(1) : '#ffffff';
       g.globalAlpha = 0.95;
-      if (S.fx > 0) { g.shadowColor = this.groove.level >= 2 ? this.tc(0.8) : 'rgba(0,0,0,0.35)'; g.shadowBlur = 16; }
-      g.fillText(String(this.combo), 0, 0);
-      g.shadowBlur = 0;
+      if (S.fx > 0) this.glowText(g, String(this.combo), cs, g.font, g.fillStyle, this.groove.level >= 2 ? this.tc(0.8) : 'rgba(0,0,0,0.35)', 16);
+      else g.fillText(String(this.combo), 0, 0);
       g.font = `700 12px ${FF}`;
       g.fillStyle = 'rgba(255,255,255,0.55)';
       if ('letterSpacing' in g) g.letterSpacing = '3px';
@@ -3902,11 +3962,11 @@ class Game {
       g.scale(sc, sc);
       g.globalAlpha = clamp(1 - (age - 0.32) / 0.18, 0, 1);
       g.textAlign = 'center';
-      g.font = `800 ${Math.round(this.ts * 0.25)}px ${FF}`;
-      if (S.fx > 0) { g.shadowColor = 'rgba(0,0,0,0.35)'; g.shadowBlur = 12; }
+      const js = Math.round(this.ts * 0.25);
+      g.font = `800 ${js}px ${FF}`;
       g.fillStyle = j.jd.color;
-      g.fillText(j.jd.name, 0, 0);
-      g.shadowBlur = 0;
+      if (S.fx > 0) this.glowText(g, j.jd.name, js, g.font, j.jd.color, 'rgba(0,0,0,0.35)', 12);
+      else g.fillText(j.jd.name, 0, 0);
       if (j.jd !== MISS && j.jd.id !== 'perfect' && !j.tail) {
         g.font = `700 12px ${FF}`;
         g.fillStyle = j.d < 0 ? '#64d2ff' : '#ff9f0a';
@@ -4004,16 +4064,15 @@ class Game {
         g.translate(cx, y);
         const sc = 1.35 - 0.35 * (1 - (1 - pop) ** 3);
         g.scale(sc, sc);
-        g.font = `900 ${Math.round(big)}px ${FF}`;
-        const tw = g.measureText(fcs.ap ? 'ALL PERFECT' : 'FULL COMBO').width;
-        const grad = g.createLinearGradient(-tw / 2, 0, tw / 2, 0);
-        if (fcs.ap) { grad.addColorStop(0, '#ffe58a'); grad.addColorStop(0.5, '#fff'); grad.addColorStop(1, '#ffc24d'); }
-        else { grad.addColorStop(0, '#7dffb0'); grad.addColorStop(0.5, '#fff'); grad.addColorStop(1, '#5ee0ff'); }
-        g.shadowColor = fcs.ap ? 'rgba(255,200,80,0.8)' : 'rgba(80,255,170,0.7)';
-        g.shadowBlur = 24;
-        g.fillStyle = grad;
-        g.fillText(fcs.ap ? 'ALL PERFECT' : 'FULL COMBO', 0, 0);
-        g.shadowBlur = 0;
+        const bs = Math.round(big), stops = fcs.ap ? ['#ffe58a', '#fff', '#ffc24d'] : ['#7dffb0', '#fff', '#5ee0ff'];
+        const grad = (x, tw) => {
+          const gr = x.createLinearGradient(0, 0, tw, 0);
+          stops.forEach((s, i) => gr.addColorStop(i / 2, s));
+          return gr;
+        };
+        grad.key = stops.join();
+        this.glowText(g, fcs.ap ? 'ALL PERFECT' : 'FULL COMBO', bs, `900 ${bs}px ${FF}`, grad,
+          fcs.ap ? 'rgba(255,200,80,0.8)' : 'rgba(80,255,170,0.7)', 24);
         g.font = `800 ${Math.round(big * 0.38)}px ${FF}`;
         g.fillStyle = 'rgba(255,255,255,0.85)';
         g.fillText(fcs.ap ? '올 퍼펙트' : '풀 콤보', 0, big * 0.62);
@@ -4228,10 +4287,19 @@ class Game {
     const ang = Math.max(0, t) * Math.PI * 2 * (bpm / 60) / 16;   // one turn every 4 bars
     const sc = 1 + (S.fx ? this.pulse * (mini ? 0.04 : 0.025) : 0);
     g.save();
-    if (S.fx && !mini) { g.shadowColor = this.tc(0.3 + this.bassGlow * 0.4); g.shadowBlur = 26 + this.pulse * 24; }
+    if (S.fx && !mini) {   // the halo in the song's colour, breathing with the beat and the bass
+      const r = Math.round(R), halo = Glow.make(`disc|${r}|${this.tc(1)}|${this.dpr}`, r * 2, r * 2, this.dpr, 38, this.tc(1), (x) => {
+        x.fillStyle = '#000'; x.beginPath(); x.arc(r, r, r, 0, Math.PI * 2); x.fill();
+      }, false);
+      const hs = sc * (0.96 + this.pulse * 0.1);
+      g.save();
+      g.globalAlpha = clamp(0.3 + this.bassGlow * 0.4, 0, 1);
+      g.translate(cx, cy); g.scale(hs, hs);
+      Glow.put(g, halo, -r, -r);
+      g.restore();
+    }
     g.fillStyle = '#000';
     g.beginPath(); g.arc(cx, cy, R * sc, 0, Math.PI * 2); g.fill();
-    g.shadowBlur = 0;
     g.translate(cx, cy); g.rotate(ang); g.scale(sc, sc);
     g.drawImage(this.disc, -R, -R, R * 2, R * 2);
     g.restore();
@@ -5181,12 +5249,15 @@ const Start = {
     $('#start').classList.add('gone');
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    $('#fx-defs').pauseAnimations?.();   // the title's colour drift
   },
   go() { AudioSys.unlock(); Full.auto(); this.hide(); },
   run() {
     if (this.raf) return;
     if (!this.t0) this.t0 = performance.now();
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const defs = $('#fx-defs');
+    if (still) { defs.pauseAnimations?.(); defs.setCurrentTime?.(0); } else defs.unpauseAnimations?.();
     const step = (now) => {
       this.draw((now - this.t0) / 1000, still);
       this.raf = still || !this.shown ? 0 : requestAnimationFrame(step);

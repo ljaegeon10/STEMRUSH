@@ -603,19 +603,13 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 #start-stems { position: absolute; inset: 0; width: 100%; height: 100%; }
 .start-main { position: relative; width: min(560px, 100%); }
 .start-logo { position: relative; }
-/* the title glows like a tube, its halo drifting slowly through the stem colours */
-@property --glow { syntax: '<color>'; inherits: true; initial-value: #ff696155; }
-.start-mark { --glow: #ff696155;
-  text-shadow: 0 0 1px rgba(255, 255, 255, .55), 0 0 10px var(--glow), 0 0 30px var(--glow), 0 0 64px var(--glow);
-  animation: start-glow 14s linear infinite; }
-@keyframes start-glow {
-  0%, 100% { --glow: #ff696155; }
-  20% { --glow: #ff9f0a50; }
-  40% { --glow: #30d15848; }
-  60% { --glow: #64d2ff55; }
-  80% { --glow: #7d7aff60; }
-}
-@media (prefers-reduced-motion: reduce) { .start-mark { animation: none; } }
+/* the title glows like a tube, its halo drifting slowly through the stem colours: an SVG filter
+   (#neon-title in index.html). It used to be four text-shadows animated by CSS, which went on being
+   worked out on every frame after the title was gone, all through the game. Now the filter's colour
+   stops with the start screen (Start.hide) and the hidden title has no filter at all. */
+.fx-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
+.start-mark { filter: url(#neon-title); }
+.start.gone .start-mark { filter: none; }
 .start-mark { margin: 0; font-size: clamp(54px, 10vw, 120px); font-weight: 900; line-height: .86; letter-spacing: -.055em; }
 .start-lead { margin: 18px 0 32px; color: var(--label); font-size: clamp(19px, 2.2vw, var(--fs-2xl)); font-weight: 700; letter-spacing: -.02em; }
 .start-panel { max-width: 400px; padding: 18px; border-radius: var(--r-lg); }

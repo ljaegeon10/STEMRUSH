@@ -289,6 +289,25 @@
   </div>
 </div>
 
+<!-- the glows, as SVG filters: the title's (its colour drifting through the stem colours, stopped while the
+     title is out of sight) and the game's, which game.js adds here and bakes into pictures once -->
+<svg id="fx-defs" class="fx-defs" width="0" height="0" aria-hidden="true" focusable="false">
+  <filter id="neon-title" x="-30%" y="-60%" width="160%" height="220%" color-interpolation-filters="sRGB">
+    <feFlood flood-color="#ff6961" flood-opacity=".34" result="c">
+      <animate attributeName="flood-color" dur="14s" repeatCount="indefinite" keyTimes="0;.2;.4;.6;.8;1"
+        values="#ff6961;#ff9f0a;#30d158;#64d2ff;#7d7aff;#ff6961"/>
+    </feFlood>
+    <feComposite in="c" in2="SourceAlpha" operator="in" result="tube"/>
+    <feGaussianBlur in="tube" stdDeviation="5" result="near"/>
+    <feGaussianBlur in="tube" stdDeviation="15" result="mid"/>
+    <feGaussianBlur in="tube" stdDeviation="32" result="far"/>
+    <feFlood flood-color="#fff" flood-opacity=".55" result="w"/>
+    <feComposite in="w" in2="SourceAlpha" operator="in" result="wt"/>
+    <feGaussianBlur in="wt" stdDeviation=".5" result="edge"/>
+    <feMerge><feMergeNode in="far"/><feMergeNode in="mid"/><feMergeNode in="near"/><feMergeNode in="edge"/><feMergeNode in="SourceGraphic"/></feMerge>
+  </filter>
+</svg>
+
 <!-- ======================== START: the title, then signing in ======================== -->
 <div id="start" class="start" data-state="wait">
   <canvas id="start-stems" aria-hidden="true"></canvas>
