@@ -2921,6 +2921,9 @@ class Game {
     this.noteH = ref ? Math.max(4, Math.round((this.noteHW || this.laneW) * ref.height / ref.width)) : Math.max(12, Math.round(this.laneW * 0.24));
     this.recH = rec ? Math.round(this.laneW * rec.height / rec.width) : 0;
     this.recTop = H - this.recH - sk.recOff * s;
+    // tap mode: the skin's line at the same height as the built-in gear's (at the screen's foot the
+    // thumbs hid it and the keys were a thin strip); touch pads fill the room under the keys
+    if (S.tap) this.recTop = Math.min(this.recTop, Math.round(H * (W > H ? 0.76 : 0.72) - sk.hitPos * s));
     // the hit line, as Quaver places it: a due note's BOTTOM edge sits on it, the hit-position
     // picture sits right above it, bar lines cross it
     this.hitY = Math.round(this.recTop + sk.hitPos * s);
@@ -3374,6 +3377,7 @@ class Game {
     if (!sk.recOver) this.drawReceptors(g);
     this.drawSkinNotes(g, t, yOf);
     if (sk.recOver) this.drawReceptors(g);
+    if (S.tap) this.drawPads(g, this.recTop + this.recH + 8);
     // hit lighting plays once per hit; hold lighting loops while a long note is held
     for (let l = 0; l < K; l++) {
       const cx = this.laneX(l) + lw / 2 + sk.hlX * s, cy = this.recTop + this.recH / 2 + sk.hlY * s;
@@ -3404,9 +3408,9 @@ class Game {
   }
 
   // touch screens: a pad under each lane where the thumb goes; it sinks and lights up when pressed
-  drawPads(g) {
-    const K = this.keys, lw = this.laneW, jy = this.judgeY, H = this.H;
-    const top = jy + 10, h = Math.min(H - top - 12, Math.round(lw * 1.7));
+  drawPads(g, top = this.judgeY + 10) {
+    const K = this.keys, lw = this.laneW, H = this.H;
+    const h = Math.min(H - top - 12, Math.round(lw * 1.7));
     if (h < 28) return;
     for (let l = 0; l < K; l++) {
       const on = !!(this.pressed[l] || (this.auto && this.beam[l] > 0.6));
