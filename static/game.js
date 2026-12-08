@@ -355,8 +355,18 @@ const Auth = {
 };
 // pictures can't send headers: the session goes along in the address (?st=)
 const withAuth = (url) => (ON_SERVER && Auth.token ? `${url}${url.includes('?') ? '&' : '?'}st=${encodeURIComponent(Auth.token)}` : url);
-$('#login-form').addEventListener('submit', (e) => { e.preventDefault(); Auth.send('login'); });
-$('#btn-signup').addEventListener('click', () => Auth.send('signup'));
+$('#login-form').addEventListener('submit', (e) => { e.preventDefault(); Auth.send($('#login-form').dataset.mode === 'signup' ? 'signup' : 'login'); });
+// 로그인 / 새로 가입: one form, the tab says which
+$$('.login-tabs button').forEach((b) => b.addEventListener('click', () => {
+  const m = b.dataset.m, f = $('#login-form');
+  f.dataset.mode = m;
+  $$('.login-tabs button').forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', x === b); });
+  $('#login-go').textContent = m === 'signup' ? '가입하고 시작' : '로그인';
+  $('#login-pw').autocomplete = m === 'signup' ? 'new-password' : 'current-password';
+  $('#login-note').textContent = m === 'signup' ? '이름과 비밀번호를 정하세요. 가입하면 싱크 보정부터 합니다.' : '처음이면 위의 새로 가입을 누르세요.';
+  $('#login-err').textContent = '';
+  $('#login-name').focus();
+}));
 
 // fetch, once more if the connection dropped (the server computer is often far away, through a tunnel);
 // still nothing: say so in words, not the browser's "NetworkError" / "Failed to fetch"
@@ -678,6 +688,7 @@ function renderDetailEmpty() {
 }
 
 let detailState = { levels: null, imps: null };
+let patsOpen = '';   // the song whose pattern list is opened all the way
 /* the picked song's highlight, looping softly in the list until a game starts or another screen opens */
 const Preview = {
   want: '', cur: null, cache: new Map(),
@@ -829,7 +840,7 @@ function renderDetail() {
   const s = selected;
   const d = $('#detail');
   const { levels, imps } = detailState;
-  const keep = d.scrollTop;
+  const keep = $('.d-scroll', d)?.scrollTop || 0;
   const pick = pickedImport(s.id, imps);
   const best = BEST[pick ? `${s.id}|${pick.keys}|osu:${pick.id}` : `${s.id}|${S.keys}|${S.diff}`];
   const lv = levels && levels[S.diff];
@@ -837,7 +848,10 @@ function renderDetail() {
   const pats = lv ? Object.entries(lv.patterns).sort((a, b) => b[1] - a[1]) : [];
   const facts = [`<span><b>${Math.round(s.bpm || 0)}</b> BPM</span>`, `<span><b>${fmtTime(s.duration || 0)}</b></span>`,
     `<span>${s.method === 'demucs' ? 'Demucs 6트랙 분리' : '간이 분리'}</span>`];
+  const showAll = patsOpen === s.id, PAT_FEW = 4;
+  const patShown = showAll ? pats : pats.slice(0, PAT_FEW), patMore = pats.length - PAT_FEW;
   d.innerHTML = `
+    <div class="d-scroll">
     <div class="d-head">
       <div class="disc-wrap"><div class="disc"><img id="d-disc" alt=""></div>
         <label class="cover-edit" title="앨범 커버 바꾸기">${icon('pencil')}<input type="file" id="cover-file" accept="image/*"></label></div>
@@ -846,10 +860,12 @@ function renderDetail() {
         <div class="d-facts">${facts.join('')}</div></div>
     </div>
     <div class="d-body">
-      <div class="d-label">플레이 방식 <small>${S.tap ? '레인이 화면을 가득 채우고 곡 정보는 위에' : '가운데 기어, 옆에 곡 정보'}</small></div>
-      <div class="seg" id="tapseg"><button data-v="0" class="${S.tap ? '' : 'on'}">키보드</button><button data-v="1" class="${S.tap ? 'on' : ''}">탭</button></div>
-      <div class="d-label">키 모드</div>
-      <div class="seg" id="keyseg">${[4, 5, 6, 7].map((k) => `<button data-k="${k}" class="${k === S.keys ? 'on' : ''}">${k}K</button>`).join('')}</div>
+      <div class="d-pair">
+        <div><div class="d-label">플레이 방식</div>
+          <div class="seg" id="tapseg"><button data-v="0" class="${S.tap ? '' : 'on'}">키보드</button><button data-v="1" class="${S.tap ? 'on' : ''}">탭</button></div></div>
+        <div><div class="d-label">키 모드</div>
+          <div class="seg" id="keyseg">${[4, 5, 6, 7].map((k) => `<button data-k="${k}" class="${k === S.keys ? 'on' : ''}">${k}K</button>`).join('')}</div></div>
+      </div>
       ${S.tap ? '' : `<div class="d-keys">${KEYMAPS[S.keys].map((c) => `<kbd>${esc(keyName(c))}</kbd>`).join('')}</div>`}
       <div class="d-label">난이도 <small>음원 분석 채보</small></div>
       <div class="diffs">${['soeasy', 'easy', 'normal', 'hard', 'extreme'].map((df) => {
@@ -872,19 +888,23 @@ function renderDetail() {
       ${pick ? `<div class="d-label">채보 정보</div>
       <div class="patterns"><span class="pat">만든 사람<b>${esc(pick.creator || '알 수 없음')}</b></span><span class="pat">롱노트<b>${pick.longs}</b></span><span class="pat">초당 노트<b>${pick.nps}</b></span></div>` : `
       ${lv && lv.sources ? sourceMix(lv) : ''}
-      <div class="d-label">패턴</div>
-      <div class="patterns">${lv ? (pats.length ? pats.map(([k, v]) => `<span class="pat">${PAT_KO[k] || k}<b>${v}</b></span>`).join('') : '<span class="muted">단순 리듬 위주</span>') : '<span class="muted">계산 중</span>'}
-        ${lv ? `<span class="pat">롱노트<b>${lv.longs}</b></span><span class="pat">초당 노트<b>${lv.nps_avg}</b></span>` : ''}</div>`}
+      <div class="d-label">많이 나오는 패턴</div>
+      <div class="patterns">${lv ? (pats.length ? patShown.map(([k, v]) => `<span class="pat">${PAT_KO[k] || k}<b>${v}</b></span>`).join('') : '<span class="muted">단순 리듬 위주</span>') : '<span class="muted">계산 중</span>'}
+        ${lv ? `<span class="pat">롱노트<b>${lv.longs}</b></span><span class="pat">초당 노트<b>${lv.nps_avg}</b></span>` : ''}
+        ${lv && patMore > 0 ? `<button type="button" class="pat pat-more" id="pat-more" aria-expanded="${showAll}">${showAll ? '접기' : `${patMore}개 더 보기`}</button>` : ''}</div>`}
       ${importsBlock(s, imps)}
       ${S.calibrated ? '' : '<div class="calib-hint"><span>싱크 보정 전</span><button id="btn-hint-calib">싱크 보정</button></div>'}
-      <div class="d-best">${best ? `최고 기록 <b>${best.score.toLocaleString()}</b> (${best.rate.toFixed(2)}%, ${best.rank}${best.fc ? ', 풀 콤보' : ''})` : '기록 없음'}</div>
+      <div class="d-best"><span>내 최고 기록</span>${best ? `<b>${best.score.toLocaleString()}</b><small>${best.rate.toFixed(2)}%, ${best.rank}${best.fc ? ', 풀 콤보' : ''}</small>` : '<b class="none">아직 없음</b>'}</div>
       <div class="d-board" id="d-board"></div>
+    </div>
     </div>
     <div class="d-actions">
       <button class="primary" id="btn-play">${icon('play')}플레이</button>
       <button class="btn-del" id="btn-del" title="곡 삭제" aria-label="곡 삭제">${icon('trash')}</button>
     </div>`;
-  d.scrollTop = keep;
+  $('.d-scroll', d).scrollTop = keep;
+  const more = $('#pat-more', d);
+  if (more) more.addEventListener('click', () => { patsOpen = showAll ? '' : s.id; renderDetail(); });
   Board.show(s.id, pick ? pick.keys : S.keys, pick ? `osu:${pick.id}` : S.diff);
   $$('#keyseg button', d).forEach((b) => b.addEventListener('click', () => { S.keys = +b.dataset.k; saveSettings(); selectSong(s.id); }));
   $$('#tapseg button', d).forEach((b) => b.addEventListener('click', () => { S.tap = +b.dataset.v; saveSettings(); renderDetail(); }));
@@ -2617,7 +2637,7 @@ class Game {
   /* ---------------- pause / flow */
   pause() {
     if (!this.running) return;
-    if (this.cd) { this.cdStop(); $('#pause-overlay').classList.remove('hidden'); return; }   // during the countdown
+    if (this.cd) { this.cdStop(); this.tuneInfo(); $('#pause-overlay').classList.remove('hidden'); return; }   // during the countdown
     if (this.paused) return;
     this.paused = true;
     AudioSys.ctx.suspend();
@@ -2672,6 +2692,7 @@ class Game {
     });
   }
   tuneInfo() {
+    if (this.song) $('#pause-song').textContent = `${songTitle(this.song)}  ${fmtTime(clamp(this.now || 0, 0, this.dur || 0))} / ${fmtTime(this.dur || 0)}`;
     $('#pause-speed').textContent = S.speed.toFixed(1);
     $('#pause-offset').textContent = fmtMs(S.offset);
     $('#pause-voffset').textContent = fmtMs(S.voffset);
@@ -4299,6 +4320,7 @@ class Game {
     $('#res-best').textContent = newBest && prev ? '최고 기록' : newBest ? '첫 기록' : prev ? `최고 ${prev.score.toLocaleString()}` : '';
     $('#res-rate').textContent = rate.toFixed(2) + '%';
     for (const k of ['perfect', 'great', 'good', 'miss']) $('#res-' + k).textContent = this.counts[k];
+    $('#res-bar').innerHTML = ['perfect', 'great', 'good', 'miss'].map((k) => this.counts[k] ? `<i class="${k}" style="flex:${this.counts[k]}"></i>` : '').join('');
     $('#res-combo').textContent = this.maxCombo;
     $('#res-fastslow').textContent = `${this.fast} / ${this.slow}`;
     show('result');
