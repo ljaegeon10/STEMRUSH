@@ -2968,8 +2968,13 @@ class Game {
     if (this.tight) {
       this.panel = margin >= 160 ? { x: this.edgeR + 50, w: Math.min(210, margin - 66) } : null;
       this.discR = Math.round(clamp(H * 0.075, 20, 30));
+    } else if (this.compact) {
+      // tap mode on a wide screen with a narrower gear (a skin's column size): the room it leaves on the
+      // left holds the song card at full size (the score stays top right), instead of the small corner notes
+      this.panel = W > H && this.edgeL >= 250 ? { x: 34, y: 84, w: Math.min(380, this.edgeL - 68) } : null;
+      this.discR = this.panel ? Math.round(clamp(Math.min(this.panel.w * 0.3, H * 0.12), 34, 110)) : 20;
     } else {
-      this.panel = !this.compact && margin >= 260 ? { x: this.edgeR + 56, w: Math.min(340, margin - 84) } : null;
+      this.panel = margin >= 260 ? { x: this.edgeR + 56, w: Math.min(340, margin - 84) } : null;
       this.discR = this.panel ? Math.round(clamp(Math.min(this.panel.w * 0.36, H * 0.135), 46, 118)) : 20;
     }
     this.disc = null;
@@ -4033,7 +4038,7 @@ class Game {
   drawSongPanel(g, t) {
     // a glass card right of the field: spinning cover, then the song and chart
     const P = this.panel, song = this.chart.song || this.song, m = this.chart.meta;
-    const R = this.discR, x0 = P.x, cy = 64 + R, pad = 18;
+    const R = this.discR, x0 = P.x, cy = (P.y || 64) + R, pad = 18;
     g.font = `800 19px ${FF}`;
     const lines = this.wrap(g, songTitle(song), P.w, 2);
     const lead = this.lead ? SRC[STEM_SRC[this.lead]] : null;
@@ -4088,7 +4093,8 @@ class Game {
     g.fillStyle = 'rgba(255,255,255,0.6)';
     g.fillText(`${rate.toFixed(2)}%`, sx, 48);
     const dtag = `${this.keys}K ${this.dName} Lv.${m.level}`;
-    const side = this.fieldX;
+    const side = this.edgeL;
+    if (!portrait && this.panel) { this.drawSongPanel(g, t); return; }
     if (!portrait) {
       // landscape phone: cover + info stacked in the left margin, clear of the lanes
       const R = Math.round(clamp(side * 0.2, 20, 34)), x0 = 14, mw = side - 26;
