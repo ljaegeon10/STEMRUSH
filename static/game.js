@@ -1931,15 +1931,18 @@ const Clock = {
   reset() { this.diff = null; },
   sync() {
     const ctx = AudioSys.ctx;
-    let s = null;
+    const est = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0) - performance.now() / 1000;
+    let s = est;
     if (ctx.getOutputTimestamp) {
       const ts = ctx.getOutputTimestamp();
-      // a fresh stamp only: just after the sound wakes up (or while it is stuck) the stamp can be an old
-      // one, which put the song seconds ahead of its music: notes already down and missed, no sound yet
-      if (ts.contextTime > 0 && ts.performanceTime > 0 && performance.now() - ts.performanceTime < 500
-        && Math.abs(ts.contextTime - ctx.currentTime) < 1) s = ts.contextTime - ts.performanceTime / 1000;
+      // a fresh stamp only, and one that agrees with the sound's own clock: just after the sound wakes up
+      // (or while it is stuck) the stamp can be an old one, which put the song seconds ahead of its music:
+      // notes already down and missed, no sound yet
+      if (ts.contextTime > 0 && ts.performanceTime > 0 && performance.now() - ts.performanceTime < 500) {
+        const st = ts.contextTime - ts.performanceTime / 1000;
+        if (Math.abs(st - est) < 0.35) s = st;
+      }
     }
-    if (s === null) s = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0) - performance.now() / 1000;
     if (this.diff === null || Math.abs(s - this.diff) > 0.04) this.diff = s;
     else this.diff += (s - this.diff) * 0.03;
   },
@@ -2305,7 +2308,7 @@ class Game {
       Tube.player.setVolume(Math.round(S.music * 100));
       Tube.seek(0);
       const now = performance.now();
-      this.yc = { mode: 'lead', lead0: now, t: -LEAD_IN, perf: now, played: false, wait0: 0, kick: 0, pausedAt: 0 };
+      this.yc = { mode: 'lead', lead0: now, t: -LEAD_IN, perf: now, played: false, wait0: 0, kick: 0, pausedAt: 0, reseek: 0 };
     } else {
       const ctx = AudioSys.ctx;
       AudioSys.music.gain.value = S.music;
@@ -2320,6 +2323,7 @@ class Game {
     Tube.show(this.mvOn, this.bgv === MvFile);
     this.running = true;
     this.paused = false;
+    this.ctxT = null; this.ctxMoved = performance.now();
     if (!this.raf) this.raf = requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -2350,7 +2354,10 @@ class Game {
     if (c.mode === 'lead') {
       const t = -LEAD_IN + (perf - c.lead0) / 1000;
       if (!c.played && t >= -0.3) { Tube.play(); c.played = true; c.wait0 = perf; }
-      if (c.played && st === 1 && Tube.time() > 0.02) this.ytAnchor(perf, Tube.time() - (performance.now() - perf) / 1000);
+      // still where the last play left it (the seek to the start not done yet): taken as the song's time,
+      // that put every note in the past, all missed at once, then jumped back to the start
+      if (c.played && st === 1 && Tube.time() > 2.5 && perf - c.reseek > 800) { c.reseek = perf; Tube.seek(0); return; }
+      if (c.played && st === 1 && Tube.time() > 0.02 && Tube.time() <= 2.5) this.ytAnchor(perf, Tube.time() - (performance.now() - perf) / 1000);
       else if (c.played && perf - c.wait0 > 3500 && st !== 3) $('#yt-tap').classList.remove('hidden');
       return;
     }
@@ -2656,6 +2663,7 @@ class Game {
     AudioSys.ctx.resume().then(() => {
       this.paused = false;
       Clock.reset();
+      this.ctxT = null; this.ctxMoved = performance.now();
       if (this.yt) {
         const c = this.yc;
         if (c.mode === 'lead') { c.lead0 += performance.now() - c.pausedAt; if (c.played) Tube.play(); }
@@ -2707,6 +2715,19 @@ class Game {
     if (!this.paused) {
       if (this.yt) this.ytTick(ts); else Clock.sync();
       const t = this.songTime(ts);
+      // the clock went back (it had run ahead of the music): a judgement shown "in the future" would
+      // otherwise swell to fill the screen and stay there until the song caught up
+      if (t < this.now - 0.3) { this.judgeFx = null; this.comboT = -9; }
+      // the sound stopped under the song (the phone took the sound away, a Bluetooth device dropped,
+      // the sound never really started): stop on the pause screen instead of a song that won't go
+      if (!this.yt && !this.finished) {
+        const ctx = AudioSys.ctx, ct = ctx.currentTime;
+        if (ct !== this.ctxT) { this.ctxT = ct; this.ctxMoved = ts; }
+        if (ctx.state !== 'running' || ts - this.ctxMoved > 1500) {
+          this.pause();
+          toast('소리가 멈춰서 일시정지했어요. 계속하기를 누르세요', 3500);
+        }
+      }
       const dt = clamp(t - this.now, 0, 0.1);
       this.now = t;
       this.view = this.viewTime(ts);
@@ -3680,7 +3701,7 @@ class Game {
     // combo
     if (sk && sk.combo) this.drawSkinCombo(g);
     else if (this.combo >= 3) {
-      const age = this.now - this.comboT;
+      const age = Math.max(0, this.now - this.comboT);
       const bump = 1 + Math.max(0, 0.18 - age) * 1.6;
       g.save();
       // right under the score plate (phones: under the header), the "COMBO" label above the number
@@ -3705,7 +3726,7 @@ class Game {
     // judgement
     const j = this.judgeFx;
     if (j && this.now - j.t < 0.5 && !(sk && this.drawSkinJudge(g, j))) {
-      const age = this.now - j.t;
+      const age = Math.max(0, this.now - j.t);
       const sc = age < 0.06 ? 1.2 - age * 10 / 3 : 1;
       g.save();
       g.translate(cx, this.judgeTextY());
@@ -3910,7 +3931,7 @@ class Game {
   drawSkinCombo(g) {
     if (this.combo < 1) return;
     const sk = this.sk, s = this.H / 768, h = sk.combo[0].height * sk.comboScale / 100 * s;
-    const age = this.now - this.comboT, bump = 1 + Math.max(0, 0.12 - age) * 1.2;
+    const age = Math.max(0, this.now - this.comboT), bump = 1 + Math.max(0, 0.12 - age) * 1.2;
     g.save();
     g.translate(this.skX(683 + sk.comboX), this.lowY(this.H / 2 + sk.comboY * s));
     g.scale(bump, bump);
@@ -3924,7 +3945,7 @@ class Game {
     const chain = { marv: ['marv', 'perf'], perf: ['perf', 'marv'], great: ['great', 'perf'], good: ['good', 'great'], okay: ['okay', 'good'], miss: ['miss'] }[want];
     const sh = chain.map((k) => sk.judges[k]).find(Boolean);
     if (!sh) return false;
-    const s = this.H / 768, age = this.now - j.t;
+    const s = this.H / 768, age = Math.max(0, this.now - j.t);
     const fw = sh.img.width / sh.cols, fh = sh.img.height / sh.rows, h = sk.burstScale * s, w = fw * h / fh;
     const f = sh.n > 1 ? Math.min(sh.n - 1, Math.floor(age * sk.burstFps)) : 0;
     const sc = age < 0.05 ? 1.12 - age * 2.4 : 1;
