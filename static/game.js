@@ -4817,8 +4817,10 @@ $('#btn-back').addEventListener('click', () => game.backToList());
    SVG backdrop filters only work in Chromium (Chrome, Edge, Android); other browsers
    keep the plain blur from style.css. */
 const LiquidGlass = {
-  SEL: '.glass, button.primary, .game-pause, .btn-del, .imp-act button, .omap.on, .cover-edit, .seg button.on, .diff.on, .var.on',
-  on: false, defs: null, made: new Map(), raf: 0, rt: 0, lut: null,
+  // not the pause button: it sits over the playfield, which redraws every frame
+  SEL: '.glass, button.primary, .btn-del, .imp-act button, .omap.on, .cover-edit, .seg button.on, .diff.on, .var.on',
+  BIG: 150000,   // px²: sheets this large skip the colour fringe (three bends instead of one, for a fringe too thin to see)
+  on: false, defs: null, made: new Map(), mapCache: new Map(), raf: 0, rt: 0, lut: null,
   ok: false, ready: false,
   init() {
     const ua = navigator.userAgentData;
@@ -4832,7 +4834,7 @@ const LiquidGlass = {
     this.on = see && this.ok;
     document.documentElement.classList.toggle('lg', this.on);
     if (!this.on) {
-      for (const el of document.querySelectorAll('[data-lg]')) { el.style.backdropFilter = ''; delete el.dataset.lg; }
+      for (const el of document.querySelectorAll('[data-lg]')) { el.style.backdropFilter = ''; delete el.dataset.lg; el.lgSig = ''; }
       return;
     }
     if (this.ready) { this.queue(); return; }
@@ -4842,38 +4844,61 @@ const LiquidGlass = {
     this.defs.setAttribute('aria-hidden', 'true');
     this.defs.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
     document.body.appendChild(this.defs);
-    new MutationObserver((ms) => { if (ms.some((m) => m.target !== this.defs)) this.queue(); })
+    new MutationObserver((ms) => { if (ms.some((m) => this.counts(m.target))) this.queue(); })
       .observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
     addEventListener('resize', () => { clearTimeout(this.rt); this.rt = setTimeout(() => this.queue(), 120); });
     if (document.fonts) document.fonts.ready.then(() => this.queue());
     this.queue();
   },
+  // Changes that can't touch any glass don't start a scan: the filters themselves, the lane keys
+  // lighting up under the fingers, and anything on the playfield while a song is playing
+  // (a scan reads sizes and styles, which costs a layout in the middle of a frame).
+  counts(t) {
+    if (!t || t === this.defs || this.defs.contains(t)) return false;
+    if (!t.closest || t.closest('.gear-keys')) return false;
+    if (typeof game !== 'undefined' && game.running && !game.paused && !game.finished
+      && t.closest('#game') && !t.closest('#pause-overlay')) return false;
+    return true;
+  },
   queue() { if (this.on && !this.raf) this.raf = requestAnimationFrame(() => { this.raf = 0; this.scan(); }); },
   scan() {
+    const t0 = performance.now();
+    let later = false;
     const els = new Set(document.querySelectorAll(this.SEL));
     for (const el of document.querySelectorAll('[data-lg]')) {
-      if (!els.has(el)) { el.style.backdropFilter = ''; delete el.dataset.lg; }
+      if (!els.has(el)) { el.style.backdropFilter = ''; delete el.dataset.lg; el.lgSig = ''; }
     }
     for (const el of els) {
       const w = el.offsetWidth, h = el.offsetHeight;
       if (w < 12 || h < 12) continue;
+      // same size and classes as last time: same filter, no need to read its style again
+      const sig = `${w}x${h} ${el.className}`;
+      if (el.lgSig === sig && el.dataset.lg) continue;
+      el.lgSig = sig;
       const cs = getComputedStyle(el);
       const num = (k, d) => { const v = parseFloat(cs.getPropertyValue(k)); return Number.isFinite(v) ? v : d; };
       const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, w / 2, h / 2);
       const band = Math.round(Math.min(num('--lg-rim', 16), Math.min(w, h) / 2));
       const blur = num('--lg-blur', 4);
       const p = [w, h, Math.round(r), blur, num('--lg-soft', Math.max(0.6, blur / 6)), band,
-        num('--lg-bend', 0.7), num('--lg-disp', 0), num('--lg-spec', 0.6), num('--lg-sat', 1.6)];
+        num('--lg-bend', 0.7), w * h > this.BIG ? 0 : num('--lg-disp', 0), num('--lg-spec', 0.6), num('--lg-sat', 1.6)];
       const key = p.map((v) => Math.round(v * 100) / 100).join('_').replace(/\./g, 'p');
       if (el.dataset.lg === key) continue;
+      // a new shape costs a few ms (its maps are drawn and encoded): past 4 ms in this frame the
+      // rest wait for the next one, keeping the plain blur meanwhile, so the page never stalls
+      if (!this.made.has(key)) {
+        if (performance.now() - t0 > 4) { el.lgSig = ''; later = true; continue; }
+        this.made.set(key, this.filter(key, ...p));
+      }
       el.dataset.lg = key;
       el.style.backdropFilter = `url(#lg${key})`;
-      if (!this.made.has(key)) this.made.set(key, this.filter(key, ...p));
     }
+    if (later) this.queue();
     if (this.made.size > 48) {   // drop filters for sizes no element has any more
       const used = new Set([...document.querySelectorAll('[data-lg]')].map((e) => e.dataset.lg));
       for (const [k, node] of this.made) if (!used.has(k)) { node.remove(); this.made.delete(k); }
     }
+    if (this.mapCache.size > 64) this.mapCache.clear();
   },
   filter(key, w, h, r, blur, soft, band, bend, disp, spec, sat) {
     const m = this.maps(w, h, r, band, spec);
@@ -4922,11 +4947,20 @@ const LiquidGlass = {
   },
   // map: R,G = where to sample (128 = here), B = how much of the bent picture shows.
   // spec: white with the rim light in alpha.
+  // Made once per shape (size, corner, bevel, light): filters that differ only in frost or
+  // colour share it. Only the bevel ring is worked out pixel by pixel; the flat middle of the
+  // map is one fill, so a big panel costs about what its outline does.
   maps(w, h, r, band, spec) {
+    const ck = `${w}_${h}_${r}_${band}_${spec}`;
+    let got = this.mapCache.get(ck);
+    if (!got) { got = this.drawMaps(w, h, r, band, spec); this.mapCache.set(ck, got); }
+    return got;
+  },
+  drawMaps(w, h, r, band, spec) {
     const lut = this.lens(), hx = w / 2, hy = h / 2, ix = hx - r, iy = hy - r;
     const sdf = (x, y) => {   // signed distance to the rounded rectangle, negative inside
-      const qx = Math.abs(x - hx) - ix, qy = Math.abs(y - hy) - iy;
-      return Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) + Math.min(Math.max(qx, qy), 0) - r;
+      const qx = Math.abs(x - hx) - ix, qy = Math.abs(y - hy) - iy, ox = Math.max(qx, 0), oy = Math.max(qy, 0);
+      return Math.sqrt(ox * ox + oy * oy) + Math.min(Math.max(qx, qy), 0) - r;
     };
     const canvas = () => {
       const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -4934,14 +4968,28 @@ const LiquidGlass = {
     };
     const M = canvas(), md = M.img.data, S = spec > 0 ? canvas() : null, sd = S && S.img.data;
     const lx = -0.6, ly = -0.8;   // light from above and a little to the left
+    new Uint32Array(md.buffer).fill(0xff008080);   // R 128, G 128 (no shift), B 0 (frost), opaque: the flat middle
+    // rows within the corners or the bevel are worked out whole; in the rows between, the
+    // edge is straight, so only the bevel's width at each side
+    const edge = Math.min(Math.ceil(Math.max(band, r)) + 1, Math.ceil(hy)), side = Math.min(band + 1, Math.ceil(hx));
     for (let y = 0; y < h; y++) {
+      const whole = y < edge || y >= h - edge;
       for (let x = 0; x < w; x++) {
+        if (!whole && x === side && w - side > side) x = w - side;
         const i = (y * w + x) * 4, px = x + 0.5, py = y + 0.5;
-        const dist = -sdf(px, py);
+        // distance in from the rounded rectangle's edge, and the edge's outward normal there
+        const sx = px < hx ? -1 : 1, sy = py < hy ? -1 : 1;
+        const qx = (px - hx) * sx - ix, qy = (py - hy) * sy - iy;
+        let nx, ny, dist;
+        if (qx > 0 && qy > 0) { const l = Math.sqrt(qx * qx + qy * qy); dist = r - l; nx = sx * qx / l; ny = sy * qy / l; }
+        else if (Math.abs(qx - qy) < 1 && qx < 1 && qy < 1) {   // where the two sides meet: the normal is a blend, measured
+          dist = -sdf(px, py);
+          const gx = sdf(px + 0.5, py) - sdf(px - 0.5, py), gy = sdf(px, py + 0.5) - sdf(px, py - 0.5), gl = Math.sqrt(gx * gx + gy * gy) || 1;
+          nx = gx / gl; ny = gy / gl;
+        } else if (qx > qy) { dist = r - qx; nx = sx; ny = 0; }
+        else { dist = r - qy; nx = 0; ny = sy; }
         let dx = 0, dy = 0, m = 0;
         if (dist < band) {
-          const gx = sdf(px + 0.5, py) - sdf(px - 0.5, py), gy = sdf(px, py + 0.5) - sdf(px, py - 0.5);
-          const gl = Math.hypot(gx, gy) || 1, nx = gx / gl, ny = gy / gl;   // outward normal
           const t = clamp(dist / band, 0, 1), f = lut[Math.round(t * 256)];
           dx = -nx * f; dy = -ny * f;
           const s = clamp((t - 0.68) / 0.32, 0, 1);
