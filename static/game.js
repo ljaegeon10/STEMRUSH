@@ -2048,7 +2048,7 @@ const Skins = {
     const load = (p) => (p && files.has(p) ? new Promise(async (res) => {
       const im = new Image(); im.crossOrigin = 'anonymous';
       im.onload = () => res(im); im.onerror = () => res(null);
-      im.src = withAuth(base + p);
+      im.src = withAuth(base + p + (m.rev ? `?v=${encodeURIComponent(m.rev)}` : ''));   // rev: the skin's pictures were redrawn (a day's cache)
     }) : Promise.resolve(null));
     // a picture or a sprite sheet ("name@ROWSxCOLS.png")
     const sheet = async (prefix) => {
@@ -2935,14 +2935,18 @@ class Game {
     this.recTop = H - this.recH - sk.recOff * s;
     // tap mode: the skin's line at the same height as the built-in gear's (at the screen's foot the
     // thumbs hid it and the keys were a thin strip); touch pads fill the room under the keys
+    const recTop0 = this.recTop;
     if (S.tap) this.recTop = Math.min(this.recTop, Math.round(H * (W > H ? 0.76 : 0.72) - sk.hitPos * s));
+    // the skin's combo, judgement and rate rise with the line, the room above it squeezed evenly (lowY)
+    this.tapK = (this.recTop + sk.hitPos * s) / (recTop0 + sk.hitPos * s);
     // the hit line, as Quaver places it: a due note's BOTTOM edge sits on it, the hit-position
     // picture sits right above it, bar lines cross it
     this.hitY = Math.round(this.recTop + sk.hitPos * s);
     this.judgeY = this.hitY - this.noteH / 2;        // a due note's centre
     this.topH = 0;
     this.skPx = this.laneW / (ref || rec || { width: this.laneW }).width;   // skin picture px -> screen px
-    const bw = (im) => (im ? Math.round(im.width * H / im.height) : 0);
+    // a 1×1 placeholder border would stretch to a square as tall as the screen and push the HUD off it
+    const bw = (im) => (im && im.width > 4 && im.height > 4 ? Math.min(this.fieldW, Math.round(im.width * H / im.height)) : 0);
     this.edgeL = this.fieldX - bw(sk.left);
     this.edgeR = this.fieldX + this.fieldW + bw(sk.right);
   }
@@ -3386,6 +3390,14 @@ class Game {
     }
     g.globalAlpha = 1;
     if (sk.hitpos) { const oh = sk.hitpos.height * fw / sk.hitpos.width; g.drawImage(sk.hitpos, fx0, this.hitY - oh, fw, oh); }
+    // no receptors and no hit-position picture (Quaver would lend its own): a plain line marks where to hit
+    if (!sk.hitpos && !sk.recUp.some(Boolean)) {
+      g.fillStyle = 'rgba(255,255,255,0.55)'; g.fillRect(fx0, this.hitY - 1, fw, 2);
+      for (let l = 0; l < K; l++) {
+        if (!(this.pressed[l] || (this.auto && this.beam[l] > 0.6))) continue;
+        g.fillStyle = this.tc(0.95); g.fillRect(this.laneX(l), this.hitY - 2, lw, 4);
+      }
+    }
     if (!sk.recOver) this.drawReceptors(g);
     this.drawSkinNotes(g, t, yOf);
     if (sk.recOver) this.drawReceptors(g);
@@ -3876,6 +3888,9 @@ class Game {
     const wv = this.sk.N * this.sk.colSize;
     return this.fieldX + (xv - (683 - wv / 2)) * (this.fieldW / wv);
   }
+  // tap mode lifts the skin's line off the screen's foot; a combo or rate the skin put low on the
+  // screen goes up with it (or it would sit on the touch pads), keeping its order with the rest
+  lowY(y) { return y * (this.tapK || 1); }
   drawSkinScore(g) {
     // Quaver places the score from the top left and the accuracy from the top right
     const sk = this.sk, s = this.H / 768;
@@ -3890,14 +3905,14 @@ class Game {
     }
     const dh = sk.score[0].height;
     this.drawDigits(g, sk.score, score, this.skX(sk.scoreX), sk.scoreY * s, dh * sk.scoreScale / 100 * s, 'left');
-    this.drawDigits(g, sk.score, `${rate.toFixed(2)}%`, this.skX(1366 + sk.accX), sk.accY * s, dh * sk.accScale / 100 * s, 'right');
+    this.drawDigits(g, sk.score, `${rate.toFixed(2)}%`, this.skX(1366 + sk.accX), this.lowY(sk.accY * s), dh * sk.accScale / 100 * s, 'right');
   }
   drawSkinCombo(g) {
     if (this.combo < 1) return;
     const sk = this.sk, s = this.H / 768, h = sk.combo[0].height * sk.comboScale / 100 * s;
     const age = this.now - this.comboT, bump = 1 + Math.max(0, 0.12 - age) * 1.2;
     g.save();
-    g.translate(this.skX(683 + sk.comboX), this.H / 2 + sk.comboY * s);
+    g.translate(this.skX(683 + sk.comboX), this.lowY(this.H / 2 + sk.comboY * s));
     g.scale(bump, bump);
     this.drawDigits(g, sk.combo, String(this.combo), 0, -h / 2, h, 'center');
     g.restore();
@@ -3913,7 +3928,7 @@ class Game {
     const fw = sh.img.width / sh.cols, fh = sh.img.height / sh.rows, h = sk.burstScale * s, w = fw * h / fh;
     const f = sh.n > 1 ? Math.min(sh.n - 1, Math.floor(age * sk.burstFps)) : 0;
     const sc = age < 0.05 ? 1.12 - age * 2.4 : 1;
-    const cx = this.fieldX + this.fieldW / 2, cy = this.H / 2 + sk.burstY * s;
+    const cx = this.fieldX + this.fieldW / 2, cy = this.lowY(this.H / 2 + sk.burstY * s);
     g.save();
     g.globalAlpha = clamp(1 - (age - 0.3) / 0.2, 0, 1);
     g.translate(cx, cy); g.scale(sc, sc);

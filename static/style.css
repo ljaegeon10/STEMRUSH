@@ -630,6 +630,17 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .start-hint b { color: var(--label); }
 .start-hint a { color: rgb(var(--tint-rgb)); font-weight: 700; }
 .start .login-form { margin-top: 0; }
+/* credits: a small word in the bottom right corner; the list opens above it */
+.credits { position: absolute; right: 12px; bottom: calc(8px + env(safe-area-inset-bottom)); z-index: 2; font-size: 11px; }
+.credits summary { list-style: none; cursor: pointer; padding: 4px 6px; border-radius: 6px; color: var(--label-3); }
+.credits summary::-webkit-details-marker { display: none; }
+.credits summary:hover, .credits[open] summary { color: var(--label-2); }
+.credits summary:focus-visible { outline: 2px solid rgb(var(--tint-rgb)); outline-offset: 1px; }
+.credits-box { position: absolute; right: 0; bottom: 28px; width: min(340px, calc(100vw - 24px)); max-height: min(60vh, 460px); overflow: auto;
+  padding: 12px 14px; border-radius: var(--r-md); line-height: 1.5; }
+.credits-box h3 { margin: 10px 0 3px; font-size: 11px; font-weight: 700; color: var(--label-2); }
+.credits-box h3:first-child { margin-top: 0; }
+.credits-box p { margin: 0 0 2px; color: var(--label-3); }
 @media (max-width: 640px) {
   .start { align-items: flex-end; padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); }
   .start-lead { margin-bottom: 20px; }
