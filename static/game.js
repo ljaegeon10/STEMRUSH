@@ -1257,14 +1257,15 @@ bindRange('#set-mvblur', 'mvblur', (x) => (x > 0 ? `${x}px` : '선명'));
 $('#set-mvblur').addEventListener('input', () => Tube.look());
 /* skins: pick one, add a .qs file, remove one */
 // built-in looks of the STEMRUSH gear; their ids start with @, which an imported skin's id never does
-const GEARS = { '@v2': '버전 2 (유리 키)' };
+const GEARS = { '@v2': '버전 2' };
 const SkinUI = {
   async fill() {
     const list = await Skins.refresh();
     if (S.skin && !GEARS[S.skin] && !list.some((m) => m.id === S.skin)) { S.skin = ''; saveSettings(); }
-    const opt = (m) => `<option value="${esc(m.id)}">${esc(m.name)}${m.author ? ` (${esc(m.author)})` : ''}</option>`;
+    // just the names: who made each one is in the credits on the start screen
+    const opt = (m) => `<option value="${esc(m.id)}">${esc(m.name)}</option>`;
     const own = list.filter((m) => !m.shared), pub = list.filter((m) => m.shared);
-    $('#set-skin').innerHTML = '<option value="">기본 (STEMRUSH)</option>'
+    $('#set-skin').innerHTML = '<option value="">기본</option>'
       + Object.entries(GEARS).map(([id, name]) => `<option value="${id}">${name}</option>`).join('')
       + (own.length ? `<optgroup label="내 스킨">${own.map(opt).join('')}</optgroup>` : '')
       + (pub.length ? `<optgroup label="공유 스킨 (${pub.length})">${pub.map(opt).join('')}</optgroup>` : '');
@@ -1287,7 +1288,7 @@ const SkinUI = {
     const modes = m.modes || [];
     const other = modes.includes(7) ? '5K, 6K는 7K 그래픽 사용.' : '다른 키 수는 4K 그래픽 사용.';
     box.innerHTML = `${m.preview ? `<img alt="" src="${esc(withAuth(`${API}/api/skins/${encodeURIComponent(m.id)}/f/${m.preview}`))}">` : ''}
-      <div><b>${esc(m.name)}</b>${m.author ? `${esc(m.author)} 제작. ` : ''}${modes.map((k) => `${k}K`).join(', ')} 포함. ${other}${m.shared ? `<br>공유 스킨${m.by === '서버 컴퓨터' ? ', 서버 컴퓨터에서 올림' : m.by ? `, ${esc(m.by)}님이 올림` : ''}` : ''}</div>`;
+      <div><b>${esc(m.name)}</b>${modes.map((k) => `${k}K`).join(', ')} 포함. ${other}</div>`;
   },
   async add(file) {
     const btn = $('.btn-file');
@@ -1570,6 +1571,12 @@ const AudioSys = {
         this.unlocked = true;
       } catch (_) { /* empty */ }
     }
+  },
+  // "running" is not yet playing: the sound device can take a moment to start (Bluetooth, a phone
+  // waking its audio). Waits (a little at most) until the sound's clock really moves.
+  async flowing(ms = 1500) {
+    const ctx = this.ctx, t0 = ctx.currentTime, end = performance.now() + ms;
+    while (ctx.currentTime === t0 && performance.now() < end) await new Promise((r) => setTimeout(r, 25));
   },
   wake(ms = 1500) {
     this.init();
@@ -1927,7 +1934,10 @@ const Clock = {
     let s = null;
     if (ctx.getOutputTimestamp) {
       const ts = ctx.getOutputTimestamp();
-      if (ts.contextTime > 0 && ts.performanceTime > 0) s = ts.contextTime - ts.performanceTime / 1000;
+      // a fresh stamp only: just after the sound wakes up (or while it is stuck) the stamp can be an old
+      // one, which put the song seconds ahead of its music: notes already down and missed, no sound yet
+      if (ts.contextTime > 0 && ts.performanceTime > 0 && performance.now() - ts.performanceTime < 500
+        && Math.abs(ts.contextTime - ctx.currentTime) < 1) s = ts.contextTime - ts.performanceTime / 1000;
     }
     if (s === null) s = ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0) - performance.now() / 1000;
     if (this.diff === null || Math.abs(s - this.diff) > 0.04) this.diff = s;
@@ -2217,6 +2227,8 @@ class Game {
     }
     // the sound is still asleep (Safari wanted a tap of its own): one tap starts the song
     if (!this.yt && AudioSys.ctx.state !== 'running') await this.tapToStart();
+    // the song (music fetched ahead comes back at once) starts only once the sound is really playing
+    if (!this.yt) await AudioSys.flowing();
     $('#loading-overlay').classList.add('hidden');
     this.resize();
     this.start();
