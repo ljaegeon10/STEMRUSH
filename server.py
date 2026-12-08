@@ -2026,6 +2026,8 @@ def guest_audio(p: Path, fmt: str = "opus") -> Path:
     tunnel instead of half a minute)."""
     ext, args, _ = GUEST_FORMATS.get(fmt, GUEST_FORMATS["opus"])
     out = p.with_name(f"{p.stem}.guest.{ext}")
+    if out.exists() and out.stat().st_mtime >= p.stat().st_mtime:
+        return out   # made before: no waiting behind someone else's song being compressed
     with guest_audio_lock:
         if not out.exists() or out.stat().st_mtime < p.stat().st_mtime:
             import subprocess

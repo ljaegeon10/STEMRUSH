@@ -733,6 +733,24 @@ const Preview = {
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden) Preview.stop(0.1); });
 
+/* From a server computer the song's sound (4-5 MB) and video come through the tunnel, often for many
+   seconds: a song picked in the list (and left picked a moment, not scrolled past) starts coming down
+   then, the sound first, so the start button finds it here. */
+const Ahead = {
+  t: 0,
+  want(song) {
+    clearTimeout(this.t);
+    if (!ON_SERVER || !song) return;
+    this.t = setTimeout(async () => {
+      if (selected?.id !== song.id) return;
+      const vid = ytIdOf(song);
+      if (S.yt && vid) return;   // YouTube's player plays it: nothing of ours to fetch
+      await AudioSys.fetchRaw(song.id).catch(() => null);
+      if (S.mv && vid && selected?.id === song.id) MvFile.prefetch(song);
+    }, 700);
+  },
+};
+
 async function selectSong(id) {
   selected = songs.find((s) => s.id === id);
   $$('.card').forEach((c) => c.classList.toggle('sel', c.dataset.id === id));
@@ -741,6 +759,7 @@ async function selectSong(id) {
   const same = detailState.id === id;
   detailState = { id, levels: same ? detailState.levels : null, imps: same ? detailState.imps : null };
   renderDetail();
+  Ahead.want(selected);
   const [lv, imps] = await Promise.all([
     api.get(`${API}/api/songs/${id}/levels?keys=${S.keys}&vocals=${S.vocals}`).catch((e) => { toast('채보 정보 불러오기 실패: ' + e.message); return null; }),
     api.get(`${API}/api/songs/${id}/imports?vocals=${S.vocals}`).catch(() => []),
@@ -1590,13 +1609,26 @@ const AudioSys = {
     if (pk > 0) for (let i = 0; i < d.length; i++) d[i] *= 0.9 / pk;
     return buf;
   },
+  // the file as it came (Opus or AAC from a server computer: compressed), kept for the last few songs,
+  // and fetched ahead while a song is picked in the list (Ahead), so pressing start doesn't wait for the tunnel
+  raw: new Map(),
+  fetchRaw(id) {
+    if (!this.raw.has(id)) {
+      const p = (async () => {
+        const r = ON_SERVER ? await net(`${API}/api/songs/${id}/audio?fmt=${AUDIO_FMT}`, { headers: Auth.headers() })
+          : await fetch(`${API}/api/songs/${id}/audio`);
+        if (!r.ok) throw new Error('음원 다운로드 실패');
+        return r.arrayBuffer();
+      })();
+      this.raw.set(id, p);
+      p.catch(() => { if (this.raw.get(id) === p) this.raw.delete(id); });
+      while (this.raw.size > 3) this.raw.delete(this.raw.keys().next().value);
+    }
+    return this.raw.get(id);
+  },
   async load(id) {
     if (this.buffers.has(id)) return this.buffers.get(id);
-    // from a server computer: compressed (Opus, AAC for Safari)
-    const r = ON_SERVER ? await net(`${API}/api/songs/${id}/audio?fmt=${AUDIO_FMT}`, { headers: Auth.headers() })
-      : await fetch(`${API}/api/songs/${id}/audio`);
-    if (!r.ok) throw new Error('음원 다운로드 실패');
-    const ab = await r.arrayBuffer();
+    const ab = (await this.fetchRaw(id)).slice(0);   // decoding takes the bytes away: a copy, the kept one stays
     // the callback form too: older Safari has no promise from decodeAudioData
     const buf = await new Promise((res, rej) => {
       const p = this.ctx.decodeAudioData(ab, res, rej);
@@ -1807,6 +1839,15 @@ const MvFile = {
       v.currentTime = old.currentTime + (old.paused ? 0 : 0.3);
     }, { once: true });
   },
+  srcOf(song, got) {
+    const q = [(+S.mvblur || 0) >= 4 ? 'q=low' : '', got.v ? `v=${got.v}` : ''].filter(Boolean).join('&');
+    return withAuth(`${API}/api/songs/${song.id}/mv.mp4${q ? `?${q}` : ''}`);
+  },
+  // while the song is picked in the list: its video comes down ahead too (after the sound)
+  async prefetch(song) {
+    const got = await api.get(`${API}/api/songs/${song.id}/mv`, 8000).catch(() => null);
+    if (got?.state === 'video' && selected?.id === song.id) this.fetchWhole(this.srcOf(song, got)).catch(() => null);
+  },
   async prepare(song) {
     let st, got;
     try { got = await api.get(`${API}/api/songs/${song.id}/mv`, 8000); st = got.state; } catch (_) { return 'old'; }
@@ -1816,8 +1857,7 @@ const MvFile = {
     const lift = got.lum > 0 ? clamp(88 / got.lum, 1, 2.4) : 1;
     $('#mv').style.setProperty('--mvbr', (0.78 * lift).toFixed(2));
     $('#mv').style.setProperty('--mvbs', (0.85 * Math.min(lift, 1.8)).toFixed(2));
-    const q = [(+S.mvblur || 0) >= 4 ? 'q=low' : '', got.v ? `v=${got.v}` : ''].filter(Boolean).join('&');
-    const src = withAuth(`${API}/api/songs/${song.id}/mv.mp4${q ? `?${q}` : ''}`);
+    const src = this.srcOf(song, got);
     // the whole video, if it comes while the song loads; else streamed for now
     const whole = this.fetchWhole(src);
     const url = await withTimeout(whole, 10000, '').catch(() => null);
