@@ -958,14 +958,15 @@ function renderDetail() {
       renderDetail();
       toast('채보 삭제됨');
     });
-    $$('[data-act=off]', row).forEach((b) => b.addEventListener('click', async () => {
-      const ms = clamp((r.user_offset || 0) + +b.dataset.d, -300, 300);
+    const setOff = async (ms) => {
       try {
         const o = await api.post(`${API}/api/songs/${s.id}/imports/${encodeURIComponent(r.id)}/offset`, { ms });
         r.user_offset = o.user_offset;
         renderDetail();
       } catch (err) { toast(err.message); }
-    }));
+    };
+    $$('[data-act=off]', row).forEach((b) => b.addEventListener('click', () => setOff(clamp((r.user_offset || 0) + +b.dataset.d, -300, 300))));
+    typeIn($('.imp-tune b', row), { get: () => r.user_offset || 0, set: setOff, min: -300, max: 300, label: '노트 타이밍 (ms)' });
   });
   $('#btn-del', d).addEventListener('click', async () => {
     if (!confirm(`"${songTitle(s)}"을(를) 보관함에서 삭제할까요? 분석 데이터와 가져온 채보도 함께 삭제됩니다.`)) return;
@@ -1223,13 +1224,59 @@ addEventListener('keydown', (e) => {
   if (!$('#settings').classList.contains('hidden')) { closeSettings(); e.stopImmediatePropagation(); }   // not also the game's Esc (resume)
 });
 
+/* A number you can type: click (or Enter on) a value like +15ms and type the new one.
+   Enter or clicking away keeps it, Esc puts the old one back. Keys typed here don't reach the
+   game (R, Q, Esc in the pause screen) or close the settings. */
+function typeIn(el, { get, set, min, max, step = 1, label = '' }) {
+  if (!el || el.dataset.typein) return;
+  el.dataset.typein = '1';
+  el.classList.add('typein');
+  el.tabIndex = 0;
+  el.setAttribute('role', 'button');
+  el.title = '눌러서 직접 입력';
+  if (label) el.setAttribute('aria-label', `${label}, 눌러서 직접 입력`);
+  const open = () => {
+    if (el.querySelector('input')) return;
+    const shown = el.textContent;
+    const inp = document.createElement('input');
+    inp.type = 'text'; inp.className = 'typein-box'; inp.autocomplete = 'off'; inp.spellcheck = false;
+    inp.setAttribute('enterkeyhint', 'done');
+    if (label) inp.setAttribute('aria-label', label);
+    inp.value = String(get());
+    el.textContent = ''; el.appendChild(inp);
+    inp.focus(); inp.select();
+    let done = false;
+    const close = (keep) => {
+      if (done) return;
+      done = true;
+      const m = String(inp.value).replace(',', '.').replace('−', '-').match(/[-+]?\d+(\.\d+)?/);
+      el.textContent = shown;
+      if (!keep || !m) return;
+      const v = Math.round(parseFloat(m[0]) / step) * step;
+      set(clamp(+v.toFixed(step < 1 ? 1 : 0), min, max));
+    };
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') { e.preventDefault(); close(true); el.focus(); }
+      else if (e.key === 'Escape') { e.preventDefault(); close(false); el.focus(); }
+    });
+    inp.addEventListener('keyup', (e) => e.stopPropagation());
+    inp.addEventListener('blur', () => close(true));
+  };
+  el.addEventListener('click', open);
+  el.addEventListener('keydown', (e) => {
+    if (e.target === el && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.stopPropagation(); open(); }
+  });
+}
+
 /* ------------------------------------------------------------------ settings modal */
-function bindRange(id, key, fmt) {
+function bindRange(id, key, fmt, typed) {
   const el = $(id), v = $(id + '-v');
   el.value = S[key];
   const upd = () => { S[key] = +el.value; v.textContent = fmt(S[key]); saveSettings(); };
   el.addEventListener('input', upd);
   v.textContent = fmt(S[key]);
+  if (typed) typeIn(v, { get: () => S[key], set: (x) => { el.value = x; upd(); }, min: +el.min, max: +el.max, step: +el.step || 1, label: typed });
 }
 function bindSeg(id, key) {
   const box = $(id);
@@ -1241,9 +1288,9 @@ function bindSeg(id, key) {
   }));
   upd();
 }
-bindRange('#set-speed', 'speed', (x) => x.toFixed(1));
-bindRange('#set-offset', 'offset', fmtMs);
-bindRange('#set-voffset', 'voffset', fmtMs);
+bindRange('#set-speed', 'speed', (x) => x.toFixed(1), '스크롤 속도');
+bindRange('#set-offset', 'offset', fmtMs, '키 딜레이 (ms)');
+bindRange('#set-voffset', 'voffset', fmtMs, '화면 싱크 (ms)');
 bindRange('#set-music', 'music', (x) => Math.round(x * 100) + '%');
 bindRange('#set-hit', 'hit', (x) => Math.round(x * 100) + '%');
 bindRange('#set-dim', 'dim', (x) => Math.round(x * 100) + '%');
@@ -2176,6 +2223,12 @@ class Game {
       else S[k] = clamp(S[k] + d, -OFFSET_LIMIT, OFFSET_LIMIT);
       saveSettings(); this.tuneInfo();
     }));
+    // the numbers between − and + take typing too
+    const tuned = { speed: ['#pause-speed', 1, 10, 0.1, '스크롤 속도'], offset: ['#pause-offset', -OFFSET_LIMIT, OFFSET_LIMIT, 1, '키 딜레이 (ms)'],
+      voffset: ['#pause-voffset', -OFFSET_LIMIT, OFFSET_LIMIT, 1, '화면 싱크 (ms)'], yoff: ['#pause-yoffset', -OFFSET_LIMIT, OFFSET_LIMIT, 1, '유튜브 싱크 (ms)'] };
+    for (const [k, [sel, min, max, step, label]] of Object.entries(tuned)) {
+      typeIn($(sel), { get: () => S[k], set: (x) => { S[k] = x; saveSettings(); this.tuneInfo(); }, min, max, step, label });
+    }
   }
 
   async open(song, keys, diff) {

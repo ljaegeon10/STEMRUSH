@@ -903,3 +903,12 @@ html.solid .game-pause { background: #2a2b33; }
 @media (max-width: 899px) { .start-sub { margin-bottom: 24px; } }
 @media (max-width: 640px) { .start-sub { display: none; } }
 @media (max-height: 560px) { .start-sub { display: none; } }
+
+/* numbers you can click and type (sync, speed) */
+.typein { cursor: text; border-radius: var(--r-xs); text-decoration: underline dotted rgba(255, 255, 255, .35); text-underline-offset: 4px; transition: background .15s; }
+.typein:hover { background: var(--fill-2); }
+.typein:focus-visible { outline: 2px solid rgb(var(--tint-rgb)); outline-offset: 1px; }
+.typein:has(input) { text-decoration: none; background: none; }
+.typein-box { width: 100%; min-width: 56px; max-width: 84px; box-sizing: border-box; padding: 3px 6px; border: 0; border-radius: var(--r-xs);
+  font: inherit; font-weight: 700; text-align: center; color: var(--label); background: rgba(0, 0, 0, .45);
+  box-shadow: inset 0 0 0 1.5px rgb(var(--tint-rgb)); outline: none; font-variant-numeric: tabular-nums; }
