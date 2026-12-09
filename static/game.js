@@ -5374,8 +5374,7 @@ const Listen = {
     Preview.stop(0.2);
     const el = this.el;
     this.song = song;
-    $('.ls-title', el).textContent = songTitle(song);
-    $('.ls-artist', el).textContent = songArtist(song);
+    el.setAttribute('aria-label', `감상 모드: ${songTitle(song)}`);   // no name on screen: for screen readers
     discImg($('.ls-sleeve', el), song);
     el.classList.remove('ui');
     discImg($('.ls-label', el), song);

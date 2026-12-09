@@ -962,7 +962,7 @@ html.solid .game-pause { background: #2a2b33; }
 
 /* ---------------- listening mode (three taps on the wordmark): the picked song on a turntable */
 .wordmark { -webkit-user-select: none; user-select: none; }
-.listen { --rec: min(52vh, 34vw); position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
+.listen { --rec: min(52vh, 30vw); --pad: .3; position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
   padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
   background: radial-gradient(70% 60% at 50% 40%, rgba(var(--tint-rgb), .2), rgba(8, 8, 11, .6) 75%), rgba(10, 10, 13, .72);
   -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
@@ -981,20 +981,18 @@ html.solid .listen { -webkit-backdrop-filter: none; backdrop-filter: none; backg
    the name sits in the space under the cover. Sizes in --rec (the record's width):
    cover .85, turntable 1.3 x 1.12, the turntable starting 60% across and 55% down the cover */
 .ls-main { position: relative; }
-.ls-stage { position: relative; width: calc(var(--rec) * 1.81); height: calc(var(--rec) * 1.5875); }
-.ls-sleeve { position: absolute; left: 0; top: 0; width: calc(var(--rec) * .85); aspect-ratio: 1; object-fit: cover; border-radius: var(--r-sm); display: block; box-shadow: 0 30px 60px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
+.ls-stage { position: relative; width: calc(var(--rec) * (1.81 + var(--pad))); height: calc(var(--rec) * 1.5875); }
+/* the cover lies on top of the turntable's left end (the plinth is --pad wider there, so the record stays clear) */
+.ls-sleeve { position: absolute; left: 0; top: 0; z-index: 3; width: calc(var(--rec) * .85); aspect-ratio: 1; object-fit: cover; border-radius: var(--r-sm); display: block; box-shadow: 0 30px 60px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
 .ls-stage .ls-deck { position: absolute; right: 0; bottom: 0; }
-.ls-info { position: absolute; left: 0; top: calc(var(--rec) * .85 + 18px); width: calc(var(--rec) * .51 - 18px); display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.ls-title { font-size: var(--fs-xl); font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
-.ls-artist { color: var(--label-2); font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* the deck: platter on the left, the arm's pivot top right. Arm angles: 4deg resting, 25deg (outer
    groove) to 50deg (by the label) while the song plays through */
-.ls-deck { position: relative; width: calc(var(--rec) * 1.3); height: calc(var(--rec) * 1.12); border-radius: var(--r-xl); flex: none;
+.ls-deck { position: relative; width: calc(var(--rec) * (1.3 + var(--pad))); height: calc(var(--rec) * 1.12); border-radius: var(--r-xl); flex: none;
   background: linear-gradient(180deg, var(--fill-3), var(--fill)); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px var(--fill), 0 30px 60px rgba(0, 0, 0, .4); }
 html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; background: linear-gradient(180deg, #34343a, #222227); }
-.ls-platter { position: absolute; left: calc(var(--rec) * .06); top: calc(var(--rec) * .06); width: var(--rec); height: var(--rec); border-radius: 50%;
+.ls-platter { position: absolute; left: calc(var(--rec) * (.06 + var(--pad))); top: calc(var(--rec) * .06); width: var(--rec); height: var(--rec); border-radius: 50%;
   box-shadow: 0 18px 40px rgba(0, 0, 0, .5), 0 0 0 calc(var(--rec) * .012) rgba(255, 255, 255, .06); }
 .ls-record { position: absolute; inset: 0; border-radius: 50%;
   background: radial-gradient(circle, transparent 0 33%, #0a0a0c 33% 35.5%, transparent 35.5% 96%, #0a0a0c 96%),
@@ -1012,9 +1010,9 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
   background: conic-gradient(from 20deg, transparent 0 8%, rgba(255, 255, 255, .13) 12%, transparent 17% 58%, rgba(255, 255, 255, .08) 62%, transparent 66%);
   -webkit-mask: radial-gradient(circle, transparent 0 17.5%, #000 18%); mask: radial-gradient(circle, transparent 0 17.5%, #000 18%); }
 .ls-platter::before { content: ""; position: absolute; left: 50%; top: 50%; z-index: 1; width: 2.6%; height: 2.6%; transform: translate(-50%, -50%); border-radius: 50%; background: #d8d8de; box-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
-.ls-pivot { position: absolute; left: calc(var(--rec) * 1.16); top: calc(var(--rec) * .14); width: calc(var(--rec) * .14); height: calc(var(--rec) * .14); transform: translate(-50%, -50%); border-radius: 50%;
+.ls-pivot { position: absolute; left: calc(var(--rec) * (1.16 + var(--pad))); top: calc(var(--rec) * .14); width: calc(var(--rec) * .14); height: calc(var(--rec) * .14); transform: translate(-50%, -50%); border-radius: 50%;
   background: radial-gradient(circle at 40% 35%, #f4f4f7, #9a9aa3 60%, #6b6b74); box-shadow: 0 6px 14px rgba(0, 0, 0, .45); }
-.ls-arm { --arm: 4deg; position: absolute; left: calc(var(--rec) * 1.16); top: calc(var(--rec) * .14); width: 0; height: calc(var(--rec) * .95); z-index: 2;
+.ls-arm { --arm: 4deg; position: absolute; left: calc(var(--rec) * (1.16 + var(--pad))); top: calc(var(--rec) * .14); width: 0; height: calc(var(--rec) * .95); z-index: 2;
   transform: rotate(var(--arm)); transform-origin: 0 0; transition: transform .9s cubic-bezier(.3, .7, .2, 1); }
 .listen.track .ls-arm { transition: transform .35s linear; }
 .listen.drag .ls-arm { transition: none; }
@@ -1049,18 +1047,16 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 
 /* phones: no cover, the turntable with the name under it */
 @media (max-width: 640px) {
-  .listen { --rec: min(70vw, 46vh); }
+  .listen { --rec: min(70vw, 46vh); --pad: 0; }
   .ls-sleeve { display: none; }
   .ls-main { display: flex; flex-direction: column; align-items: center; gap: 20px; }
   .ls-stage { width: auto; height: auto; }
   .ls-stage .ls-deck { position: relative; }
-  .ls-info { position: static; width: auto; align-items: center; text-align: center; max-width: calc(var(--rec) * 1.3); }
-  .ls-title { font-size: var(--fs-lg); -webkit-line-clamp: 2; }
 }
 /* a phone on its side: too short for the cover too */
 @media (max-height: 480px) and (min-width: 641px) {
-  .listen { --rec: min(60vh, 36vw); }
-  .ls-sleeve, .ls-info { display: none; }
+  .listen { --rec: min(60vh, 36vw); --pad: 0; }
+  .ls-sleeve { display: none; }
   .ls-stage { width: auto; height: auto; }
   .ls-stage .ls-deck { position: relative; }
 }
