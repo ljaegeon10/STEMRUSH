@@ -15,7 +15,11 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const PUBLIC_SERVER = 'https://jaegeon-desktop.tail90161f.ts.net:8443';
 // raised when the page and the program must change together; the program says which page it needs
 const PAGE_VERSION = 7;
+// the page handed out by the public server itself (https://<server>/static/), for networks that block
+// GitHub: that server is the one, always, whatever this browser chose before
+const SELF_HOSTED = location.pathname.startsWith('/static/') && !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
 const PLACE = (() => {
+  if (SELF_HOSTED) return { where: 'server', server: location.origin };
   const u = new URL(location.href), q = (u.searchParams.get('pc') || '').trim().replace(/\/+$/, '');
   if (q) {
     if (/^https:\/\//.test(q)) { localStorage.setItem('stemrush.server', q); localStorage.setItem('stemrush.where', 'server'); }
@@ -27,7 +31,7 @@ const PLACE = (() => {
   return { where: w === 'server' || w === 'local' ? w : 'auto', server: localStorage.getItem('stemrush.server') || PUBLIC_SERVER };
 })();
 const LOCAL_API = (() => { const pc = localStorage.getItem('stemrush.pc') || '127.0.0.1:8765'; return /^https?:\/\//.test(pc) ? pc : 'http://' + pc; })();
-let API = location.pathname.startsWith('/static/') ? '' : PLACE.where === 'server' ? PLACE.server : LOCAL_API;
+let API = location.pathname.startsWith('/static/') && !SELF_HOSTED ? '' : PLACE.where === 'server' ? PLACE.server : LOCAL_API;
 const ON_WEB = API !== '';
 let ON_SERVER = ON_WEB && PLACE.where === 'server';
 let pcProblem = '';
@@ -1528,7 +1532,7 @@ addEventListener('keydown', (e) => { KeyBind.key(e); }, true);
 const Where = {
   timer: 0,
   fill() {
-    $('#where').classList.toggle('hidden', !ON_WEB);
+    $('#where').classList.toggle('hidden', !ON_WEB || SELF_HOSTED);
     const where = ON_SERVER ? 'server' : 'local';
     $$('#set-where button').forEach((b) => b.classList.toggle('on', b.dataset.v === where));
     $('#where-server').classList.toggle('hidden', where !== 'server');
@@ -5361,6 +5365,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && !P
 
 /* ------------------------------------------------------------------ boot */
 LiquidGlass.init();
+// this copy of the page belongs to the server that handed it out: no switching to this computer's program
+if (SELF_HOSTED) $$('.start-local').forEach((el) => el.classList.add('hidden'));
 Start.set('wait');
 findPc().catch(() => false).then(async (ok) => {
   PC_OK = !!ok;

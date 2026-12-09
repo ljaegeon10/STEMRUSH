@@ -867,7 +867,10 @@ threading.Thread(target=worker, daemon=True).start()
 # ------------------------------------------------------------------ routes
 @app.get("/")
 def index(request: Request):
-    """opened by hand: the game is the web page, pointed at this program"""
+    """opened by hand: the game is the web page, pointed at this program. Through the public server
+    (Funnel) it is this program's own copy of the page, for networks where GitHub is blocked."""
+    if request.scope.get("stemrush_public"):
+        return RedirectResponse("/static/index.html")
     if is_guest(request):
         return RedirectResponse(share_info()["link"] or WEB_URL)
     return RedirectResponse(game_url(request.url.port or 8765))
@@ -876,8 +879,9 @@ def index(request: Request):
 @app.get("/static/{rel:path}")
 def page_file(rel: str, request: Request):
     """the game page served by this program itself (http://127.0.0.1:8765/static/index.html): the same
-    page as on the web, used on Macs, where Safari won't let an https page reach this program over http"""
-    if is_guest(request):
+    page as on the web, used on Macs, where Safari won't let an https page reach this program over http,
+    and through the public server, where GitHub Pages is blocked (school networks)"""
+    if is_guest(request) and not request.scope.get("stemrush_public"):
         raise HTTPException(404)
     base = (ROOT / "static").resolve()
     p = (base / (rel or "index.html")).resolve()
@@ -930,6 +934,8 @@ def guest_may(method: str, path: str, user: str | None) -> int:
     with one, their own library (everything but turning the server on/off and managing accounts)."""
     if method == "OPTIONS" or path in OPEN_PATHS or path.startswith("/api/auth/"):
         return 0
+    if method in ("GET", "HEAD") and path.startswith("/static/"):
+        return 0   # the game page's own files: the same ones GitHub Pages hands to anyone
     if not user:
         return 401
     if any(path == h or path.startswith(h + "/") for h in HOST_ONLY):
@@ -1437,7 +1443,7 @@ class PublicGate:
             resp = PlainTextResponse("STEMRUSH: 이 서버는 지금 닫혀 있어요.", 403,
                                      headers={"Access-Control-Allow-Origin": "*"})
             return await resp(scope, receive, send)
-        await let_in(self.inner, scope, receive, send, scope["path"])
+        await let_in(self.inner, dict(scope, stemrush_public=True), receive, send, scope["path"])
 
 
 PUBLIC_FILE = DATA_ROOT / "public.json"
