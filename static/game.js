@@ -5321,6 +5321,44 @@ addEventListener('keydown', (e) => {
   }
 });
 
+/* The computer that makes the songs was off or unreachable when the page opened, or went away later:
+   keep looking for it, and when it answers, load everything again without a refresh. */
+const Reconnect = {
+  timer: 0, busy: false, misses: 0,
+  arm() {
+    clearInterval(this.timer);
+    if (!ON_WEB) return;
+    this.timer = setInterval(() => this.tick(), 15000);
+  },
+  async tick() {
+    if (this.busy || document.hidden) return;
+    this.busy = true;
+    try {
+      if (PC_OK) {   // connected: notice when it stops answering
+        const ok = await fetch(API + '/api/version', { signal: timeout(8000) }).then((r) => r.ok, () => false);
+        this.misses = ok ? 0 : this.misses + 1;
+        if (this.misses >= 2 && $('#home').classList.contains('active')) {
+          PC_OK = false;
+          const b = $('#engine-badge');
+          b.textContent = ON_SERVER ? '서버 연결 안 됨' : '내 PC 연결 안 됨';
+          b.className = 'badge warn';
+        }
+        return;
+      }
+      pcProblem = '';
+      if (!(await findPc().catch(() => false))) return;
+      PC_OK = true; this.misses = 0;
+      loadEngine();
+      toast(ON_SERVER ? '서버에 다시 연결됨' : '내 PC에 다시 연결됨');
+      if (ON_SERVER) await Auth.ready();   // may wait for the player to log in, like when the page opens
+      if (Start.shown) Start.set('go', ON_SERVER ? Auth.name : '');
+      if ($('#home').classList.contains('active')) loadLibrary();
+    } finally { this.busy = false; }
+  },
+};
+addEventListener('online', () => Reconnect.tick());
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !PC_OK) Reconnect.tick(); });
+
 /* ------------------------------------------------------------------ boot */
 LiquidGlass.init();
 Start.set('wait');
@@ -5335,4 +5373,5 @@ findPc().catch(() => false).then(async (ok) => {
     sessionStorage.removeItem('stemrush.install');
     if (!PC_OK && ON_WEB) { $('#btn-settings').click(); Where.showInstall(); }
   }
+  Reconnect.arm();
 });
