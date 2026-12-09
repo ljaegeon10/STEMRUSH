@@ -5483,8 +5483,58 @@ const Listen = {
     Listen.showUi();
   });
   // a tap anywhere brings the bar up, another tap (not on the bar or the arm) puts it away
+  // the record: turned by hand it moves through the song, one turn = 10 seconds, clockwise forward.
+  // A tap on it (no turn) is a tap on the screen. The sound waits while the hand has it.
+  const platter = $('.ls-platter', el), turnEl = $('.ls-turn', el);
+  const SEC_PER_TURN = 10;
+  let turned = 0, spin = null;
+  const angleOn = (e) => {
+    const r = platter.getBoundingClientRect();
+    return Math.atan2(e.clientY - (r.top + r.height / 2), e.clientX - (r.left + r.width / 2)) * 180 / Math.PI;
+  };
+  platter.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return;
+    e.preventDefault();
+    platter.setPointerCapture(e.pointerId);
+    const a = Listen.audio;
+    spin = { x: e.clientX, y: e.clientY, last: angleOn(e), moved: false, was: !!(a && a.src && !a.paused), t: a ? a.currentTime : 0 };
+  });
+  platter.addEventListener('pointermove', (e) => {
+    if (!spin) return;
+    const a = Listen.audio;
+    if (!spin.moved) {
+      if (Math.hypot(e.clientX - spin.x, e.clientY - spin.y) < 6 || !a?.src || !a.duration) return;
+      spin.moved = true; spin.t = a.currentTime;   // the turn counts from where the finger came down
+      el.classList.add('drag', 'spin');
+      Listen.dragging = true;
+      a.pause();
+    }
+    const ang = angleOn(e);
+    let d = ang - spin.last;
+    if (d > 180) d -= 360; else if (d < -180) d += 360;   // across the ±180 line
+    spin.last = ang;
+    turned += d;
+    turnEl.style.setProperty('--turn', turned.toFixed(1) + 'deg');
+    spin.t = clamp(spin.t + (d / 360) * SEC_PER_TURN, 0, a.duration - 0.05);
+    $('.ls-now', el).textContent = fmtTime(spin.t);
+    $('.ls-seek', el).value = Math.round((spin.t / a.duration) * 1000);
+    Listen.setArm(25 + 25 * (spin.t / a.duration), false);
+  });
+  const letGo = () => {
+    if (!spin) return;
+    const s = spin; spin = null;
+    if (!s.moved) { if (el.classList.contains('ui')) Listen.hideUi(); else Listen.showUi(); return; }
+    const a = Listen.audio;
+    el.classList.remove('drag', 'spin');
+    Listen.dragging = false;
+    a.currentTime = s.t;
+    if (s.was) Listen.play();
+    else { Listen.state(false); Listen.show(a.currentTime, a.duration); }
+  };
+  platter.addEventListener('pointerup', letGo);
+  platter.addEventListener('pointercancel', letGo);
   el.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.ls-arm')) return;
+    if (e.target.closest('.ls-arm, .ls-platter')) return;
     if (e.target.closest('.ls-bar, .ls-close')) { Listen.showUi(); return; }
     if (el.classList.contains('ui')) Listen.hideUi(); else Listen.showUi();
   });
