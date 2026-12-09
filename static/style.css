@@ -962,7 +962,7 @@ html.solid .game-pause { background: #2a2b33; }
 
 /* ---------------- listening mode (three taps on the wordmark): the picked song on a turntable */
 .wordmark { -webkit-user-select: none; user-select: none; }
-.listen { --rec: min(52vh, 30vw); --pad: .3; position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
+.listen { --rec: min(62vh, 32vw); --pad: 0; position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
   padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
   background: radial-gradient(70% 60% at 50% 40%, rgba(var(--tint-rgb), .2), rgba(8, 8, 11, .6) 75%), rgba(10, 10, 13, .72);
   -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
@@ -977,14 +977,16 @@ html.solid .listen { -webkit-backdrop-filter: none; backdrop-filter: none; backg
 .ls-bar { position: absolute; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translate(-50%, 12px); }
 .listen.ui .ls-bar, .listen.ui .ls-close { opacity: 1; pointer-events: auto; }
 .listen.ui .ls-bar { transform: translate(-50%, 0); }
-/* the cover top left, the turntable bottom right, their corners overlapping on the diagonal;
-   the name sits in the space under the cover. Sizes in --rec (the record's width):
-   cover .85, turntable 1.3 x 1.12, the turntable starting 60% across and 55% down the cover */
+/* a large cover, tilted a little, with the record lying over its right quarter and the arm beside it;
+   no plinth on these screens. Sizes in --rec (the record's width): cover 1, turntable 1.3 x 1.12,
+   the turntable's platter starting 75% across the cover */
 .ls-main { position: relative; }
-.ls-stage { position: relative; width: calc(var(--rec) * (1.81 + var(--pad))); height: calc(var(--rec) * 1.5875); }
-/* the cover lies on top of the turntable's left end (the plinth is --pad wider there, so the record stays clear) */
-.ls-sleeve { position: absolute; left: 0; top: 0; z-index: 3; width: calc(var(--rec) * .85); aspect-ratio: 1; object-fit: cover; border-radius: var(--r-sm); display: block; box-shadow: 0 30px 60px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
-.ls-stage .ls-deck { position: absolute; right: 0; bottom: 0; }
+.ls-stage { position: relative; width: calc(var(--rec) * 1.99); height: calc(var(--rec) * 1.12); }
+.ls-sleeve { position: absolute; left: 0; top: calc(var(--rec) * .06); z-index: 0; width: var(--rec); aspect-ratio: 1; object-fit: cover; border-radius: 4px; display: block;
+  transform: rotate(-6deg); box-shadow: 0 24px 50px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
+.ls-stage .ls-deck { position: absolute; left: calc(var(--rec) * .69); top: 0; z-index: 1;
+  background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+html.solid .ls-stage .ls-deck { background: none; }
 
 /* the deck: platter on the left, the arm's pivot top right. Arm angles: 4deg resting, 25deg (outer
    groove) to 50deg (by the label) while the song plays through */
@@ -1041,9 +1043,9 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 @keyframes ls-wait { from { opacity: 1; } to { opacity: .45; } }
 .ls-close:focus-visible, .ls-play:focus-visible, .ls-seek:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 
-/* the record slides out of its sleeve, down the diagonal, when the mode opens */
+/* the record slides out of its sleeve when the mode opens */
 .listen .ls-platter { transition: transform .7s cubic-bezier(.2, .8, .2, 1), opacity .5s ease; }
-.listen:not(.in) .ls-platter { transform: translate(-22%, -22%) scale(.92); opacity: 0; }
+.listen:not(.in) .ls-platter { transform: translateX(-28%) scale(.92); opacity: 0; }
 
 /* phones: no cover, the turntable with the name under it */
 @media (max-width: 640px) {
@@ -1051,14 +1053,18 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
   .ls-sleeve { display: none; }
   .ls-main { display: flex; flex-direction: column; align-items: center; gap: 20px; }
   .ls-stage { width: auto; height: auto; }
-  .ls-stage .ls-deck { position: relative; }
+  .ls-stage .ls-deck { position: relative; left: auto;   /* no cover here: the turntable stands on its own glass plinth */
+    background: linear-gradient(180deg, var(--fill-3), var(--fill)); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px var(--fill), 0 30px 60px rgba(0, 0, 0, .4); }
 }
 /* a phone on its side: too short for the cover too */
 @media (max-height: 480px) and (min-width: 641px) {
   .listen { --rec: min(60vh, 36vw); --pad: 0; }
   .ls-sleeve { display: none; }
   .ls-stage { width: auto; height: auto; }
-  .ls-stage .ls-deck { position: relative; }
+  .ls-stage .ls-deck { position: relative; left: auto;   /* no cover here: the turntable stands on its own glass plinth */
+    background: linear-gradient(180deg, var(--fill-3), var(--fill)); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px var(--fill), 0 30px 60px rgba(0, 0, 0, .4); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ls-record, .listen.loading .ls-label { animation: none; }
