@@ -25,7 +25,7 @@ from pathlib import Path
 
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 from PIL import Image
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -870,7 +870,10 @@ def index(request: Request):
     """opened by hand: the game is the web page, pointed at this program. Through the public server
     (Funnel) it is this program's own copy of the page, for networks where GitHub is blocked."""
     if request.scope.get("stemrush_public"):
-        return RedirectResponse("/static/index.html")
+        # the page sits under whatever path the tunnel mounted us at (/, or /stemrush on port 443):
+        # the browser knows that path, so it works out where the page is
+        return HTMLResponse('<!DOCTYPE html><meta charset="utf-8"><title>STEMRUSH</title>'
+                            '<script>location.replace(location.pathname.replace(/\\/?$/, "/") + "static/index.html")</script>')
     if is_guest(request):
         return RedirectResponse(share_info()["link"] or WEB_URL)
     return RedirectResponse(game_url(request.url.port or 8765))
@@ -1443,9 +1446,14 @@ class PublicGate:
             resp = PlainTextResponse("STEMRUSH: 이 서버는 지금 닫혀 있어요.", 403,
                                      headers={"Access-Control-Allow-Origin": "*"})
             return await resp(scope, receive, send)
-        await let_in(self.inner, dict(scope, stemrush_public=True), receive, send, scope["path"])
+        # Tailscale may hand on /stemrush/... as it came (port 443, next to another site): drop the mount
+        path = scope["path"]
+        if path == PUBLIC_MOUNT or path.startswith(PUBLIC_MOUNT + "/"):
+            path = path[len(PUBLIC_MOUNT):] or "/"
+        await let_in(self.inner, dict(scope, stemrush_public=True), receive, send, path)
 
 
+PUBLIC_MOUNT = "/stemrush"   # https://<pc>.ts.net/stemrush on port 443 (Funnel --set-path)
 PUBLIC_FILE = DATA_ROOT / "public.json"
 PUBLIC = {"on": False, "port": int(os.environ.get("STEMRUSH_PUBLIC_PORT", "8775")), "listening": False}
 

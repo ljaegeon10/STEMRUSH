@@ -17,9 +17,11 @@ const PUBLIC_SERVER = 'https://jaegeon-desktop.tail90161f.ts.net:8443';
 const PAGE_VERSION = 7;
 // the page handed out by the public server itself (https://<server>/static/), for networks that block
 // GitHub: that server is the one, always, whatever this browser chose before
-const SELF_HOSTED = location.pathname.startsWith('/static/') && !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
+// (under a path too: https://<server>/stemrush/static/, on port 443 for networks that block other ports)
+const SELF_BASE = (location.pathname.match(/^(.*?)\/static\//) || [])[1];
+const SELF_HOSTED = SELF_BASE !== undefined && !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
 const PLACE = (() => {
-  if (SELF_HOSTED) return { where: 'server', server: location.origin };
+  if (SELF_HOSTED) return { where: 'server', server: location.origin + SELF_BASE };
   const u = new URL(location.href), q = (u.searchParams.get('pc') || '').trim().replace(/\/+$/, '');
   if (q) {
     if (/^https:\/\//.test(q)) { localStorage.setItem('stemrush.server', q); localStorage.setItem('stemrush.where', 'server'); }
