@@ -5363,6 +5363,168 @@ const Reconnect = {
 addEventListener('online', () => Reconnect.tick());
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !PC_OK) Reconnect.tick(); });
 
+/* Listening mode: three taps on the wordmark with a song picked. The song plays whole on a turntable,
+   no notes: the record turns while it plays and the arm moves in toward the label as the song goes on. */
+const Listen = {
+  song: null, audio: null, url: '', dragging: false,
+  el: $('#listen'),
+  async open(song) {
+    if (!song) { toast('곡을 먼저 고르세요'); return; }
+    if (!this.el.classList.contains('hidden')) return;
+    Preview.stop(0.2);
+    const el = this.el;
+    this.song = song;
+    $('.ls-title', el).textContent = songTitle(song);
+    $('.ls-artist', el).textContent = songArtist(song);
+    discImg($('.ls-sleeve img', el), song);
+    discImg($('.ls-label', el), song);
+    this.setArm(4, false);
+    this.show(0, 0);
+    el.classList.remove('hidden', 'playing', 'in');
+    el.classList.add('loading');
+    $('.ls-play', el).disabled = true;
+    $('.ls-now', el).textContent = '받는 중';
+    requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
+    $('.ls-close', el).focus({ preventScroll: true });
+    const a = this.audio || (this.audio = this.makeAudio());
+    a.volume = S.music > 0 ? Math.min(1, S.music) : 0.8;
+    let ab;
+    try { ab = await AudioSys.fetchRaw(song.id); } catch (_) {
+      if (this.song === song) { $('.ls-now', el).textContent = '실패'; toast('음원을 받지 못했어요. 잠시 후 다시 해 보세요.'); el.classList.remove('loading'); }
+      return;
+    }
+    if (this.song !== song || el.classList.contains('hidden')) return;
+    const type = ON_WEB && ON_SERVER ? (AUDIO_FMT === 'm4a' ? 'audio/mp4' : '') : 'audio/flac';
+    this.url = URL.createObjectURL(new Blob([ab], type ? { type } : {}));
+    a.src = this.url;
+    el.classList.remove('loading');
+    $('.ls-play', el).disabled = false;
+    this.mediaInfo(song);
+    this.play();
+  },
+  makeAudio() {
+    const a = new Audio();
+    a.preload = 'auto';
+    a.addEventListener('loadedmetadata', () => this.show(a.currentTime, a.duration));
+    a.addEventListener('timeupdate', () => { if (!this.dragging) this.show(a.currentTime, a.duration); });
+    a.addEventListener('play', () => this.state(true));
+    a.addEventListener('pause', () => this.state(false));
+    a.addEventListener('ended', () => { a.currentTime = 0; this.state(false); this.show(0, a.duration); });
+    return a;
+  },
+  play() { this.audio?.play().catch(() => this.state(false)); },   // a phone may want one more tap: the button is there
+  toggle() { const a = this.audio; if (!a || !a.src) return; if (a.paused) this.play(); else a.pause(); },
+  state(on) {
+    this.el.classList.toggle('playing', on);
+    $('.ls-play', this.el).setAttribute('aria-label', on ? '일시정지' : '재생');
+    const a = this.audio;
+    if (this.el.classList.contains('drag')) { /* the hand has the arm */ }
+    else if (on) this.setArm(25 + 25 * (a.duration ? a.currentTime / a.duration : 0), false);
+    else this.setArm(4, false);
+    if ('mediaSession' in navigator) navigator.mediaSession.playbackState = on ? 'playing' : 'paused';
+  },
+  // arm: outer groove (25deg) at the start, by the label (50deg) at the end; resting at 4deg
+  setArm(deg, track) {
+    this.el.classList.toggle('track', track);
+    $('.ls-arm', this.el).style.setProperty('--arm', deg.toFixed(2) + 'deg');
+  },
+  show(t, d) {
+    const el = this.el;
+    $('.ls-now', el).textContent = fmtTime(t || 0);
+    $('.ls-len', el).textContent = d ? fmtTime(d) : '0:00';
+    if (!this.dragging) $('.ls-seek', el).value = d ? Math.round((t / d) * 1000) : 0;
+    if (el.classList.contains('playing') && d) this.setArm(25 + 25 * (t / d), true);
+  },
+  mediaInfo(song) {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      const art = coverSrcs(song)[0];
+      navigator.mediaSession.metadata = new MediaMetadata({ title: songTitle(song), artist: songArtist(song), album: 'STEMRUSH', artwork: art ? [{ src: art }] : [] });
+      navigator.mediaSession.setActionHandler('play', () => this.play());
+      navigator.mediaSession.setActionHandler('pause', () => this.audio?.pause());
+    } catch (_) { /* older browsers */ }
+  },
+  close() {
+    const el = this.el;
+    if (el.classList.contains('hidden')) return;
+    this.song = null;
+    const a = this.audio;
+    if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+    if (this.url) { URL.revokeObjectURL(this.url); this.url = ''; }
+    if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; } catch (_) { /* empty */ } }
+    el.classList.remove('in', 'playing');
+    setTimeout(() => { if (!this.song) el.classList.add('hidden'); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350);
+    $('.wordmark')?.focus?.({ preventScroll: true });
+  },
+};
+(() => {
+  const el = Listen.el, seek = $('.ls-seek', el);
+  $('.ls-close', el).addEventListener('click', () => Listen.close());
+  $('.ls-play', el).addEventListener('click', () => Listen.toggle());
+  seek.addEventListener('input', () => {
+    const a = Listen.audio;
+    Listen.dragging = true;
+    if (a && a.duration) $('.ls-now', el).textContent = fmtTime((seek.value / 1000) * a.duration);
+  });
+  seek.addEventListener('change', () => {
+    const a = Listen.audio;
+    Listen.dragging = false;
+    if (a && a.duration) { a.currentTime = (seek.value / 1000) * a.duration; Listen.show(a.currentTime, a.duration); }
+  });
+  // the tonearm: a tap plays or pauses; dragged onto the record it plays from that groove, off it, it stops
+  const arm = $('.ls-arm', el);
+  let drag = null;
+  const angleAt = (e) => {
+    const r = $('.ls-pivot', el).getBoundingClientRect();
+    const dx = e.clientX - (r.left + r.width / 2), dy = e.clientY - (r.top + r.height / 2);
+    return clamp(Math.atan2(-dx, dy) * 180 / Math.PI, 0, 52);
+  };
+  arm.addEventListener('pointerdown', (e) => {
+    if (e.button > 0 || !Listen.audio?.src) return;
+    e.preventDefault();
+    arm.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, moved: false, was: !Listen.audio.paused };
+  });
+  arm.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return;
+    if (!drag.moved) { drag.moved = true; el.classList.add('drag'); Listen.dragging = true; Listen.audio.pause(); }
+    const deg = angleAt(e), a = Listen.audio;
+    Listen.setArm(deg, false);
+    el.classList.add('drag');
+    if (deg >= 22 && a.duration) $('.ls-now', el).textContent = fmtTime(clamp((deg - 25) / 25, 0, 1) * a.duration);
+  });
+  const drop = (e) => {
+    if (!drag) return;
+    const d = drag; drag = null;
+    el.classList.remove('drag');
+    Listen.dragging = false;
+    if (!d.moved) { Listen.toggle(); return; }
+    const deg = angleAt(e), a = Listen.audio;
+    if (deg >= 22 && a.duration) {   // on the record: from that groove
+      a.currentTime = clamp((deg - 25) / 25, 0, 0.995) * a.duration;
+      Listen.play();
+    } else { Listen.state(false); Listen.show(a.currentTime, a.duration); }
+  };
+  arm.addEventListener('pointerup', drop);
+  arm.addEventListener('pointercancel', (e) => { if (drag) { drag.moved = true; drop(e); } });
+  arm.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); Listen.toggle(); } });
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); Listen.close(); }
+    else if (e.key === ' ' && e.target !== seek && e.target.tagName !== 'BUTTON') { e.preventDefault(); Listen.toggle(); }   // the arm too
+  });
+  // three taps on the wordmark, each within half a second of the last
+  let taps = 0, last = 0;
+  $('.wordmark').addEventListener('click', () => {
+    const now = performance.now();
+    taps = now - last < 500 ? taps + 1 : 1;
+    last = now;
+    if (taps < 3) return;
+    taps = 0;
+    if ($('#home').classList.contains('active')) { AudioSys.unlock(); Listen.open(selected); }
+  });
+})();
+
 /* ------------------------------------------------------------------ boot */
 LiquidGlass.init();
 // this copy of the page belongs to the server that handed it out: no switching to this computer's program

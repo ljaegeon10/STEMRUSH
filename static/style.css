@@ -959,3 +959,86 @@ html.solid .game-pause { background: #2a2b33; }
   .rk-recs { padding: 2px 8px 10px; }
   .board .b-set { padding-left: 12px; }
 }
+
+/* ---------------- listening mode (three taps on the wordmark): the picked song on a turntable */
+.wordmark { -webkit-user-select: none; user-select: none; }
+.listen { --rec: min(54vh, 36vw); position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
+  padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
+  background: radial-gradient(70% 60% at 50% 40%, rgba(var(--tint-rgb), .2), rgba(8, 8, 11, .6) 75%), rgba(10, 10, 13, .72);
+  -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
+  opacity: 0; transition: opacity .35s ease; }
+html.solid .listen { -webkit-backdrop-filter: none; backdrop-filter: none; background: radial-gradient(70% 60% at 50% 40%, rgba(var(--tint-rgb), .22), #0b0b0e 75%); }
+.listen.in { opacity: 1; }
+.ls-close { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer;
+  background: var(--fill-2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25); }
+.ls-close:hover { background: var(--fill-3); }
+.ls-stage { display: flex; align-items: center; gap: clamp(24px, 4vw, 64px); }
+.ls-sleeve { margin: 0; width: calc(var(--rec) * .82); display: flex; flex-direction: column; gap: 16px; }
+.ls-sleeve img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-sm); display: block; box-shadow: 0 30px 60px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
+.ls-sleeve figcaption { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.ls-title { font-size: var(--fs-xl); font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.ls-artist { color: var(--label-2); font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* the deck: platter on the left, the arm's pivot top right. Arm angles: 4deg resting, 25deg (outer
+   groove) to 50deg (by the label) while the song plays through */
+.ls-deck { position: relative; width: calc(var(--rec) * 1.3); height: calc(var(--rec) * 1.12); border-radius: var(--r-xl); flex: none; }
+.ls-platter { position: absolute; left: calc(var(--rec) * .06); top: calc(var(--rec) * .06); width: var(--rec); height: var(--rec); border-radius: 50%;
+  box-shadow: 0 18px 40px rgba(0, 0, 0, .5), 0 0 0 calc(var(--rec) * .012) rgba(255, 255, 255, .06); }
+.ls-record { position: absolute; inset: 0; border-radius: 50%;
+  background: radial-gradient(circle, transparent 0 33%, #0a0a0c 33% 35.5%, transparent 35.5% 96%, #0a0a0c 96%),
+    repeating-radial-gradient(circle, #17171b 0 1px, #0d0d10 1px 2.6px);
+  animation: ls-spin 1.8s linear infinite; animation-play-state: paused; }
+.listen.playing .ls-record { animation-play-state: running; }
+@keyframes ls-spin { to { transform: rotate(360deg); } }
+.ls-label { position: absolute; left: 50%; top: 50%; width: 34%; height: 34%; transform: translate(-50%, -50%); border-radius: 50%; object-fit: cover; }
+/* light catching the grooves: stays put while the record turns under it */
+.ls-platter::after { content: ""; position: absolute; inset: 0; border-radius: 50%; pointer-events: none;
+  background: conic-gradient(from 20deg, transparent 0 8%, rgba(255, 255, 255, .13) 12%, transparent 17% 58%, rgba(255, 255, 255, .08) 62%, transparent 66%);
+  -webkit-mask: radial-gradient(circle, transparent 0 17.5%, #000 18%); mask: radial-gradient(circle, transparent 0 17.5%, #000 18%); }
+.ls-platter::before { content: ""; position: absolute; left: 50%; top: 50%; z-index: 1; width: 2.6%; height: 2.6%; transform: translate(-50%, -50%); border-radius: 50%; background: #d8d8de; box-shadow: 0 1px 2px rgba(0, 0, 0, .6); }
+.ls-pivot { position: absolute; left: calc(var(--rec) * 1.16); top: calc(var(--rec) * .14); width: calc(var(--rec) * .14); height: calc(var(--rec) * .14); transform: translate(-50%, -50%); border-radius: 50%;
+  background: radial-gradient(circle at 40% 35%, #f4f4f7, #9a9aa3 60%, #6b6b74); box-shadow: 0 6px 14px rgba(0, 0, 0, .45); }
+.ls-arm { --arm: 4deg; position: absolute; left: calc(var(--rec) * 1.16); top: calc(var(--rec) * .14); width: 0; height: calc(var(--rec) * .95); z-index: 2;
+  transform: rotate(var(--arm)); transform-origin: 0 0; transition: transform .9s cubic-bezier(.3, .7, .2, 1); }
+.listen.track .ls-arm { transition: transform .35s linear; }
+.listen.drag .ls-arm { transition: none; }
+/* the arm is the play button: a wide strip along it takes the touch, and it can be dragged */
+.ls-arm { cursor: grab; touch-action: none; outline: none; }
+.listen.drag .ls-arm { cursor: grabbing; }
+.ls-arm::before { content: ""; position: absolute; left: calc(var(--rec) * -.07); top: calc(var(--rec) * -.18); width: calc(var(--rec) * .14); height: calc(100% + var(--rec) * .2); }
+.ls-arm:focus-visible .ls-rod, .ls-arm:focus-visible .ls-head { outline: 2px solid #fff; outline-offset: 2px; }
+.ls-arm:hover .ls-head { background: linear-gradient(180deg, #fff, #b8b8c0); }
+.ls-rod { position: absolute; left: calc(var(--rec) * -.011); top: 0; width: calc(var(--rec) * .022); height: 88%; border-radius: 4px; background: linear-gradient(90deg, #8d8d96, #f2f2f6 45%, #9b9ba4); box-shadow: 2px 4px 8px rgba(0, 0, 0, .45); }
+.ls-head { position: absolute; left: calc(var(--rec) * -.035); bottom: 0; width: calc(var(--rec) * .07); height: calc(var(--rec) * .15); border-radius: 3px 3px 6px 6px; transform: rotate(-14deg); transform-origin: 50% 0;
+  background: linear-gradient(180deg, #e9e9ee, #a3a3ac); box-shadow: 2px 5px 10px rgba(0, 0, 0, .5); }
+.ls-weight { position: absolute; left: calc(var(--rec) * -.04); top: calc(var(--rec) * -.16); width: calc(var(--rec) * .08); height: calc(var(--rec) * .1); border-radius: 4px; background: linear-gradient(90deg, #4b4b52, #8e8e97 45%, #45454b); }
+.ls-rod, .ls-head, .ls-weight { display: block; }
+
+.ls-bar { display: flex; align-items: center; gap: 14px; width: min(560px, 100%); padding: 10px 18px 10px 10px; border-radius: var(--r-pill); }
+.ls-play { width: 48px; height: 48px; flex: none; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--on-tint); background: rgb(var(--tint-rgb)); box-shadow: 0 6px 18px rgba(var(--tint-rgb), .35); }
+.ls-play .ic { width: 22px; height: 22px; }
+.ls-play .ls-i-play { fill: currentColor; stroke: none; }
+.ls-play .ls-i-pause, .listen.playing .ls-play .ls-i-play { display: none; }
+.listen.playing .ls-play .ls-i-pause { display: block; }
+.ls-play:disabled { opacity: .5; cursor: default; }
+.ls-now, .ls-len { font-size: var(--fs-sm); color: var(--label-2); min-width: 4.2ch; text-align: center; }
+.ls-seek { flex: 1; min-width: 0; }
+.listen.loading .ls-label { animation: ls-wait 1.2s ease-in-out infinite alternate; }
+@keyframes ls-wait { from { opacity: 1; } to { opacity: .45; } }
+.ls-close:focus-visible, .ls-play:focus-visible, .ls-seek:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+
+/* the record slides out of its sleeve when the mode opens */
+.listen .ls-platter { transition: transform .7s cubic-bezier(.2, .8, .2, 1), opacity .5s ease; }
+.listen:not(.in) .ls-platter { transform: translateX(-28%) scale(.92); opacity: 0; }
+
+@media (max-width: 760px), (max-aspect-ratio: 1/1) {
+  .listen { --rec: min(70vw, 46vh); justify-content: center; }
+  .ls-stage { flex-direction: column-reverse; gap: 22px; }
+  .ls-sleeve { width: calc(var(--rec) * 1.3); flex-direction: row; align-items: center; gap: 14px; }
+  .ls-sleeve img { width: 64px; flex: none; border-radius: var(--r-xs); }
+  .ls-title { font-size: var(--fs-lg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ls-record, .listen.loading .ls-label { animation: none; }
+  .listen, .listen .ls-platter, .ls-arm { transition: none; }
+}

@@ -309,6 +309,26 @@
 </svg>
 
 <!-- ======================== START: the title, then signing in ======================== -->
+<div id="listen" class="listen hidden" role="dialog" aria-modal="true" aria-label="감상 모드">
+  <button type="button" class="ls-close" aria-label="감상 모드 닫기"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  <div class="ls-stage">
+    <figure class="ls-sleeve">
+      <img alt="" draggable="false">
+      <figcaption><b class="ls-title"></b><span class="ls-artist"></span></figcaption>
+    </figure>
+    <div class="ls-deck glass">
+      <div class="ls-platter" aria-hidden="true"><div class="ls-record"><img class="ls-label" alt="" draggable="false"></div></div>
+      <div class="ls-arm" role="button" tabindex="0" aria-label="톤암: 눌러서 재생 또는 일시정지, 끌어서 레코드 위에 놓으면 그 자리부터 재생"><i class="ls-weight"></i><i class="ls-rod"></i><i class="ls-head"></i></div>
+      <i class="ls-pivot" aria-hidden="true"></i>
+    </div>
+  </div>
+  <div class="ls-bar glass">
+    <button type="button" class="ls-play" aria-label="재생"><svg class="ic ls-i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg><svg class="ic ls-i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+    <span class="ls-now tnum">0:00</span>
+    <input class="ls-seek" type="range" min="0" max="1000" value="0" step="1" aria-label="재생 위치">
+    <span class="ls-len tnum">0:00</span>
+  </div>
+</div>
 <div id="start" class="start" data-state="wait">
   <canvas id="start-stems" aria-hidden="true"></canvas>
   <div class="start-main">
