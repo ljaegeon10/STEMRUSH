@@ -145,11 +145,12 @@ def to_flac(src: Path, dst: Path, sr: int = 44100) -> Path:
 
 
 def fetch_thumbnail(video_id: str, url_hint: str, dst: Path) -> bool:
-    candidates = []
+    """the biggest thumbnail the video has: 1280x720, else 640x480 (many older videos), else smaller"""
+    candidates = [f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg",
+                  f"https://i.ytimg.com/vi/{video_id}/sddefault.jpg"]
     if url_hint and url_hint.endswith((".jpg", ".jpeg", ".png")):
         candidates.append(url_hint)
-    candidates += [f"https://i.ytimg.com/vi/{video_id}/maxresdefault.jpg",
-                   f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
+    candidates += [f"https://i.ytimg.com/vi/{video_id}/hqdefault.jpg",
                    f"https://i.ytimg.com/vi/{video_id}/mqdefault.jpg"]
     for u in candidates:
         try:

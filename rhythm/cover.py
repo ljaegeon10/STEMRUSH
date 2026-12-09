@@ -16,14 +16,18 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageFilter, ImageOps
 
-SIZE = 600
+SIZE = 600       # the least a cover is made at (a smaller picture is enlarged to this)
+MAX_SIZE = 1200  # and the most: a bigger picture keeps its own detail up to here
 
 
 # ------------------------------------------------------------------ helpers
-def _save(im: Image.Image, dst: Path) -> None:
-    im = im.convert("RGB").resize((SIZE, SIZE), Image.LANCZOS)
+def _save(im: Image.Image, dst: Path, size: int | None = None) -> None:
+    side = size or max(SIZE, min(MAX_SIZE, im.width, im.height))
+    im = im.convert("RGB")
+    if im.size != (side, side):
+        im = im.resize((side, side), Image.LANCZOS)
     tmp = dst.with_suffix(".tmp.jpg")
-    im.save(tmp, "JPEG", quality=90)
+    im.save(tmp, "JPEG", quality=93)
     tmp.replace(dst)
 
 
@@ -126,20 +130,20 @@ def detail_square(im: Image.Image) -> Image.Image:
 
 
 # ------------------------------------------------------------------ entry points
-def from_image(src: Path, dst: Path) -> str:
-    """Thumbnail / video frame -> cover. Returns how it was found."""
+def from_image(src: Path, dst: Path, size: int | None = None) -> str:
+    """Thumbnail / video frame -> cover, as big as the picture allows (or `size`). Returns how it was found."""
     im = ImageOps.exif_transpose(Image.open(src)).convert("RGB")
     im = trim_bars(im)
     if abs(im.width - im.height) <= 0.04 * max(im.size):
-        _save(im, dst)
+        _save(im, dst, size)
         return "square"
     sq = find_square(im)
     if sq:
         x, y, s = sq
         k = max(1, round(s * 0.012))  # drop the art's own outline / anti-aliased edge
-        _save(im.crop((x + k, y + k, x + s - k, y + s - k)), dst)
+        _save(im.crop((x + k, y + k, x + s - k, y + s - k)), dst, size)
         return "album-art"
-    _save(detail_square(im), dst)
+    _save(detail_square(im), dst, size)
     return "crop"
 
 

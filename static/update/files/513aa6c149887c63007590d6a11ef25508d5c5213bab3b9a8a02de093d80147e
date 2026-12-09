@@ -26,6 +26,7 @@ from pathlib import Path
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
+import numpy as np
 from PIL import Image
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.concurrency import run_in_threadpool
@@ -491,6 +492,51 @@ def mv_low_backfill():
 
 
 threading.Thread(target=mv_low_backfill, daemon=True, name="mv-low").start()
+
+
+COVERS_HD_DONE = DATA_ROOT / "covers_hd.done"
+
+
+def covers_hd_upgrade():
+    """Once per computer: every YouTube song gets the biggest thumbnail the video has, and its cover is
+    made again from it at full size (covers used to be squeezed to 600px). A cover someone picked
+    themselves is kept: it is told apart by not matching what the thumbnail gives."""
+    if COVERS_HD_DONE.exists():
+        return
+    time.sleep(5)
+    done = kept = 0
+    for d in song_dirs():
+        try:
+            meta = read_json(d / "meta.json") if (d / "meta.json").exists() else {}
+            if meta.get("source") != "youtube" or meta.get("cover") == "user":
+                continue
+            th, c = d / "thumb.jpg", d / "cover.jpg"
+            with cover_lock:
+                if c.exists() and th.exists():
+                    check = d / "cover_check.jpg"
+                    cover.from_image(th, check, size=Image.open(c).width)
+                    a, b = Image.open(c).convert("L"), Image.open(check).convert("L")
+                    diff = np.abs(np.asarray(a, np.int16) - np.asarray(b.resize(a.size), np.int16)).mean()
+                    check.unlink(missing_ok=True)
+                    if diff > 12:  # not made from this thumbnail: picked by hand
+                        write_json(d / "meta.json", meta | {"cover": "user"})
+                        kept += 1
+                        continue
+                hd = d / "thumb_hd.jpg"
+                if fetch.fetch_thumbnail(meta.get("id", d.name), "", hd):
+                    if Image.open(hd).width >= (Image.open(th).width if th.exists() else 0):
+                        hd.replace(th)  # the old, smaller thumbnail goes
+                    hd.unlink(missing_ok=True)
+                if th.exists():
+                    cover.from_image(th, c)
+                    done += 1
+        except Exception as e:  # noqa: BLE001
+            print(f"[cover] {d.name}: hd upgrade failed: {e}")
+    print(f"[cover] hd: {done} covers made again, {kept} picked by hand kept")
+    COVERS_HD_DONE.write_text(str(time.time()))
+
+
+threading.Thread(target=covers_hd_upgrade, daemon=True, name="covers-hd").start()
 
 
 def song_mv_id(d: Path) -> tuple[str | None, dict]:
@@ -2294,6 +2340,10 @@ async def set_cover(sid: str, req: Request):
         cover.from_user_image(data, d / "cover.jpg")
     except Exception:  # noqa: BLE001
         raise HTTPException(400, "이미지를 읽지 못했어요.")  # noqa: B904
+    try:  # picked by hand: a later thumbnail refresh leaves it alone
+        write_json(d / "meta.json", read_json(d / "meta.json") | {"cover": "user"})
+    except Exception:  # noqa: BLE001
+        pass
     return {"ok": True}
 
 
