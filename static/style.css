@@ -972,10 +972,16 @@ html.solid .listen { -webkit-backdrop-filter: none; backdrop-filter: none; backg
 .ls-close { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer;
   background: var(--fill-2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25); }
 .ls-close:hover { background: var(--fill-3); }
-.ls-stage { display: flex; align-items: center; gap: clamp(24px, 4vw, 64px); }
-.ls-sleeve { margin: 0; width: calc(var(--rec) * .82); display: flex; flex-direction: column; gap: 16px; }
-.ls-sleeve img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: var(--r-sm); display: block; box-shadow: 0 30px 60px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
-.ls-sleeve figcaption { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* the play bar and the close button come up on a tap and go away again by themselves */
+.ls-bar, .ls-close { opacity: 0; pointer-events: none; transition: opacity .25s ease, transform .25s ease; }
+.ls-bar { transform: translateY(10px); }
+.listen.ui .ls-bar, .listen.ui .ls-close { opacity: 1; pointer-events: auto; transform: none; }
+/* the cover with the record lying over its right side, the arm beside them */
+.ls-main { display: flex; flex-direction: column; gap: 20px; }
+.ls-stage { display: flex; align-items: center; }
+.ls-sleeve { width: calc(var(--rec) * .95); aspect-ratio: 1; flex: none; object-fit: cover; border-radius: var(--r-sm); display: block; box-shadow: 0 30px 60px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
+.ls-stage .ls-deck { margin-left: calc(var(--rec) * -.36); }
+.ls-info { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: calc(var(--rec) * 1.9); }
 .ls-title { font-size: var(--fs-xl); font-weight: 800; line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .ls-artist { color: var(--label-2); font-size: var(--fs-md); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -1031,12 +1037,22 @@ html.solid .listen { -webkit-backdrop-filter: none; backdrop-filter: none; backg
 .listen .ls-platter { transition: transform .7s cubic-bezier(.2, .8, .2, 1), opacity .5s ease; }
 .listen:not(.in) .ls-platter { transform: translateX(-28%) scale(.92); opacity: 0; }
 
-@media (max-width: 760px), (max-aspect-ratio: 1/1) {
-  .listen { --rec: min(70vw, 46vh); justify-content: center; }
-  .ls-stage { flex-direction: column-reverse; gap: 22px; }
-  .ls-sleeve { width: calc(var(--rec) * 1.3); flex-direction: row; align-items: center; gap: 14px; }
-  .ls-sleeve img { width: 64px; flex: none; border-radius: var(--r-xs); }
+/* phones: no cover, the turntable on a glass plinth, the name under it */
+@media (max-width: 640px) {
+  .listen { --rec: min(70vw, 46vh); }
+  .ls-sleeve { display: none; }
+  .ls-stage .ls-deck { margin-left: 0; border-radius: var(--r-xl);
+    background: linear-gradient(180deg, var(--fill-3), var(--fill)); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px var(--fill), 0 20px 50px rgba(0, 0, 0, .26); }
+  .ls-main { align-items: center; }
+  .ls-info { align-items: center; text-align: center; max-width: calc(var(--rec) * 1.3); }
   .ls-title { font-size: var(--fs-lg); }
+}
+/* a phone on its side: too short for the cover too */
+@media (max-height: 480px) and (min-width: 641px) {
+  .listen { --rec: min(60vh, 36vw); }
+  .ls-sleeve, .ls-info { display: none; }
+  .ls-stage .ls-deck { margin-left: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .ls-record, .listen.loading .ls-label { animation: none; }

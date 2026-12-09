@@ -5376,7 +5376,8 @@ const Listen = {
     this.song = song;
     $('.ls-title', el).textContent = songTitle(song);
     $('.ls-artist', el).textContent = songArtist(song);
-    discImg($('.ls-sleeve img', el), song);
+    discImg($('.ls-sleeve', el), song);
+    el.classList.remove('ui');
     discImg($('.ls-label', el), song);
     this.setArm(4, false);
     this.show(0, 0);
@@ -5385,12 +5386,12 @@ const Listen = {
     $('.ls-play', el).disabled = true;
     $('.ls-now', el).textContent = '받는 중';
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
-    $('.ls-close', el).focus({ preventScroll: true });
+    $('.ls-arm', el).focus({ preventScroll: true });   // Space plays and pauses from the start (not the hidden close button)
     const a = this.audio || (this.audio = this.makeAudio());
     a.volume = S.music > 0 ? Math.min(1, S.music) : 0.8;
     let ab;
     try { ab = await AudioSys.fetchRaw(song.id); } catch (_) {
-      if (this.song === song) { $('.ls-now', el).textContent = '실패'; toast('음원을 받지 못했어요. 잠시 후 다시 해 보세요.'); el.classList.remove('loading'); }
+      if (this.song === song) { $('.ls-now', el).textContent = '실패'; toast('음원을 받지 못했어요. 잠시 후 다시 해 보세요.'); el.classList.remove('loading'); this.showUi(8000); }
       return;
     }
     if (this.song !== song || el.classList.contains('hidden')) return;
@@ -5412,7 +5413,15 @@ const Listen = {
     a.addEventListener('ended', () => { a.currentTime = 0; this.state(false); this.show(0, a.duration); });
     return a;
   },
-  play() { this.audio?.play().catch(() => this.state(false)); },   // a phone may want one more tap: the button is there
+  play() { this.audio?.play().catch(() => { this.state(false); this.showUi(6000); }); },   // a phone may want one more tap: the button comes up
+  // the play bar and the close button: up on a tap, down again after a few quiet seconds
+  uiT: 0,
+  showUi(ms = 3000) {
+    this.el.classList.add('ui');
+    clearTimeout(this.uiT);
+    this.uiT = setTimeout(() => { if (this.dragging) this.showUi(ms); else this.el.classList.remove('ui'); }, ms);
+  },
+  hideUi() { clearTimeout(this.uiT); this.el.classList.remove('ui'); },
   toggle() { const a = this.audio; if (!a || !a.src) return; if (a.paused) this.play(); else a.pause(); },
   state(on) {
     this.el.classList.toggle('playing', on);
@@ -5453,6 +5462,7 @@ const Listen = {
     if (this.url) { URL.revokeObjectURL(this.url); this.url = ''; }
     if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; } catch (_) { /* empty */ } }
     el.classList.remove('in', 'playing');
+    this.hideUi();
     setTimeout(() => { if (!this.song) el.classList.add('hidden'); }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 350);
     $('.wordmark')?.focus?.({ preventScroll: true });
   },
@@ -5470,6 +5480,13 @@ const Listen = {
     const a = Listen.audio;
     Listen.dragging = false;
     if (a && a.duration) { a.currentTime = (seek.value / 1000) * a.duration; Listen.show(a.currentTime, a.duration); }
+    Listen.showUi();
+  });
+  // a tap anywhere brings the bar up, another tap (not on the bar or the arm) puts it away
+  el.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('.ls-arm')) return;
+    if (e.target.closest('.ls-bar, .ls-close')) { Listen.showUi(); return; }
+    if (el.classList.contains('ui')) Listen.hideUi(); else Listen.showUi();
   });
   // the tonearm: a tap plays or pauses; dragged onto the record it plays from that groove, off it, it stops
   const arm = $('.ls-arm', el);
@@ -5510,8 +5527,9 @@ const Listen = {
   arm.addEventListener('pointercancel', (e) => { if (drag) { drag.moved = true; drop(e); } });
   arm.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); Listen.toggle(); } });
   el.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); Listen.close(); }
-    else if (e.key === ' ' && e.target !== seek && e.target.tagName !== 'BUTTON') { e.preventDefault(); Listen.toggle(); }   // the arm too
+    if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); Listen.close(); return; }
+    Listen.showUi(5000);   // moving around with the keyboard: the bar has to be there
+    if (e.key === ' ' && e.target !== seek && e.target.tagName !== 'BUTTON') { e.preventDefault(); Listen.toggle(); }   // the arm too
   });
   // three taps on the wordmark, each within half a second of the last
   let taps = 0, last = 0;
