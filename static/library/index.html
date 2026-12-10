@@ -91,6 +91,38 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 /* ---------- 섬 우편부: the island itself, from the game's own camera */
 .art-diorama { background: #3f9fb3 url(art/diorama.jpg) 62% 40% / cover no-repeat; }
 
+/* ---------- the account: one for every game (the STEMRUSH account) */
+.rail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.me { position: relative; flex: none; }
+.me-btn { display: flex; align-items: center; gap: 8px; max-width: 150px; padding: 5px 10px 5px 5px; border-radius: 999px; background: rgba(255, 255, 255, .07); font-size: 13px; font-weight: 700; }
+.me-btn:hover { background: rgba(255, 255, 255, .11); }
+.me-btn .av { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 800; color: #0d0e13; background: #c9d1ff; }
+.me-btn.out { padding: 7px 13px; color: var(--text); background: rgba(124, 140, 255, .22); }
+.me-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.me-menu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 190px; padding: 6px; border-radius: 14px; background: #20212b; box-shadow: 0 18px 50px rgba(0, 0, 0, .5), inset 0 0 0 1px var(--line); }
+.me-menu p { margin: 6px 10px 8px; font-size: 12.5px; color: var(--text-3); line-height: 1.5; }
+.me-menu button { width: 100%; padding: 9px 10px; border-radius: 9px; text-align: left; font-size: 14px; }
+.me-menu button:hover { background: rgba(255, 255, 255, .07); }
+
+.rank { margin-top: 34px; padding-top: 26px; border-top: 1px solid var(--line); }
+.rank-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.rank h2 { margin: 0; font-size: 14px; font-weight: 700; color: var(--text-2); }
+.rank-tabs { display: flex; gap: 4px; }
+.rank-tabs button { padding: 5px 11px; border-radius: 999px; font-size: 13px; color: var(--text-2); }
+.rank-tabs button[aria-selected="true"] { background: rgba(var(--c), .2); color: var(--text); }
+.rank ol { list-style: none; margin: 0; padding: 0; max-width: 560px; }
+.rank li { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 9px 12px; border-radius: 10px; font-size: 14.5px; }
+.rank li:nth-child(odd) { background: rgba(255, 255, 255, .025); }
+.rank li.me { background: rgba(var(--c), .16); box-shadow: inset 0 0 0 1px rgba(var(--c), .3); }
+.rank li.gap { padding: 2px 12px; background: none; color: var(--text-3); }
+.rank .n { font-weight: 800; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.rank li:nth-child(-n+3) .n { color: rgb(var(--c)); }
+.rank .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.rank .who small { margin-left: 8px; font-weight: 400; font-size: 12.5px; color: var(--text-3); }
+.rank .v { font-weight: 800; font-variant-numeric: tabular-nums; }
+.rank-note { max-width: 560px; margin: 0; padding: 16px; border-radius: 12px; background: rgba(255, 255, 255, .03); font-size: 14px; color: var(--text-2); line-height: 1.6; }
+.rank-note button { margin-top: 10px; display: block; padding: 8px 14px; border-radius: 10px; font-weight: 700; background: rgba(var(--c), .22); color: var(--text); }
+
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .rail { border-right: 0; border-bottom: 1px solid var(--line); padding: calc(14px + env(safe-area-inset-top)) 12px 10px; }
@@ -111,7 +143,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 <body>
 <div class="app">
   <nav class="rail" aria-label="게임 목록">
-    <h1>게임 라이브러리</h1>
+    <div class="rail-head"><h1>게임 라이브러리</h1><div class="me" id="me"></div></div>
     <div class="count" id="count"></div>
     <ul class="shelf" id="shelf" role="listbox" aria-label="게임"></ul>
     <div class="foot"><kbd>↑</kbd> <kbd>↓</kbd> 고르기, <kbd>Enter</kbd> 플레이</div>
@@ -119,7 +151,8 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
   <main class="page" id="page"></main>
 </div>
 
-<script>
+<script type="module">
+import { Account } from './account.js';
 const GAMES = [
   {
     id: 'stemrush', title: 'STEMRUSH', color: '124, 140, 255', icon: 'art/stemrush.png',
@@ -150,6 +183,16 @@ const GAMES = [
   },
 ];
 
+// the rankings each game keeps on the STEMRUSH server (STEMRUSH has its own)
+const RANKINGS = {
+  stemrush: 'stemrush',
+  diorama: [{ id: 'stars', label: '모은 별', fmt: (v) => `별 ${v}개` }],
+  fishing: [
+    { id: 'species', label: '도감', fmt: (v) => `${v}종` },
+    { id: 'earned', label: '번 돈', fmt: (v) => `${Math.round(v).toLocaleString('ko-KR')}원` },
+    { id: 'biggest', label: '가장 큰 물고기', fmt: (v) => `${v}cm`, extra: (e) => e.fish || '' },
+  ],
+};
 const KEY = 'library.v1';
 const store = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) { return {}; } })();
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (_) { /* private mode */ } };
@@ -214,7 +257,9 @@ function renderPage() {
           <div class="tags">${g.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div></section>
         <section><h2>조작</h2><ul class="keys">${g.keys.map(([a, k]) => `<li><span>${esc(a)}</span><kbd>${esc(k)}</kbd></li>`).join('')}</ul></section>
       </div>
+      ${RANKINGS[g.id] ? '<section class="rank" id="rank"></section>' : ''}
     </div>`;
+  renderRank();
   document.getElementById('play').addEventListener('click', () => {
     store[g.id] = { at: Date.now(), n: (s.n || 0) + 1 };
     store.last = g.id;
@@ -222,6 +267,63 @@ function renderPage() {
   });
   document.title = `${g.title}: 게임 라이브러리`;
 }
+
+// ------------------------------------------------------------------ the account and the rankings
+function renderMe() {
+  const box = document.getElementById('me');
+  if (!Account.signedIn) {
+    box.innerHTML = '<button class="me-btn out" id="me-btn">로그인</button>';
+    document.getElementById('me-btn').addEventListener('click', () => Account.open());
+    return;
+  }
+  box.innerHTML = `<button class="me-btn" id="me-btn" aria-haspopup="menu" aria-expanded="false"><b class="av">${esc(Account.name.slice(0, 1).toUpperCase())}</b><span>${esc(Account.name)}</span></button>`;
+  const btn = document.getElementById('me-btn');
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const old = box.querySelector('.me-menu');
+    if (old) { old.remove(); btn.setAttribute('aria-expanded', 'false'); return; }
+    const m = document.createElement('div');
+    m.className = 'me-menu'; m.setAttribute('role', 'menu');
+    m.innerHTML = `<p>${esc(Account.name)} 계정으로 모든 게임에 로그인돼 있어요. STEMRUSH 계정과 같아요.</p><button role="menuitem" id="me-out">로그아웃</button>`;
+    box.appendChild(m); btn.setAttribute('aria-expanded', 'true');
+    m.querySelector('#me-out').addEventListener('click', async () => { m.remove(); await Account.logout(); });
+  });
+}
+document.addEventListener('click', (e) => { if (!e.target.closest('#me')) document.querySelector('.me-menu')?.remove(); });
+
+let rankBoard = {};   // which board each game shows
+async function renderRank() {
+  const el = document.getElementById('rank'), g = cur, spec = RANKINGS[g.id];
+  if (!el || !spec) return;
+  const tabs = Array.isArray(spec) && spec.length > 1
+    ? `<div class="rank-tabs" role="tablist">${spec.map((b) => `<button role="tab" data-b="${b.id}" aria-selected="${b.id === (rankBoard[g.id] || spec[0].id)}">${esc(b.label)}</button>`).join('')}</div>` : '';
+  el.innerHTML = `<div class="rank-head"><h2>순위</h2>${tabs}</div><div id="rank-list"><p class="rank-note">불러오는 중…</p></div>`;
+  el.querySelectorAll('[data-b]').forEach((b) => b.addEventListener('click', () => { rankBoard[g.id] = b.dataset.b; renderRank(); }));
+  const list = el.querySelector('#rank-list'), signIn = '<button type="button" data-login>로그인</button>';
+  const note = (t, btn = '') => { list.innerHTML = `<p class="rank-note">${t}${btn}</p>`; list.querySelector('[data-login]')?.addEventListener('click', () => Account.open()); };
+  const row = (r, value, sub = '') => `<li class="${r.me ? 'me' : ''}"><span class="n">${r.rank}</span><span class="who">${esc(r.name)}${sub ? `<small>${esc(sub)}</small>` : ''}</span><span class="v">${esc(value)}</span></li>`;
+  try {
+    if (spec === 'stemrush') {
+      if (!Account.signedIn) return note('STEMRUSH 순위는 로그인하면 볼 수 있어요.', signIn);
+      const rows = await Account.stemrushRanking();
+      if (cur !== g) return;
+      if (!rows.length) return note('아직 클리어한 사람이 없어요. 첫 번째가 되어 보세요.');
+      list.innerHTML = `<ol>${rows.slice(0, 10).map((r, i) => row({ ...r, rank: i + 1 }, `${r.total.toLocaleString('ko-KR')}점`, `클리어 ${r.clears}곡`)).join('')}</ol>`;
+      return;
+    }
+    const b = spec.find((x) => x.id === (rankBoard[g.id] || spec[0].id)) || spec[0];
+    const j = await Account.board(g.id, b.id, 10);
+    if (cur !== g) return;
+    if (!j.rows.length) return note(`아직 순위에 오른 사람이 없어요.${Account.signedIn ? ' 게임을 하면 내 기록이 올라가요.' : ' 로그인하고 게임을 하면 내 기록이 올라가요.'}`, Account.signedIn ? '' : signIn);
+    let html = j.rows.map((r) => row(r, b.fmt(r.value), b.extra ? b.extra(r.extra) : '')).join('');
+    if (j.mine && !j.rows.some((r) => r.me)) html += `<li class="gap">⋯</li>${row(j.mine, b.fmt(j.mine.value), b.extra ? b.extra(j.mine.extra) : '')}`;
+    list.innerHTML = `<ol>${html}</ol>${Account.signedIn ? '' : '<p class="rank-note" style="margin-top:12px">로그인하고 게임을 하면 내 기록도 여기에 올라가요.' + signIn + '</p>'}`;
+    list.querySelector('[data-login]')?.addEventListener('click', () => Account.open());
+  } catch (e) {
+    if (cur === g) note(esc(e.message));
+  }
+}
+Account.onChange(() => { renderMe(); renderRank(); });
 
 function open(id) {
   const g = GAMES.find((x) => x.id === id);
@@ -242,7 +344,8 @@ document.addEventListener('keydown', (e) => {
 });
 // coming back with the browser's back button: the times are fresh
 addEventListener('pageshow', () => { renderShelf(); renderPage(); });
-renderShelf(); renderPage();
+renderMe(); renderShelf(); renderPage();
+Account.check().then(() => renderMe());   // a sign-in the server has forgotten is let go
 </script>
 </body>
 </html>

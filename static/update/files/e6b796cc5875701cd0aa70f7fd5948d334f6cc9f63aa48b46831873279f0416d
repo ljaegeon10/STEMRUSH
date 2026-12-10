@@ -983,6 +983,8 @@ def guest_may(method: str, path: str, user: str | None) -> int:
     with one, their own library (everything but turning the server on/off and managing accounts)."""
     if method == "OPTIONS" or path in OPEN_PATHS or path.startswith("/api/auth/"):
         return 0
+    if method in ("GET", "HEAD") and GAME_BOARD_PATH.match(path):
+        return 0   # the library's rankings: anyone may look
     if method in ("GET", "HEAD") and path.startswith("/static/"):
         return 0   # the game page's own files: the same ones GitHub Pages hands to anyone
     if not user:
@@ -1351,6 +1353,146 @@ def auth_me(request: Request):
     if not u:
         raise HTTPException(401, "로그인해 주세요.")
     return {"name": u, "admin": Accounts.is_admin(u)}
+
+
+# ------------------------------------------------------------------ the other games (game library)
+class GameBoards:
+    """Rankings and saved progress for the games in the library (https://ljaegeon10.github.io/), with the
+    same accounts as STEMRUSH. Each account's best per board in game_scores.json
+    {game: {board: {account key: {...}}}}; progress in game_saves/<account>/<game>.json.
+    The games run in the browser, so a score is what the page says: it is only kept within its range."""
+    FILE = DATA_ROOT / "game_scores.json"
+    SAVES = DATA_ROOT / "game_saves"
+    lock = threading.Lock()
+    data: dict | None = None
+    # game -> board -> (is higher better, the most it can be)
+    BOARDS = {
+        "diorama": {"stars": (True, 24)},
+        "fishing": {"species": (True, 120), "earned": (True, 100_000_000), "biggest": (True, 1000)},
+        "well": {"time": (False, 24 * 3600)},
+    }
+    SAVE_MAX = 64 * 1024
+
+    @classmethod
+    def load(cls) -> dict:
+        if cls.data is None:
+            try:
+                cls.data = read_json(cls.FILE) if cls.FILE.exists() else {}
+            except Exception:  # noqa: BLE001
+                cls.data = {}
+        return cls.data
+
+    @classmethod
+    def spec(cls, game: str, board: str):
+        s = cls.BOARDS.get(game, {}).get(board)
+        if not s:
+            raise HTTPException(404, "그런 순위표는 없어요.")
+        return s
+
+    @staticmethod
+    def account() -> str:
+        who = USER.get()
+        if not who:
+            raise HTTPException(401, "로그인해 주세요.")
+        return who.lower()
+
+    @staticmethod
+    def clean_extra(x) -> dict:
+        """a few small things shown beside the score (which fish, how many pulls...)"""
+        out: dict = {}
+        if isinstance(x, dict):
+            for k, v in list(x.items())[:6]:
+                if not (isinstance(k, str) and re.match(r"^[a-z]{1,16}$", k)):
+                    continue
+                if isinstance(v, bool):
+                    out[k] = v
+                elif isinstance(v, (int, float)) and math.isfinite(v):
+                    out[k] = round(v, 2)
+                elif isinstance(v, str):
+                    out[k] = v.strip()[:40]
+        return out
+
+    @classmethod
+    def board(cls, game: str, board: str, limit: int = 20) -> dict:
+        up, _ = cls.spec(game, board)
+        me = (USER.get() or "").lower()
+        with cls.lock:
+            rows = [(w, dict(r)) for w, r in cls.load().get(game, {}).get(board, {}).items()]
+        rows.sort(key=lambda wr: ((-wr[1]["value"]) if up else wr[1]["value"], wr[1]["at"]))
+        out, mine = [], None
+        for i, (w, r) in enumerate(rows):
+            u = Accounts.users.get(w)
+            row = {"rank": i + 1, "name": u["name"] if u else r.get("name", "?"), "value": r["value"],
+                   "extra": r.get("extra") or {}, "at": r["at"], "me": w == me}
+            if i < limit:
+                out.append(row)
+            if w == me:
+                mine = row
+        return {"rows": out, "mine": mine, "count": len(rows), "higher": up}
+
+    @classmethod
+    def add(cls, game: str, board: str, b: dict) -> bool:
+        up, most = cls.spec(game, board)
+        who = cls.account()
+        v = b.get("value")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= most:
+            raise HTTPException(400, "점수가 이상해요.")
+        v = round(float(v), 2)
+        r = {"value": int(v) if v.is_integer() else v, "at": time.time(), "name": Accounts.users.get(who, {}).get("name", who),
+             "extra": cls.clean_extra(b.get("extra"))}
+        with cls.lock:
+            bd = cls.load().setdefault(game, {}).setdefault(board, {})
+            old = bd.get(who)
+            if old and (old["value"] >= r["value"] if up else old["value"] <= r["value"]):
+                return False
+            bd[who] = r
+            write_json(cls.FILE, cls.data)
+        return True
+
+    @classmethod
+    def save_path(cls, game: str) -> Path:
+        if game not in cls.BOARDS:
+            raise HTTPException(404, "그런 게임은 없어요.")
+        return cls.SAVES / hashlib.sha1(cls.account().encode()).hexdigest()[:16] / f"{game}.json"
+
+
+GAME_BOARD_PATH = re.compile(r"^/api/games/[a-z]{1,20}/board/[a-z]{1,20}$")
+
+
+@app.get("/api/games/{game}/board/{board}")
+def game_board(game: str, board: str, limit: int = 20):
+    return GameBoards.board(game, board, max(1, min(100, limit)))
+
+
+@app.post("/api/games/{game}/board/{board}")
+async def game_board_add(game: str, board: str, request: Request):
+    b = await request.json()
+    best = await run_in_threadpool(GameBoards.add, game, board, b if isinstance(b, dict) else {})
+    return {"best": best} | GameBoards.board(game, board)
+
+
+@app.get("/api/games/{game}/save")
+def game_save_get(game: str):
+    p = GameBoards.save_path(game)
+    try:
+        return {"data": read_json(p)} if p.exists() else {"data": None}
+    except Exception:  # noqa: BLE001
+        return {"data": None}
+
+
+@app.put("/api/games/{game}/save")
+async def game_save_put(game: str, request: Request):
+    raw = await request.body()
+    if len(raw) > GameBoards.SAVE_MAX:
+        raise HTTPException(413, "저장할 내용이 너무 커요.")
+    try:
+        data = json.loads(raw).get("data")
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "저장할 내용이 이상해요.") from None
+    p = GameBoards.save_path(game)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write_json(p, data)
+    return {"ok": True}
 
 
 def dir_size(d: Path) -> int:
