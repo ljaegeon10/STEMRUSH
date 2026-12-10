@@ -30,7 +30,8 @@
   <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20h4L19.5 8.5l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.6-4.6"/></symbol>
   <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5.5l11-2V16"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15.5V4.5M7.5 9L12 4.5 16.5 9"/><path d="M4.5 14.5v4a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-4"/></symbol>
+  <symbol id="i-check"viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
   <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
 </svg>
@@ -39,6 +40,16 @@
 <section id="home" class="screen active">
   <header class="topbar">
     <div class="wordmark"><span class="wm-disc" aria-hidden="true"></span>STEMRUSH</div>
+    <div class="add">
+      <h1 class="sr-only">곡 찾기</h1>
+      <form id="url-form" class="field glass" autocomplete="off">
+        <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+        <input id="url-input" type="search" enterkeyhint="search" placeholder="곡 제목, 가수 또는 유튜브 링크" required aria-label="곡 검색 또는 유튜브 링크">
+        <label class="file-label" title="음악 파일로 만들기"><svg class="ic" aria-hidden="true"><use href="#i-upload"/></svg><span class="lbl">파일</span><input id="file-input" type="file" accept="audio/*,video/*" aria-label="음악 파일로 만들기"></label>
+        <button type="submit" class="primary" id="btn-analyze">검색</button>
+      </form>
+      <div id="yt-results" class="yt-results glass hidden" aria-live="polite"></div>
+    </div>
     <nav class="toolbar glass" aria-label="도구">
       <span id="engine-badge" class="badge">엔진 확인 중</span>
       <button id="btn-calib" class="tb" title="싱크 보정"><svg class="ic"><use href="#i-metro"/></svg><span class="lbl">싱크 보정</span></button>
@@ -49,19 +60,6 @@
 
   <main class="home-grid">
     <div class="col-left">
-      <div class="add glass">
-        <div class="add-head">
-          <h1>곡 찾기</h1>
-          <label class="file-label">음악 파일로 만들기<input id="file-input" type="file" accept="audio/*,video/*"></label>
-        </div>
-        <form id="url-form" class="field" autocomplete="off">
-          <svg class="ic" aria-hidden="true"><use href="#i-music"/></svg>
-          <input id="url-input" type="search" enterkeyhint="search" placeholder="곡 제목, 가수 또는 유튜브 링크" required aria-label="곡 검색 또는 유튜브 링크">
-          <button type="submit" class="primary" id="btn-analyze">검색</button>
-        </form>
-        <div id="yt-results" class="yt-results hidden" aria-live="polite"></div>
-      </div>
-
       <div id="jobs"></div>
 
       <div class="lib-head">

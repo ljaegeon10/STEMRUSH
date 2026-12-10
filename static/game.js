@@ -935,6 +935,9 @@ function renderDetail() {
   const d = $('#detail');
   const { levels, imps } = detailState;
   const keep = $('.d-scroll', d)?.scrollTop || 0;
+  // the record slides out of the sleeve when a song is picked, not again on every change of key mode or level
+  const fresh = d.dataset.sid !== s.id;
+  d.dataset.sid = s.id;
   const pick = pickedImport(s.id, imps);
   const best = BEST[pick ? `${s.id}|${pick.keys}|osu:${pick.id}` : `${s.id}|${S.keys}|${S.diff}`];
   const lv = levels && levels[S.diff];
@@ -946,9 +949,12 @@ function renderDetail() {
   const patShown = showAll ? pats : pats.slice(0, PAT_FEW), patMore = pats.length - PAT_FEW;
   d.innerHTML = `
     <div class="d-scroll">
-    <div class="d-head">
-      <div class="disc-wrap"><div class="disc"><img id="d-disc" alt=""></div>
-        <label class="cover-edit" title="앨범 커버 바꾸기">${icon('pencil')}<input type="file" id="cover-file" accept="image/*"></label></div>
+    <div class="d-head${fresh ? ' fresh' : ''}">
+      <div class="d-art">
+        <div class="d-rec" aria-hidden="true"><div class="d-rec-in"><img class="d-rec-label" alt=""></div></div>
+        <div class="disc-wrap d-sleeve"><img id="d-disc" alt="">
+          <label class="cover-edit" title="앨범 커버 바꾸기">${icon('pencil')}<input type="file" id="cover-file" accept="image/*"></label></div>
+      </div>
       <div class="d-ttl"><div class="d-title" title="${esc(s.title)}">${esc(songTitle(s))}</div>
         <div class="d-artist" title="${esc(s.album || '')}">${esc(songArtist(s))}</div>
         <div class="d-facts">${facts.join('')}</div></div>
@@ -1013,6 +1019,7 @@ function renderDetail() {
     else game.open(s, S.keys, isImport(S.diff) ? 'normal' : S.diff);
   });
   discImg($('#d-disc', d), s);
+  discImg($('.d-rec-label', d), s);
   $('#cover-file', d).addEventListener('change', async (e) => {
     const f = e.target.files[0];
     if (!f) return;
@@ -1021,6 +1028,7 @@ function renderDetail() {
       s.has_cover = true;
       coverVer[s.id] = Date.now();
       discImg($('#d-disc', d), s);
+      discImg($('.d-rec-label', d), s);
       const card = $(`.card[data-id="${CSS.escape(s.id)}"] img`);
       if (card) discImg(card, s);
       Wall.set(s);
@@ -1189,6 +1197,10 @@ const YtSearch = {
     box.innerHTML = '';
   },
 };
+// the results drop down over the library: a tap anywhere else puts them away
+document.addEventListener('pointerdown', (e) => {
+  if (!$('#yt-results').classList.contains('hidden') && !e.target.closest('.add')) YtSearch.close();
+});
 const syncAddButton = () => { $('#btn-analyze').textContent = isLink($('#url-input').value.trim()) ? '채보 만들기' : '검색'; };
 $('#url-input').addEventListener('input', syncAddButton);
 $('#url-input').addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#yt-results').classList.contains('hidden')) { YtSearch.close(); e.stopPropagation(); } });
