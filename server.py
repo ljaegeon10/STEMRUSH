@@ -985,8 +985,8 @@ def guest_may(method: str, path: str, user: str | None) -> int:
         return 0
     if method in ("GET", "HEAD") and GAME_BOARD_PATH.match(path):
         return 0   # the library's rankings: anyone may look
-    if path == "/api/arena/ws":
-        return 0   # 방과후 섬: classmates come in with just a name and a room code
+    if path == "/api/arena/ws" or (method in ("GET", "HEAD") and path == "/api/arena/map"):
+        return 0   # Afterbell: classmates come in with just a name and a room code
     if method in ("GET", "HEAD") and path.startswith("/static/"):
         return 0   # the game page's own files: the same ones GitHub Pages hands to anyone
     if not user:
@@ -1193,7 +1193,28 @@ class Scores:
                 cls.data = read_json(cls.FILE) if cls.FILE.exists() else {}
             except Exception:  # noqa: BLE001
                 cls.data = {}
+            if cls.fold(cls.data):
+                write_json(cls.FILE, cls.data)
         return cls.data
+
+    @staticmethod
+    def fold(data: dict) -> bool:
+        """Records were once kept under the name as typed ("SHaKe") while accounts are kept under the
+        lower-case key, so those players showed as "?". Put each under its account's key (the better
+        clear wins when there are two) and give it the account's name."""
+        changed = False
+        for board in data.values():
+            for w in [w for w in board if w != "host" and w != w.lower()]:
+                r, k = board.pop(w), w.lower()
+                if k not in board or board[k]["score"] < r["score"]:
+                    board[k] = r
+                changed = True
+            for w, r in board.items():
+                u = Accounts.users.get(w)
+                if u and r.get("name") != u["name"]:
+                    r["name"] = u["name"]
+                    changed = True
+        return changed
 
     @staticmethod
     def board_key(sid: str, keys: int, diff: str) -> str:
@@ -1204,13 +1225,13 @@ class Scores:
 
     @staticmethod
     def who() -> str:
-        return USER.get() or "host"
+        return (USER.get() or "").lower() or "host"
 
     @staticmethod
     def name_of(who: str, saved: str) -> str:
         if who == "host":
             return "서버 주인"
-        u = Accounts.users.get(who)
+        u = Accounts.users.get(who.lower())
         return u["name"] if u else saved
 
     @classmethod
@@ -1487,9 +1508,15 @@ arena.ACCOUNT = arena_account
 arena.RECORD = GameBoards.bump
 
 
+@app.get("/api/arena/map")
+def arena_map():
+    """the island, so the title screen can show it before anyone has a room"""
+    return arena.MAP
+
+
 @app.websocket("/api/arena/ws")
 async def arena_ws(ws: WebSocket):
-    """방과후 섬 (the class battle game on the site): rooms, teams and the world are in rhythm/arena.py"""
+    """Afterbell (the class battle game on the site): rooms, teams and the world are in rhythm/arena.py"""
     await arena.serve(ws)
 
 

@@ -1,5 +1,5 @@
-"""방과후 섬: a small real-time team battle for a class. Teams of three on a little island whose safe
-circle keeps shrinking; water guns, pillows and paint, and the last team standing wins.
+"""Afterbell (방과후 섬): a small real-time team battle for a class. Teams of three on a little island whose safe
+circle keeps shrinking round the bell tower in the middle, and the last team standing wins.
 
 Rooms live in one thread of their own that runs every room's world 30 times a second. Browsers come
 in by a WebSocket (/api/arena/ws) through whichever port they used; each connection belongs to the
@@ -38,31 +38,31 @@ RECORD = None
 # the characters. k: what a move does; cd: seconds before it can be used again. The fourth move (R) is the
 # big one: it needs a full gauge (ULT), which fills slowly by itself and faster by hitting or healing.
 CH = [
-    {"name": "소나기", "hp": 120, "spd": 5.0, "kit": [
+    {"name": "Aster", "hp": 120, "spd": 5.0, "kit": [
         {"k": "shot", "cd": 0.45, "dmg": 11, "spd": 18.0, "rng": 9.5, "r": 0.25},
         {"k": "lob", "cd": 7.0, "dmg": 26, "rng": 8.0, "r": 2.3, "fly": 0.6, "slow": 0.5, "slow_t": 1.5},
         {"k": "dash", "cd": 6.0, "dist": 5.0},
         {"k": "beam", "cd": 1.0, "dmg": 40, "rng": 12.0, "w": 0.9, "slow": 0.5, "slow_t": 1.2},
     ]},
-    {"name": "뭉치", "hp": 165, "spd": 4.8, "kit": [
+    {"name": "Onyx", "hp": 165, "spd": 4.8, "kit": [
         {"k": "swing", "cd": 0.6, "dmg": 17, "rng": 2.4, "arc": 115},
         {"k": "charge", "cd": 8.0, "dist": 6.5, "dmg": 18, "push": 3.5},
         {"k": "guard", "cd": 12.0, "dur": 2.5, "cut": 0.6},
         {"k": "spin", "cd": 1.0, "dur": 3.0, "r": 2.8, "dmg": 11, "cut": 0.3},
     ]},
-    {"name": "물감", "hp": 110, "spd": 5.1, "kit": [
+    {"name": "Sol", "hp": 110, "spd": 5.1, "kit": [
         {"k": "shot", "cd": 0.32, "dmg": 8, "spd": 22.0, "rng": 11.0, "r": 0.2},
         {"k": "puddle", "cd": 9.0, "rng": 7.0, "r": 2.6, "dur": 3.5, "dps": 8, "slow": 0.45},
         {"k": "heal", "cd": 14.0, "r": 4.5, "amt": 28},
         {"k": "rainbow", "cd": 1.0, "r": 9.0, "amt": 45, "dur": 3.0},
     ]},
-    {"name": "딱지", "hp": 105, "spd": 5.3, "kit": [
+    {"name": "Kestrel", "hp": 105, "spd": 5.3, "kit": [
         {"k": "shot", "cd": 0.5, "dmg": 13, "spd": 16.0, "rng": 7.5, "r": 0.28},
         {"k": "lob", "cd": 8.0, "dmg": 20, "rng": 7.0, "r": 1.7, "fly": 0.45, "root": 0.9},
         {"k": "haste", "cd": 10.0, "dur": 2.5},
         {"k": "fan", "cd": 1.0, "n": 5, "arc": 50, "dmg": 15, "spd": 17.0, "rng": 9.0, "r": 0.28},
     ]},
-    {"name": "호루라기", "hp": 125, "spd": 4.9, "kit": [
+    {"name": "Marshal", "hp": 125, "spd": 4.9, "kit": [
         {"k": "shot", "cd": 0.5, "dmg": 10, "spd": 15.0, "rng": 9.0, "r": 0.32},
         {"k": "whistle", "cd": 9.0, "rng": 5.0, "arc": 100, "dmg": 8, "root": 0.8},
         {"k": "relay", "cd": 13.0, "r": 5.5, "dur": 3.0},
@@ -72,16 +72,16 @@ CH = [
 ULT = 100.0               # a full gauge
 ULT_PER_S = 0.8           # by itself
 ULT_PER_HP = 0.6          # for each point of damage dealt or health given
-HASTE = 1.35              # faster for a while (딱지's E, 호루라기's E, 물감's R)
+HASTE = 1.35              # faster for a while (Kestrel's E, Marshal's E, Sol's R)
 
 # the safe circle: wait, then shrink to the next size (radius, seconds waiting, seconds shrinking, damage/s outside)
 ZONE = [(36.0, 0, 0, 4), (24.0, 60, 20, 5), (14.0, 35, 20, 8), (7.0, 30, 15, 12), (0.0, 25, 15, 18)]
-# things lying on the island: six materials (two make a piece of gear) and milk (heals when picked up)
-MATS = ["고무줄", "물병", "천 조각", "솜", "스프링", "물감통"]
-MILK = 6
+# things lying on the island: six materials (two make a piece of gear) and medkits (heal when picked up)
+MATS = ["Alloy", "Coolant", "Weave", "Gel", "Coil", "Core"]
+MILK = 6                  # a medkit
 MILK_HEAL = 35
 BAG = 6                   # materials a player can carry
-SLOTS = ["무기", "옷", "신발"]
+SLOTS = ["Weapon", "Armor", "Boots"]
 RECIPES = [               # slot -> what turns tier 0, 1, 2 into the next one (each material is in three recipes)
     [(0, 1), (4, 5), (1, 5)],
     [(2, 3), (2, 0), (3, 4)],
@@ -393,7 +393,7 @@ class Room:
                 team = self.free_team()
                 if team < 0:
                     break
-                b = P(self.next_id, f"봇 {self.next_id}", None)
+                b = P(self.next_id, f"Bot {self.next_id}", None)
                 self.next_id += 1
                 b.team, b.ch = team, random.randrange(len(CH))
                 self.players[b.id] = b
@@ -558,13 +558,13 @@ class Room:
         p.f = math.atan2(ux, uz)
         if kind == "shot":
             self.shoot(p, ux, uz, a)
-        elif kind == "fan":   # 딱지's R: a handful at once, spread out
+        elif kind == "fan":   # Kestrel's R: a handful at once, spread out
             n = a["n"]
             for i in range(n):
                 ang = math.radians(a["arc"]) * (i / (n - 1) - 0.5)
                 ca, sa = math.cos(ang), math.sin(ang)
                 self.shoot(p, ux * ca - uz * sa, ux * sa + uz * ca, a, big=1)
-        elif kind == "beam":  # 소나기's R: a straight line of water through everyone in it, stopped by walls
+        elif kind == "beam":  # Aster's R: a straight line of water through everyone in it, stopped by walls
             x0, z0 = p.x + ux * 0.5, p.z + uz * 0.5
             L = 0.0
             while L < a["rng"] and not blocked(x0 + ux * (L + 0.25), z0 + uz * (L + 0.25)):
@@ -576,11 +576,11 @@ class Room:
                 if math.hypot(x0 + ux * u - q.x, z0 + uz * u - q.z) <= a["w"] + P_R:
                     self.hurt(p, q, a["dmg"])
                     q.slow_until, q.slow_f = self.t + a["slow_t"], a["slow"]
-        elif kind == "spin":  # 뭉치's R: pillows all round for a few seconds (hurts in sim), and takes less
+        elif kind == "spin":  # Onyx's R: pillows all round for a few seconds (hurts in sim), and takes less
             p.spin_until = self.t + a["dur"]
             p.guard_until, p.guard_cut = max(p.guard_until, self.t + a["dur"]), max(a["cut"], p.guard_cut if self.t < p.guard_until else 0)
             self.events.append(["spin", p.id, a["dur"], a["r"]])
-        elif kind == "rainbow":   # 물감's R: the team around gets health and goes faster
+        elif kind == "rainbow":   # Sol's R: the team around gets health and goes faster
             self.events.append(["rainbow", p.id, round(p.x, 2), round(p.z, 2), a["r"]])
             for q in self.players.values():
                 if q.team == p.team and q.state == "alive" and math.hypot(q.x - p.x, q.z - p.z) <= a["r"]:
@@ -589,12 +589,12 @@ class Room:
         elif kind == "haste":
             p.haste_until = self.t + a["dur"]
             self.events.append(["haste", p.id, a["dur"]])
-        elif kind == "relay":     # 호루라기's E: everyone of the team nearby goes faster
+        elif kind == "relay":     # Marshal's E: everyone of the team nearby goes faster
             self.events.append(["relay", p.id, round(p.x, 2), round(p.z, 2), a["r"]])
             for q in self.players.values():
                 if q.team == p.team and q.state == "alive" and math.hypot(q.x - p.x, q.z - p.z) <= a["r"]:
                     q.haste_until = self.t + a["dur"]
-        elif kind == "whistle":   # 호루라기's Q: a blast in front that holds them where they stand
+        elif kind == "whistle":   # Marshal's Q: a blast in front that holds them where they stand
             self.events.append(["whistle", p.id, round(p.f, 3), a["rng"], a["arc"]])
             for q in self.foes(p):
                 qx, qz = q.x - p.x, q.z - p.z
@@ -603,7 +603,7 @@ class Room:
                     self.hurt(p, q, a["dmg"])
                     if q.state == "alive":
                         q.root_until = self.t + a["root"]
-        elif kind == "pull":      # 호루라기's R: "everyone here!" - those around are pulled in close
+        elif kind == "pull":      # Marshal's R: "everyone here!" - those around are pulled in close
             self.events.append(["pull", p.id, round(p.x, 2), round(p.z, 2), a["r"]])
             for q in self.foes(p):
                 qx, qz = q.x - p.x, q.z - p.z
