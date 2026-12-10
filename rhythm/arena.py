@@ -52,7 +52,21 @@ CH = [
 ]
 
 # the safe circle: wait, then shrink to the next size (radius, seconds waiting, seconds shrinking, damage/s outside)
-ZONE = [(36.0, 0, 0, 4), (24.0, 45, 20, 5), (14.0, 35, 20, 8), (7.0, 30, 15, 12), (0.0, 25, 15, 18)]
+ZONE = [(36.0, 0, 0, 4), (24.0, 60, 20, 5), (14.0, 35, 20, 8), (7.0, 30, 15, 12), (0.0, 25, 15, 18)]
+# things lying on the island: six materials (two make a piece of gear) and milk (heals when picked up)
+MATS = ["고무줄", "물병", "천 조각", "솜", "스프링", "물감통"]
+MILK = 6
+MILK_HEAL = 35
+BAG = 6                   # materials a player can carry
+SLOTS = ["무기", "옷", "신발"]
+RECIPES = [               # slot -> what turns tier 0, 1, 2 into the next one (each material is in three recipes)
+    [(0, 1), (4, 5), (1, 5)],
+    [(2, 3), (2, 0), (3, 4)],
+    [(3, 0), (1, 2), (4, 5)],
+]
+GEAR_DMG = [1.0, 1.12, 1.25, 1.4]
+GEAR_HP = [0, 15, 35, 60]
+GEAR_SPD = [1.0, 1.05, 1.1, 1.15]
 REVIVE_T = 3.0            # a teammate standing by this long gets you up
 DOWN_T = 18.0             # how long you can lie there before you're out
 END_T = 9.0               # the results stay up this long, then back to the room
@@ -191,6 +205,9 @@ class P:
         self.revive = 0.0
         self.kills, self.dealt = 0, 0.0
         self.hurt_t = -9.0
+        self.mats: list[int] = []
+        self.gear = [0, 0, 0]
+        self.item_t = 0.0
         # bots
         self.bot = conn is None
         self.think_t, self.goal, self.stuck_t, self.turn = 0.0, None, 0.0, 0.0
@@ -199,8 +216,12 @@ class P:
     def kit(self):
         return CH[self.ch]["kit"]
 
+    @property
+    def maxhp(self) -> float:
+        return CH[self.ch]["hp"] + GEAR_HP[self.gear[1]]
+
     def speed(self, t: float) -> float:
-        s = CH[self.ch]["spd"]
+        s = CH[self.ch]["spd"] * GEAR_SPD[self.gear[2]]
         if t < self.slow_until:
             s *= self.slow_f
         if self.state == "down":
@@ -229,6 +250,7 @@ class Room:
         self.dirty = True
         self.empty_since = None
         self.round = 0
+        self.items: dict[int, tuple] = {}
 
     # ---------------------------------------------------------------- messages
     def post(self, conn, m):
@@ -287,7 +309,9 @@ class Room:
             if not self.host or self.host not in self.players or self.players[self.host].bot:
                 self.host = p.id
             conn.send(json.dumps({"t": "hi", "you": p.id, "code": self.code, "map": MAP,
-                                  "ch": CH, "zone": ZONE, "team_size": TEAM_SIZE}, ensure_ascii=False, separators=(",", ":")))
+                                  "ch": CH, "zone": ZONE, "team_size": TEAM_SIZE,
+                                  "items": {"mats": MATS, "bag": BAG, "slots": SLOTS, "recipes": RECIPES,
+                                            "dmg": GEAR_DMG, "hp": GEAR_HP, "spd": GEAR_SPD}}, ensure_ascii=False, separators=(",", ":")))
             if self.phase != "lobby":
                 conn.send(json.dumps(self.go_msg(), ensure_ascii=False, separators=(",", ":")))
             self.dirty = True
@@ -324,6 +348,8 @@ class Room:
             self.moved(p, m)
         elif t == "c" and self.phase == "play":
             self.cast(p, m)
+        elif t == "craft" and self.phase == "play":
+            self.craft(p, m.get("slot"))
 
     def set_bots(self, n):
         if not isinstance(n, int):
@@ -358,7 +384,8 @@ class Room:
     def go_msg(self):
         return {"t": "go", "round": self.round, "zone": self.zone_view(),
                 "players": [[p.id, p.name, p.team, p.ch, 1 if p.bot else 0, p.state] for p in self.players.values()],
-                "pos": [[p.id, round(p.x, 2), round(p.z, 2), p.snap] for p in self.players.values()]}
+                "pos": [[p.id, round(p.x, 2), round(p.z, 2), p.snap] for p in self.players.values()],
+                "items": [[i, k, x, z] for i, (k, x, z) in self.items.items()]}
 
     def start(self):
         self.phase = "play"
@@ -373,7 +400,8 @@ class Room:
             for j, p in enumerate(members):
                 px, pz = resolve(bx + (j - 1) * 1.3 * math.sin(a), bz - (j - 1) * 1.3 * math.cos(a))
                 p.x, p.z, p.f = px, pz, math.atan2(-px, -pz)
-                p.hp = CH[p.ch]["hp"]
+                p.mats, p.gear = [], [0, 0, 0]
+                p.hp = p.maxhp
                 p.state, p.down_hp, p.revive = "alive", 100.0, 0.0
                 p.cd = [0.0, 0.0, 0.0]
                 p.slow_until = p.guard_until = 0.0
@@ -385,7 +413,10 @@ class Room:
         self.zone = {"i": 0, "mode": "wait", "t0": self.t, "cx": 0.0, "cz": 0.0, "r": r0,
                      "fx": 0.0, "fz": 0.0, "fr": r0, "tx": 0.0, "tz": 0.0, "tr": r0}
         self.next_zone()
+        self.spawn_items(min(130, 24 + 4 * len([p for p in self.players.values() if p.state != "spec"])))
         self.send_all(self.go_msg())
+        for p in self.players.values():
+            self.send_inv(p)
         self.dirty = True
 
     def next_zone(self):
@@ -549,7 +580,7 @@ class Room:
             self.events.append(["heal", p.id, round(p.x, 2), round(p.z, 2), a["r"]])
             for q in self.players.values():
                 if q.team == p.team and q.state == "alive" and math.hypot(q.x - p.x, q.z - p.z) <= a["r"]:
-                    mx = CH[q.ch]["hp"]
+                    mx = q.maxhp
                     got = min(a["amt"], mx - q.hp)
                     if got > 0:
                         q.hp += got
@@ -561,6 +592,8 @@ class Room:
 
     # ---------------------------------------------------------------- hurting
     def hurt(self, src: P | None, q: P, dmg: float, kind: str = ""):
+        if src:
+            dmg *= GEAR_DMG[src.gear[0]]
         if q.state == "alive":
             if self.t < q.guard_until:
                 dmg *= 1 - q.guard_cut
@@ -590,6 +623,7 @@ class Room:
         if q.state not in ("alive", "down"):
             return
         q.state = "out"
+        self.drop(q)
         if src and src.team != q.team:
             src.kills += 1
         self.events.append(["out", q.id, src.id if src else 0])
@@ -621,6 +655,7 @@ class Room:
     def to_lobby(self):
         self.phase = "lobby"
         self.shots, self.lobs, self.puddles = [], [], []
+        self.items = {}
         self.zone = {}
         for p in self.players.values():
             if p.state == "spec":
@@ -630,6 +665,83 @@ class Room:
             if p.team < 0:
                 p.team = self.free_team()
         self.dirty = True
+
+    # ---------------------------------------------------------------- things on the ground, gear
+    def add_item(self, kind: int, x: float, z: float, quiet=False):
+        iid = self.next_id
+        self.next_id += 1
+        self.items[iid] = (kind, round(x, 2), round(z, 2))
+        if not quiet:
+            self.events.append(["item+", iid, kind, round(x, 2), round(z, 2)])
+
+    def spawn_items(self, n: int):
+        self.items = {}
+        milk = max(3, n // 8)
+        kinds = [MILK] * milk + [i % len(MATS) for i in range(n - milk)]
+        random.shuffle(kinds)
+        tries = 0
+        while kinds and tries < 5000:
+            tries += 1
+            a, d = random.random() * math.tau, math.sqrt(random.random()) * (R_ISLAND - 2.5)
+            x, z = math.cos(a) * d, math.sin(a) * d
+            if not blocked(x, z, 0.7):
+                self.add_item(kinds.pop(), x, z, quiet=True)
+
+    def drop(self, q: P):
+        """out: what they carried spills around them"""
+        n = len(q.mats)
+        for i, kind in enumerate(q.mats):
+            a = i / max(1, n) * math.tau
+            x, z = resolve(q.x + math.cos(a) * 1.2, q.z + math.sin(a) * 1.2, 0.3)
+            self.add_item(kind, x, z)
+        q.mats = []
+        self.send_inv(q)
+
+    def pickups(self):
+        if not self.items:
+            return
+        for p in self.players.values():
+            if p.state != "alive":
+                continue
+            for iid, (kind, x, z) in list(self.items.items()):
+                dx, dz = x - p.x, z - p.z
+                if dx * dx + dz * dz > 1.0:
+                    continue
+                if kind == MILK:
+                    if p.hp >= p.maxhp - 1:
+                        continue
+                    got = min(MILK_HEAL, p.maxhp - p.hp)
+                    p.hp += got
+                    self.events.append(["hp", p.id, round(got)])
+                elif len(p.mats) >= BAG:
+                    continue
+                else:
+                    p.mats.append(kind)
+                    self.send_inv(p)
+                del self.items[iid]
+                self.events.append(["item-", iid, p.id, kind])
+
+    def craft(self, p: P, slot) -> bool:
+        if p.state != "alive" or slot not in (0, 1, 2) or p.gear[slot] >= 3:
+            return False
+        tier = p.gear[slot]
+        a, b = RECIPES[slot][tier]
+        left = list(p.mats)
+        for need in (a, b):
+            if need not in left:
+                return False
+            left.remove(need)
+        p.mats = left
+        p.gear[slot] = tier + 1
+        if slot == 1:   # a better coat: the extra health comes filled
+            p.hp += GEAR_HP[tier + 1] - GEAR_HP[tier]
+        self.events.append(["craft", p.id, slot, tier + 1])
+        self.send_inv(p)
+        return True
+
+    def send_inv(self, p: P):
+        if p.conn:
+            p.conn.send(json.dumps({"t": "inv", "m": p.mats, "g": p.gear}))
 
     # ---------------------------------------------------------------- the world
     def sim(self):
@@ -693,8 +805,10 @@ class Room:
                        for m in self.players.values())
             p.revive = p.revive + TICK if near else max(0.0, p.revive - TICK * 2)
             if p.revive >= REVIVE_T:
-                p.state, p.hp, p.revive = "alive", CH[p.ch]["hp"] * 0.35, 0.0
+                p.state, p.hp, p.revive = "alive", p.maxhp * 0.35, 0.0
                 self.events.append(["up", p.id])
+        if self.tick % 3 == 0:
+            self.pickups()
         for p in list(self.players.values()):
             if p.bot and p.state in ("alive", "down"):
                 try:
@@ -710,7 +824,7 @@ class Room:
             flags = (1 if self.t < p.slow_until else 0) | (2 if self.t < p.guard_until else 0)
             extra = round(p.down_hp) if p.state == "down" else 0
             ps.append([p.id, round(p.x, 2), round(p.z, 2), round(p.f, 2), round(p.hp), code, flags, extra,
-                       round(p.revive / REVIVE_T * 100) if p.state == "down" else 0])
+                       round(p.revive / REVIVE_T * 100) if p.state == "down" else 0, round(p.maxhp)])
         return {"t": "s", "tm": round(self.t, 3), "p": ps, "z": self.zone_view()}
 
     def step(self):
@@ -743,6 +857,10 @@ class Room:
         spd = b.speed(t)
         mx = mz = 0.0
         face = None
+        if b.state == "alive" and self.tick % 20 == b.id % 20:
+            for slot in (0, 1, 2):
+                if self.craft(b, slot):
+                    break
         if b.state == "down":   # crawl to the nearest teammate
             m = min((m for m in self.players.values() if m.team == b.team and m.state == "alive"),
                     key=lambda m: math.hypot(m.x - b.x, m.z - b.z), default=None)
@@ -784,15 +902,23 @@ class Room:
                         use = ((kind in ("lob", "puddle") and td <= a["rng"]) or
                                (kind == "charge" and td <= a["dist"]) or
                                (kind == "guard" and t - b.hurt_t < 0.6) or
-                               (kind == "heal" and b.hp < CH[b.ch]["hp"] * 0.6) or
-                               (kind == "dash" and b.hp < CH[b.ch]["hp"] * 0.4))
+                               (kind == "heal" and b.hp < b.maxhp * 0.6) or
+                               (kind == "dash" and b.hp < b.maxhp * 0.4))
                         if use:
                             b.cd[k2] = t + a["cd"]
                             if kind == "dash":   # away
                                 ax, az = b.x - ux * 5, b.z - uz * 5
                             self.do(b, k2, ax, az)
                             break
-            else:   # wander toward the next circle
+            else:   # pick things up on the way; wander toward the next circle
+                if t >= b.item_t:
+                    b.item_t = t + 0.5
+                    want = [(x, z) for (k, x, z) in self.items.values()
+                            if (k != MILK and len(b.mats) < BAG) or (k == MILK and b.hp < b.maxhp - 20)]
+                    near = min(want, key=lambda q: math.hypot(q[0] - b.x, q[1] - b.z), default=None)
+                    if near and math.hypot(near[0] - b.x, near[1] - b.z) < 12:
+                        b.goal = near
+                        b.stuck_t = t
                 if b.goal is None or math.hypot(b.goal[0] - b.x, b.goal[1] - b.z) < 1.5 or t > b.stuck_t + 6:
                     cx, cz, r = (z["tx"], z["tz"], max(2.0, z["tr"] * 0.8)) if z else (0.0, 0.0, 20.0)
                     a, d = random.random() * math.tau, math.sqrt(random.random()) * r
