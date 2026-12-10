@@ -24,7 +24,7 @@ import zlib
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, WebSocket
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 import numpy as np
 from PIL import Image
@@ -34,7 +34,7 @@ from starlette.concurrency import run_in_threadpool
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT))
 
-from rhythm import analyze, chartgen, cover, fetch, mv, osu, separate, share, skins, store  # noqa: E402
+from rhythm import analyze, arena, chartgen, cover, fetch, mv, osu, separate, share, skins, store  # noqa: E402
 from rhythm.store import audio_path, has_audio  # noqa: E402
 
 
@@ -985,6 +985,8 @@ def guest_may(method: str, path: str, user: str | None) -> int:
         return 0
     if method in ("GET", "HEAD") and GAME_BOARD_PATH.match(path):
         return 0   # the library's rankings: anyone may look
+    if path == "/api/arena/ws":
+        return 0   # 방과후 섬: classmates come in with just a name and a room code
     if method in ("GET", "HEAD") and path.startswith("/static/"):
         return 0   # the game page's own files: the same ones GitHub Pages hands to anyone
     if not user:
@@ -1456,6 +1458,12 @@ class GameBoards:
         if game not in cls.SAVE_GAMES:
             raise HTTPException(404, "그런 게임은 없어요.")
         return cls.SAVES / hashlib.sha1(cls.account().encode()).hexdigest()[:16] / f"{game}.json"
+
+
+@app.websocket("/api/arena/ws")
+async def arena_ws(ws: WebSocket):
+    """방과후 섬 (the class battle game on the site): rooms, teams and the world are in rhythm/arena.py"""
+    await arena.serve(ws)
 
 
 GAME_BOARD_PATH = re.compile(r"^/api/games/[a-z]{1,20}/board/[a-z]{1,20}$")
