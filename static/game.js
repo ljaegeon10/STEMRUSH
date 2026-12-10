@@ -73,7 +73,54 @@ const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.string
 // dropped frames), so it is on again, once, also for settings saved while it was off by default
 if (!S.mvOnOnce) { S.mv = 1; S.mvOnOnce = 1; saveSettings(); }
 const BEST = JSON.parse(localStorage.getItem('stemrush.best') || '{}');
-const saveBest = () => localStorage.setItem('stemrush.best', JSON.stringify(BEST));
+const PIANO_BEST = JSON.parse(localStorage.getItem('stemrush.piano2.best') || '{}');   // piano.js's
+const saveBest = () => Rec.changed();
+/* Play records (best scores, the piano's bests) of a signed-in player are kept in the account's file on
+   the server (game_saves/<account>/stemrush.json), not in the browser. The browser keeps them only for
+   this computer's own program (no account), while signed out, or until a change has reached the server.
+   Signing in puts this browser's and the account's together, best of each. */
+const Rec = {
+  on: false, sent: null, timer: 0,
+  data() { return { best: BEST, piano: PIANO_BEST }; },
+  keepHere() {
+    try { localStorage.setItem('stemrush.best', JSON.stringify(BEST)); localStorage.setItem('stemrush.piano2.best', JSON.stringify(PIANO_BEST)); } catch (_) { /* full */ }
+  },
+  dropHere() { localStorage.removeItem('stemrush.best'); localStorage.removeItem('stemrush.piano2.best'); },
+  changed() {
+    this.keepHere();
+    if (this.on) { clearTimeout(this.timer); this.timer = setTimeout(() => this.push(), 1500); }
+  },
+  async push() {
+    const json = JSON.stringify(this.data());
+    if (json === this.sent) { this.dropHere(); return; }
+    try {
+      const r = await net(API + '/api/games/stemrush/save', { method: 'PUT', headers: { ...Auth.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify({ data: this.data() }) });
+      if (r.ok) { this.sent = json; if (JSON.stringify(this.data()) === json) this.dropHere(); }
+    } catch (_) { /* kept here; sent with the next change or visit */ }
+  },
+  async load() {
+    if (!ON_SERVER || !Auth.token) return;
+    try {
+      const r = await net(API + '/api/games/stemrush/save', { headers: Auth.headers(), signal: timeout(10000) });
+      if (!r.ok) return;
+      const d = (await r.json()).data || {};
+      for (const [k, v] of Object.entries(d.best || {})) if (v && (!BEST[k] || v.score > BEST[k].score)) BEST[k] = v;
+      for (const [k, v] of Object.entries(d.piano || {})) if (v && (!PIANO_BEST[k] || v.acc > PIANO_BEST[k].acc)) PIANO_BEST[k] = v;
+      this.on = true; this.sent = JSON.stringify({ best: d.best || {}, piano: d.piano || {} });
+      await this.push();
+      if (detailState.id) renderDetail();
+    } catch (_) { /* the server is away: this browser's stay until the next visit */ }
+  },
+  // signing out: the account's records leave with it
+  off() {
+    if (!this.on) return;
+    this.on = false; this.sent = null; clearTimeout(this.timer);
+    for (const k of Object.keys(BEST)) delete BEST[k];
+    for (const k of Object.keys(PIANO_BEST)) delete PIANO_BEST[k];
+    this.dropHere();
+  },
+};
+addEventListener('pagehide', () => { if (Rec.on) Rec.push(); });
 
 const DEFAULT_KEYS = {
   4: ['KeyD', 'KeyF', 'KeyJ', 'KeyK'],
@@ -306,14 +353,14 @@ const Auth = {
   set(token, name) {
     this.token = token || ''; this.name = name || '';
     if (token) { localStorage.setItem('stemrush.token', token); localStorage.setItem('stemrush.user', name); }
-    else { localStorage.removeItem('stemrush.token'); localStorage.removeItem('stemrush.user'); }
+    else { localStorage.removeItem('stemrush.token'); localStorage.removeItem('stemrush.user'); Rec.off(); }
   },
   // signed in (asks the server); otherwise shows the sign-in box and waits for it
   async ready() {
     if (this.token) {
       try {
         const r = await net(API + '/api/auth/me', { headers: this.headers(), signal: timeout(10000) });
-        if (r.ok) { const j = await r.json(); this.name = j.name; this.admin = !!j.admin; return true; }
+        if (r.ok) { const j = await r.json(); this.name = j.name; this.admin = !!j.admin; Rec.load(); return true; }
         if (r.status !== 401) return true;   // the server is busy or odd: carry on, requests will say
       } catch (_) { return false; }
       this.set('', '');
@@ -339,6 +386,7 @@ const Auth = {
       if (!r.ok) throw new Error(j.detail || '로그인 실패');
       this.set(j.token, j.name);
       this.admin = !!j.admin;
+      Rec.load();
       Full.auto();
       Start.hide();
       $('#login-pw').value = '';

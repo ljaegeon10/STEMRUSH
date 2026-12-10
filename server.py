@@ -1359,7 +1359,8 @@ def auth_me(request: Request):
 class GameBoards:
     """Rankings and saved progress for the games in the library (https://ljaegeon10.github.io/), with the
     same accounts as STEMRUSH. Each account's best per board in game_scores.json
-    {game: {board: {account key: {...}}}}; progress in game_saves/<account>/<game>.json.
+    {game: {board: {account key: {...}}}}; each account's records for each game in its own file,
+    game_saves/<account>/<game>.json (STEMRUSH's play records too), so they live here, not in the browser.
     The games run in the browser, so a score is what the page says: it is only kept within its range."""
     FILE = DATA_ROOT / "game_scores.json"
     SAVES = DATA_ROOT / "game_saves"
@@ -1371,7 +1372,8 @@ class GameBoards:
         "fishing": {"species": (True, 120), "earned": (True, 100_000_000), "biggest": (True, 1000)},
         "well": {"time": (False, 24 * 3600)},
     }
-    SAVE_MAX = 64 * 1024
+    SAVE_GAMES = {"diorama", "fishing", "well", "stemrush"}
+    SAVE_MAX = 512 * 1024
 
     @classmethod
     def load(cls) -> dict:
@@ -1451,7 +1453,7 @@ class GameBoards:
 
     @classmethod
     def save_path(cls, game: str) -> Path:
-        if game not in cls.BOARDS:
+        if game not in cls.SAVE_GAMES:
             raise HTTPException(404, "그런 게임은 없어요.")
         return cls.SAVES / hashlib.sha1(cls.account().encode()).hexdigest()[:16] / f"{game}.json"
 

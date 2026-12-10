@@ -285,7 +285,7 @@
   if (!P.v) { P.v = 2; if (P.hands === 'two') P.hands = 'solfa'; }   // the note-name keys are the default now
   if (!RANGES[P.range]) P.range = 49;
   const saveP = () => localStorage.setItem('stemrush.piano2', JSON.stringify(P));
-  const BESTP = JSON.parse(localStorage.getItem('stemrush.piano2.best') || '{}');
+  const BESTP = PIANO_BEST;   // game.js keeps it: in the account's records file when signed in
   const FONT = typeof FF !== 'undefined' ? FF : 'sans-serif';
 
   /* ------------------------------------------------------------- styles + screen
@@ -581,7 +581,7 @@
       const s = this.stat, n = this.notes.length;
       const acc = n ? 100 * s.score / n : 0;
       const key = this.bestKey(), prev = BESTP[key];
-      if (!prev || acc > prev.acc) { BESTP[key] = { acc, at: Date.now() }; localStorage.setItem('stemrush.piano2.best', JSON.stringify(BESTP)); }
+      if (!prev || acc > prev.acc) { BESTP[key] = { acc, at: Date.now() }; Rec.changed(); }
       const dv = s.devs.length ? s.devs.reduce((a, b) => a + b, 0) / s.devs.length * 1000 : 0;
       this.card(`<h2>결과</h2><div class="big">${acc.toFixed(1)}%</div>
         <table><tr><td style="color:#64d2ff">PERFECT</td><td>${s.perfect}</td></tr><tr><td style="color:#30d158">GREAT</td><td>${s.great}</td></tr>
