@@ -90,6 +90,7 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 
 /* ---------- 섬 우편부: the island itself, from the game's own camera */
 .art-diorama { background: #3f9fb3 url(art/diorama.jpg) 62% 40% / cover no-repeat; }
+.art-fishing { background: #3a98ad url(art/fishing.jpg) 50% 45% / cover no-repeat; }
 
 /* ---------- the account: one for every game (the STEMRUSH account) */
 .rail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
@@ -181,6 +182,15 @@ const GAMES = [
     keys: [['걷기, 레버 당기기', '클릭 / 터치'], ['섬 돌리기', 'Q E / 옆으로 밀기'], ['되돌리기', 'Z'], ['처음부터', 'R']],
     tags: ['PC', '휴대폰', '마우스', '터치', '섬 8개'],
   },
+  {
+    id: 'fishing', title: '잔물결 낚시터', color: '92, 184, 196', icon: 'art/fishing-icon.png',
+    url: 'https://ljaegeon10.github.io/fishing/', kicker: '힐링 낚시',
+    tagline: '작은 섬에서 낚시만 하는 느긋한 게임입니다. 낚은 물고기는 팔아서 더 좋은 낚싯대를 삽니다.',
+    about: ['연못, 강, 바다에 물고기 120종이 삽니다. 낮에만, 밤에만 나오는 물고기도 있고, 이벤트 때만 나오는 물고기도 있어요.',
+      '가끔 유성우, 무지개, 떠돌이 상인, 고래 같은 이벤트 10가지 중 하나가 찾아옵니다. 음악은 게임이 그때그때 지어서 연주해요.'],
+    keys: [['던지기, 챔질, 감기', 'Space / 버튼'], ['낚시터 옮기기', '1 2 3'], ['가게', 'S'], ['도감', 'D']],
+    tags: ['PC', '휴대폰', '마우스', '터치', '물고기 120종'],
+  },
 ];
 
 // the rankings each game keeps on the STEMRUSH server (STEMRUSH has its own)
@@ -224,6 +234,7 @@ function artFor(g) {
     return `<div class="art art-stemrush"><svg viewBox="0 0 1200 420" preserveAspectRatio="none" aria-hidden="true">${paths}</svg><div class="rec"></div></div>`;
   }
   if (g.id === 'diorama') return '<div class="art art-diorama" role="img" aria-label="바다 위 복셀 섬"></div>';
+  if (g.id === 'fishing') return '<div class="art art-fishing" role="img" aria-label="작은 섬의 부두에서 낚시하는 사람"></div>';
   return '<div class="art art-well"><div class="bricks"></div><div class="shaft"></div><div class="eye"></div><div class="hero-sprite"></div></div>';
 }
 
