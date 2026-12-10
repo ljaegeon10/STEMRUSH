@@ -5398,13 +5398,14 @@ const Listen = {
     el.classList.add('loading');
     $('.ls-play', el).disabled = true;
     $('.ls-now', el).textContent = '받는 중';
+    this.lcd('LOADING...');
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
     $('.ls-arm', el).focus({ preventScroll: true });   // Space plays and pauses from the start (not the hidden close button)
     const a = this.audio || (this.audio = this.makeAudio());
     a.volume = S.music > 0 ? Math.min(1, S.music) : 0.8;
     let ab;
     try { ab = await AudioSys.fetchRaw(song.id); } catch (_) {
-      if (this.song === song) { $('.ls-now', el).textContent = '실패'; toast('음원을 받지 못했어요. 잠시 후 다시 해 보세요.'); el.classList.remove('loading'); this.showUi(8000); }
+      if (this.song === song) { $('.ls-now', el).textContent = '실패'; this.lcd('NO SIGNAL'); toast('음원을 받지 못했어요. 잠시 후 다시 해 보세요.'); el.classList.remove('loading'); this.showUi(8000); }
       return;
     }
     if (this.song !== song || el.classList.contains('hidden')) return;
@@ -5413,6 +5414,7 @@ const Listen = {
     a.src = this.url;
     el.classList.remove('loading');
     $('.ls-play', el).disabled = false;
+    this.lcd([songArtist(song), songTitle(song)].filter(Boolean).join(' - '));
     this.mediaInfo(song);
     this.play();
   },
@@ -5425,6 +5427,17 @@ const Listen = {
     a.addEventListener('pause', () => this.state(false));
     a.addEventListener('ended', () => { a.currentTime = 0; this.state(false); this.show(0, a.duration); });
     return a;
+  },
+  // the green display under the record: the text goes by at an even speed, a few dots at a time
+  async lcd(text) {
+    const run = $('.ls-lcd-run', this.el), spans = run.querySelectorAll('span');
+    spans.forEach((s) => { s.textContent = text; });
+    try { await document.fonts.load('12px Galmuri11', text); } catch (_) { /* the fallback font, then */ }
+    const w = spans[0].offsetWidth;
+    if (!w || spans[0].textContent !== text) return;
+    run.style.setProperty('--lcd-dur', (w / 34).toFixed(2) + 's');
+    run.style.setProperty('--lcd-steps', Math.max(1, Math.round(w / 3)));
+    run.style.animation = 'none'; void run.offsetWidth; run.style.animation = '';   // from the start
   },
   play() { this.audio?.play().catch(() => { this.state(false); this.showUi(6000); }); },   // a phone may want one more tap: the button comes up
   // the play bar and the close button: up on a tap, down again after a few quiet seconds

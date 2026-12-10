@@ -962,7 +962,7 @@ html.solid .game-pause { background: #2a2b33; }
 
 /* ---------------- listening mode (three taps on the wordmark): the picked song on a turntable */
 .wordmark { -webkit-user-select: none; user-select: none; }
-.listen { --rec: min(82vh, 50vw); --pad: 0; position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
+.listen { --rec: min(79vh, 50vw); --pad: 0; position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
   padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
   background: radial-gradient(70% 60% at 50% 40%, rgba(var(--tint-rgb), .2), rgba(8, 8, 11, .6) 75%), rgba(10, 10, 13, .72);
   -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
@@ -1030,6 +1030,27 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 .ls-weight { position: absolute; left: calc(var(--rec) * -.04); top: calc(var(--rec) * -.16); width: calc(var(--rec) * .08); height: calc(var(--rec) * .1); border-radius: 4px; background: linear-gradient(90deg, #4b4b52, #8e8e97 45%, #45454b); }
 .ls-rod, .ls-head, .ls-weight { display: block; }
 
+/* under the record: a little green dot-matrix display, like an old car stereo's, with the artist and
+   the song going by. Unlit dots show faintly behind the lit ones; the text moves in small jumps */
+.ls-lcd { position: absolute; left: calc(var(--rec) * (.56 + var(--pad))); top: calc(var(--rec) * 1.085); width: calc(var(--rec) * .7); height: max(24px, calc(var(--rec) * .052));
+  transform: translateX(-50%); pointer-events: none; border-radius: 5px;
+  background: radial-gradient(rgba(120, 255, 150, .07) 38%, transparent 42%) 0 0 / 3px 3px, linear-gradient(180deg, #0c2414, #071a0d 60%, #06150b);
+  box-shadow: inset 0 0 0 1px rgba(130, 255, 160, .1), inset 0 2px 8px rgba(0, 0, 0, .85), 0 0 0 3px #0e0f11, 0 0 0 4px rgba(255, 255, 255, .07), 0 8px 20px rgba(0, 0, 0, .45);
+  transition: opacity .5s ease; }
+.ls-lcd-win { position: absolute; inset: 0 6px; display: flex; align-items: center; overflow: hidden;
+  -webkit-mask: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
+/* the dots: a fine grid laid over the letters, and a little glass on top */
+.ls-lcd::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(transparent 52%, rgba(4, 16, 8, .6) 62%) 0 0 / 3px 3px, linear-gradient(180deg, rgba(255, 255, 255, .07), transparent 45%); }
+.ls-lcd-run { display: flex; flex: none; white-space: nowrap; will-change: transform; animation: ls-lcd var(--lcd-dur, 12s) steps(var(--lcd-steps, 200)) infinite; }
+.ls-lcd-run span { padding-right: 4em; font: 400 max(11px, calc(var(--rec) * .028))/1 Galmuri11, GalmuriMono11, "DotGothic16", ui-monospace, monospace; letter-spacing: .08em;
+  color: #9dffa8; text-shadow: 0 0 3px rgba(110, 255, 140, .9), 0 0 10px rgba(70, 255, 120, .45); }
+@keyframes ls-lcd { to { transform: translateX(-50%); } }
+.listen:not(.playing) .ls-lcd-run { animation-play-state: paused; }
+.listen:not(.playing) .ls-lcd-run span { color: #6fd77c; text-shadow: 0 0 3px rgba(110, 255, 140, .5); }
+.listen.loading .ls-lcd-run span { animation: ls-wait .8s steps(2) infinite; }
+.listen:not(.in) .ls-lcd { opacity: 0; }
+
 .ls-bar { display: flex; align-items: center; gap: 14px; width: min(560px, calc(100% - 48px)); padding: 10px 18px 10px 10px; border-radius: var(--r-pill); }
 .ls-play { width: 48px; height: 48px; flex: none; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--on-tint); background: rgb(var(--tint-rgb)); box-shadow: 0 6px 18px rgba(var(--tint-rgb), .35); }
 .ls-play .ic { width: 22px; height: 22px; }
@@ -1050,6 +1071,7 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 /* phones: no cover, the turntable with the name under it */
 @media (max-width: 640px) {
   .listen { --rec: min(72vw, 60vh); --pad: 0; }
+  .ls-lcd { top: calc(100% + 16px); width: calc(var(--rec) * .86); }   /* under the turntable's glass base */
   .ls-sleeve { display: none; }
   .ls-main { display: flex; flex-direction: column; align-items: center; gap: 20px; }
   .ls-stage { width: auto; height: auto; }
@@ -1060,6 +1082,7 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 /* a phone on its side: too short for the cover too */
 @media (max-height: 480px) and (min-width: 641px) {
   .listen { --rec: min(60vh, 36vw); --pad: 0; }
+  .ls-lcd { top: calc(100% + 12px); }
   .ls-sleeve { display: none; }
   .ls-stage { width: auto; height: auto; }
   .ls-stage .ls-deck { position: relative; left: auto;   /* no cover here: the turntable stands on its own glass plinth */
@@ -1067,7 +1090,11 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px var(--fill), 0 30px 60px rgba(0, 0, 0, .4); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ls-record, .listen.loading .ls-label { animation: none; }
+  .ls-record, .listen.loading .ls-label, .ls-lcd-run, .listen.loading .ls-lcd-run span { animation: none; }
+  .ls-lcd-win { -webkit-mask: none; mask: none; }
+  .ls-lcd-run { flex: 1; min-width: 0; }
+  .ls-lcd-run span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding-right: 0; }
+  .ls-lcd-run span + span { display: none; }
   .listen, .listen .ls-platter, .ls-arm { transition: none; }
 }
 
