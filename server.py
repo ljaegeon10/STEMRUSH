@@ -1373,7 +1373,10 @@ class GameBoards:
         "diorama": {"stars": (True, 36)},
         "fishing": {"species": (True, 120), "earned": (True, 100_000_000), "biggest": (True, 1000)},
         "well": {"time": (False, 24 * 3600)},
+        # 방과후 섬: counted by the game's own world here (rhythm/arena.py), never sent by a page
+        "afterschool": {"wins": (True, 10 ** 9), "kills": (True, 10 ** 9), "rounds": (True, 10 ** 9)},
     }
+    KEPT_HERE = {"afterschool"}
     SAVE_GAMES = {"diorama", "fishing", "well", "stemrush"}
     SAVE_MAX = 512 * 1024
 
@@ -1437,6 +1440,8 @@ class GameBoards:
     @classmethod
     def add(cls, game: str, board: str, b: dict) -> bool:
         up, most = cls.spec(game, board)
+        if game in cls.KEPT_HERE:
+            raise HTTPException(403, "이 순위는 게임 서버가 직접 세요.")
         who = cls.account()
         v = b.get("value")
         if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= most:
@@ -1454,10 +1459,32 @@ class GameBoards:
         return True
 
     @classmethod
+    def bump(cls, game: str, rows: list):
+        """adds to counts the game keeps itself: rows of (account key, name, {board: how many more})"""
+        with cls.lock:
+            g = cls.load().setdefault(game, {})
+            for who, name, adds in rows:
+                for board, n in adds.items():
+                    if board not in cls.BOARDS.get(game, {}) or not n:
+                        continue
+                    old = g.setdefault(board, {}).get(who) or {}
+                    g[board][who] = {"value": old.get("value", 0) + n, "at": time.time(), "name": name, "extra": {}}
+            write_json(cls.FILE, cls.data)
+
+    @classmethod
     def save_path(cls, game: str) -> Path:
         if game not in cls.SAVE_GAMES:
             raise HTTPException(404, "그런 게임은 없어요.")
         return cls.SAVES / hashlib.sha1(cls.account().encode()).hexdigest()[:16] / f"{game}.json"
+
+
+def arena_account(token: str):
+    name = Accounts.user_of(token)
+    return (name.lower(), name) if name else None
+
+
+arena.ACCOUNT = arena_account
+arena.RECORD = GameBoards.bump
 
 
 @app.websocket("/api/arena/ws")

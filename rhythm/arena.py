@@ -31,25 +31,48 @@ MAX_TEAMS = 10
 CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ"
 NAME_BAD = re.compile(r"[^0-9A-Za-z가-힣ㄱ-ㅎㅏ-ㅣ _.\-]")
 ORIGINS = re.compile(r"https://[A-Za-z0-9-]+\.github\.io|http://(127\.0\.0\.1|localhost)(:\d+)?")
+# set by the server: ACCOUNT(token) -> (account key, shown name) or None; RECORD(game, [(key, name, {board: +n})])
+ACCOUNT = None
+RECORD = None
 
-# the three characters. k: what a move does; cd: seconds before it can be used again
+# the characters. k: what a move does; cd: seconds before it can be used again. The fourth move (R) is the
+# big one: it needs a full gauge (ULT), which fills slowly by itself and faster by hitting or healing.
 CH = [
     {"name": "소나기", "hp": 120, "spd": 5.0, "kit": [
         {"k": "shot", "cd": 0.45, "dmg": 11, "spd": 18.0, "rng": 9.5, "r": 0.25},
         {"k": "lob", "cd": 7.0, "dmg": 26, "rng": 8.0, "r": 2.3, "fly": 0.6, "slow": 0.5, "slow_t": 1.5},
         {"k": "dash", "cd": 6.0, "dist": 5.0},
+        {"k": "beam", "cd": 1.0, "dmg": 40, "rng": 12.0, "w": 0.9, "slow": 0.5, "slow_t": 1.2},
     ]},
     {"name": "뭉치", "hp": 165, "spd": 4.8, "kit": [
         {"k": "swing", "cd": 0.6, "dmg": 17, "rng": 2.4, "arc": 115},
         {"k": "charge", "cd": 8.0, "dist": 6.5, "dmg": 18, "push": 3.5},
         {"k": "guard", "cd": 12.0, "dur": 2.5, "cut": 0.6},
+        {"k": "spin", "cd": 1.0, "dur": 3.0, "r": 2.8, "dmg": 11, "cut": 0.3},
     ]},
     {"name": "물감", "hp": 110, "spd": 5.1, "kit": [
         {"k": "shot", "cd": 0.32, "dmg": 8, "spd": 22.0, "rng": 11.0, "r": 0.2},
         {"k": "puddle", "cd": 9.0, "rng": 7.0, "r": 2.6, "dur": 3.5, "dps": 8, "slow": 0.45},
         {"k": "heal", "cd": 14.0, "r": 4.5, "amt": 28},
+        {"k": "rainbow", "cd": 1.0, "r": 9.0, "amt": 45, "dur": 3.0},
+    ]},
+    {"name": "딱지", "hp": 105, "spd": 5.3, "kit": [
+        {"k": "shot", "cd": 0.5, "dmg": 13, "spd": 16.0, "rng": 7.5, "r": 0.28},
+        {"k": "lob", "cd": 8.0, "dmg": 20, "rng": 7.0, "r": 1.7, "fly": 0.45, "root": 0.9},
+        {"k": "haste", "cd": 10.0, "dur": 2.5},
+        {"k": "fan", "cd": 1.0, "n": 5, "arc": 50, "dmg": 15, "spd": 17.0, "rng": 9.0, "r": 0.28},
+    ]},
+    {"name": "호루라기", "hp": 125, "spd": 4.9, "kit": [
+        {"k": "shot", "cd": 0.5, "dmg": 10, "spd": 15.0, "rng": 9.0, "r": 0.32},
+        {"k": "whistle", "cd": 9.0, "rng": 5.0, "arc": 100, "dmg": 8, "root": 0.8},
+        {"k": "relay", "cd": 13.0, "r": 5.5, "dur": 3.0},
+        {"k": "pull", "cd": 1.0, "r": 6.5, "dmg": 18, "slow": 0.5, "slow_t": 1.5},
     ]},
 ]
+ULT = 100.0               # a full gauge
+ULT_PER_S = 0.8           # by itself
+ULT_PER_HP = 0.6          # for each point of damage dealt or health given
+HASTE = 1.35              # faster for a while (딱지's E, 호루라기's E, 물감's R)
 
 # the safe circle: wait, then shrink to the next size (radius, seconds waiting, seconds shrinking, damage/s outside)
 ZONE = [(36.0, 0, 0, 4), (24.0, 60, 20, 5), (14.0, 35, 20, 8), (7.0, 30, 15, 12), (0.0, 25, 15, 18)]
@@ -197,9 +220,13 @@ class P:
         self.hp = 100.0
         self.state = "alive"          # alive, down, out, spec
         self.down_hp = 100.0
-        self.cd = [0.0, 0.0, 0.0]
+        self.cd = [0.0, 0.0, 0.0, 0.0]
+        self.ult = 0.0
         self.slow_until, self.slow_f = 0.0, 1.0
         self.guard_until, self.guard_cut = 0.0, 0.0
+        self.root_until = self.haste_until = self.spin_until = 0.0
+        self.acct = None               # (account key, name) when signed in: wins count for the ranking
+        self.hkills = 0                # people (not bots) put out this round
         self.snap = 0                  # moved by the world (dash, push): their own idea of where they are is old
         self.pt = 0.0
         self.revive = 0.0
@@ -222,8 +249,12 @@ class P:
 
     def speed(self, t: float) -> float:
         s = CH[self.ch]["spd"] * GEAR_SPD[self.gear[2]]
+        if t < self.root_until:
+            return 0.0
         if t < self.slow_until:
             s *= self.slow_f
+        if t < self.haste_until:
+            s *= HASTE
         if self.state == "down":
             s *= 0.35
         return s
@@ -298,6 +329,7 @@ class Room:
                 if bots:
                     del self.players[bots[-1].id]
             p = P(self.next_id, m["name"], conn)
+            p.acct = m.get("acct")
             self.next_id += 1
             p.ch = random.randrange(len(CH))
             if self.phase == "lobby":
@@ -309,7 +341,8 @@ class Room:
             if not self.host or self.host not in self.players or self.players[self.host].bot:
                 self.host = p.id
             conn.send(json.dumps({"t": "hi", "you": p.id, "code": self.code, "map": MAP,
-                                  "ch": CH, "zone": ZONE, "team_size": TEAM_SIZE,
+                                  "ch": CH, "zone": ZONE, "team_size": TEAM_SIZE, "ult": ULT, "haste": HASTE,
+                                  "signed": bool(p.acct),
                                   "items": {"mats": MATS, "bag": BAG, "slots": SLOTS, "recipes": RECIPES,
                                             "dmg": GEAR_DMG, "hp": GEAR_HP, "spd": GEAR_SPD}}, ensure_ascii=False, separators=(",", ":")))
             if self.phase != "lobby":
@@ -403,9 +436,10 @@ class Room:
                 p.mats, p.gear = [], [0, 0, 0]
                 p.hp = p.maxhp
                 p.state, p.down_hp, p.revive = "alive", 100.0, 0.0
-                p.cd = [0.0, 0.0, 0.0]
-                p.slow_until = p.guard_until = 0.0
-                p.kills, p.dealt = 0, 0.0
+                p.cd = [0.0, 0.0, 0.0, 0.0]
+                p.ult = 0.0
+                p.slow_until = p.guard_until = p.root_until = p.haste_until = p.spin_until = 0.0
+                p.kills, p.dealt, p.hkills = 0, 0.0, 0
                 p.snap += 1
                 p.pt = self.t
                 p.goal = None
@@ -477,7 +511,7 @@ class Room:
         if not (math.isfinite(nx) and math.isfinite(nz) and math.isfinite(f)):
             return
         dt = max(self.t - p.pt, TICK)
-        lim = p.speed(self.t) * 1.35 * dt + 0.6
+        lim = p.speed(self.t) * 1.35 * dt + (0.6 if self.t >= p.root_until else 0.08)
         dx, dz = nx - p.x, nz - p.z
         d = math.hypot(dx, dz)
         if d > lim:
@@ -496,10 +530,10 @@ class Room:
     # ---------------------------------------------------------------- moves
     def cast(self, p: P, m):
         k = m.get("k")
-        if p.state != "alive" or k not in (0, 1, 2):
+        if p.state != "alive" or k not in (0, 1, 2, 3):
             return
         a = p.kit[k]
-        if self.t < p.cd[k] - 0.12:
+        if self.t < p.cd[k] - 0.12 or (k == 3 and p.ult < ULT):
             return
         try:
             ax, az = float(m["ax"]), float(m["az"])
@@ -508,6 +542,8 @@ class Room:
         if not (math.isfinite(ax) and math.isfinite(az)):
             return
         p.cd[k] = self.t + a["cd"]
+        if k == 3:
+            p.ult = 0.0
         self.do(p, k, ax, az)
 
     def do(self, p: P, k: int, ax: float, az: float):
@@ -521,11 +557,70 @@ class Room:
             ux, uz = dx / d, dz / d
         p.f = math.atan2(ux, uz)
         if kind == "shot":
-            sid = self.next_id
-            self.next_id += 1
-            x, z = p.x + ux * 0.6, p.z + uz * 0.6
-            self.shots.append({"id": sid, "o": p, "x": x, "z": z, "vx": ux * a["spd"], "vz": uz * a["spd"], "left": a["rng"], "a": a})
-            self.events.append(["shot", sid, p.id, round(x, 2), round(z, 2), round(ux * a["spd"], 2), round(uz * a["spd"], 2), a["rng"]])
+            self.shoot(p, ux, uz, a)
+        elif kind == "fan":   # 딱지's R: a handful at once, spread out
+            n = a["n"]
+            for i in range(n):
+                ang = math.radians(a["arc"]) * (i / (n - 1) - 0.5)
+                ca, sa = math.cos(ang), math.sin(ang)
+                self.shoot(p, ux * ca - uz * sa, ux * sa + uz * ca, a, big=1)
+        elif kind == "beam":  # 소나기's R: a straight line of water through everyone in it, stopped by walls
+            x0, z0 = p.x + ux * 0.5, p.z + uz * 0.5
+            L = 0.0
+            while L < a["rng"] and not blocked(x0 + ux * (L + 0.25), z0 + uz * (L + 0.25)):
+                L += 0.25
+            x1, z1 = x0 + ux * L, z0 + uz * L
+            self.events.append(["beam", p.id, round(x0, 2), round(z0, 2), round(x1, 2), round(z1, 2), a["w"]])
+            for q in self.foes(p):
+                u = max(0.0, min(L, (q.x - x0) * ux + (q.z - z0) * uz))
+                if math.hypot(x0 + ux * u - q.x, z0 + uz * u - q.z) <= a["w"] + P_R:
+                    self.hurt(p, q, a["dmg"])
+                    q.slow_until, q.slow_f = self.t + a["slow_t"], a["slow"]
+        elif kind == "spin":  # 뭉치's R: pillows all round for a few seconds (hurts in sim), and takes less
+            p.spin_until = self.t + a["dur"]
+            p.guard_until, p.guard_cut = max(p.guard_until, self.t + a["dur"]), max(a["cut"], p.guard_cut if self.t < p.guard_until else 0)
+            self.events.append(["spin", p.id, a["dur"], a["r"]])
+        elif kind == "rainbow":   # 물감's R: the team around gets health and goes faster
+            self.events.append(["rainbow", p.id, round(p.x, 2), round(p.z, 2), a["r"]])
+            for q in self.players.values():
+                if q.team == p.team and q.state == "alive" and math.hypot(q.x - p.x, q.z - p.z) <= a["r"]:
+                    self.give(p, q, a["amt"])
+                    q.haste_until = self.t + a["dur"]
+        elif kind == "haste":
+            p.haste_until = self.t + a["dur"]
+            self.events.append(["haste", p.id, a["dur"]])
+        elif kind == "relay":     # 호루라기's E: everyone of the team nearby goes faster
+            self.events.append(["relay", p.id, round(p.x, 2), round(p.z, 2), a["r"]])
+            for q in self.players.values():
+                if q.team == p.team and q.state == "alive" and math.hypot(q.x - p.x, q.z - p.z) <= a["r"]:
+                    q.haste_until = self.t + a["dur"]
+        elif kind == "whistle":   # 호루라기's Q: a blast in front that holds them where they stand
+            self.events.append(["whistle", p.id, round(p.f, 3), a["rng"], a["arc"]])
+            for q in self.foes(p):
+                qx, qz = q.x - p.x, q.z - p.z
+                qd = math.hypot(qx, qz)
+                if qd <= a["rng"] + P_R and (qd < 0.6 or (qx * ux + qz * uz) / qd >= math.cos(math.radians(a["arc"] / 2))):
+                    self.hurt(p, q, a["dmg"])
+                    if q.state == "alive":
+                        q.root_until = self.t + a["root"]
+        elif kind == "pull":      # 호루라기's R: "everyone here!" - those around are pulled in close
+            self.events.append(["pull", p.id, round(p.x, 2), round(p.z, 2), a["r"]])
+            for q in self.foes(p):
+                qx, qz = q.x - p.x, q.z - p.z
+                qd = math.hypot(qx, qz)
+                if qd > a["r"] + P_R:
+                    continue
+                self.hurt(p, q, a["dmg"])
+                q.slow_until, q.slow_f = self.t + a["slow_t"], a["slow"]
+                if qd > 1.3:
+                    gx, gz = q.x, q.z
+                    for _ in range(int(min(3.5, qd - 1.2) / 0.25)):
+                        nx, nz = gx - qx / qd * 0.25, gz - qz / qd * 0.25
+                        if blocked(nx, nz, P_R * 0.8):
+                            break
+                        gx, gz = nx, nz
+                    gx, gz = resolve(gx, gz)
+                    self.snap_to(q, gx, gz)
         elif kind == "swing":
             self.events.append(["swing", p.id, round(p.f, 3)])
             for q in self.foes(p):
@@ -580,12 +675,22 @@ class Room:
             self.events.append(["heal", p.id, round(p.x, 2), round(p.z, 2), a["r"]])
             for q in self.players.values():
                 if q.team == p.team and q.state == "alive" and math.hypot(q.x - p.x, q.z - p.z) <= a["r"]:
-                    mx = q.maxhp
-                    got = min(a["amt"], mx - q.hp)
-                    if got > 0:
-                        q.hp += got
-                        self.events.append(["hp", q.id, round(got)])
+                    self.give(p, q, a["amt"])
         self.events.append(["cast", p.id, k])
+
+    def shoot(self, p: P, ux: float, uz: float, a: dict, big=0):
+        sid = self.next_id
+        self.next_id += 1
+        x, z = p.x + ux * 0.6, p.z + uz * 0.6
+        self.shots.append({"id": sid, "o": p, "x": x, "z": z, "vx": ux * a["spd"], "vz": uz * a["spd"], "left": a["rng"], "a": a})
+        self.events.append(["shot", sid, p.id, round(x, 2), round(z, 2), round(ux * a["spd"], 2), round(uz * a["spd"], 2), a["rng"], big])
+
+    def give(self, src: P, q: P, amt: float):
+        got = min(amt, q.maxhp - q.hp)
+        if got > 0:
+            q.hp += got
+            src.ult = min(ULT, src.ult + got * ULT_PER_HP)
+            self.events.append(["hp", q.id, round(got)])
 
     def foes(self, p: P):
         return [q for q in self.players.values() if q.team != p.team and q.state in ("alive", "down")]
@@ -601,6 +706,7 @@ class Room:
             q.hurt_t = self.t
             if src:
                 src.dealt += dmg
+                src.ult = min(ULT, src.ult + dmg * ULT_PER_HP)
             self.events.append(["dmg", q.id, round(dmg), src.id if src else 0])
             if q.hp <= 0:
                 q.hp = 0
@@ -613,6 +719,7 @@ class Room:
 
     def knock(self, q: P, src: P | None):
         mates = [m for m in self.players.values() if m.team == q.team and m.id != q.id and m.state == "alive"]
+        q.spin_until = q.haste_until = q.root_until = 0.0
         if mates:
             q.state, q.down_hp, q.revive = "down", 100.0, 0.0
             self.events.append(["down", q.id, src.id if src else 0])
@@ -626,6 +733,8 @@ class Room:
         self.drop(q)
         if src and src.team != q.team:
             src.kills += 1
+            if not q.bot:
+                src.hkills += 1
         self.events.append(["out", q.id, src.id if src else 0])
         if not any(m.team == q.team and m.state == "alive" for m in self.players.values()):
             for m in list(self.players.values()):   # nobody left standing to pick them up
@@ -649,8 +758,26 @@ class Room:
                 rows.append([team, place, [[p.id, p.name, p.kills, round(p.dealt)] for p in ms]])
             self.phase = "end"
             self.end_at = self.t + END_T
-            self.send_all({"t": "end", "winner": winner, "rows": rows, "back": END_T})
+            ranked = self.record(winner)
+            self.send_all({"t": "end", "winner": winner, "rows": rows, "back": END_T, "ranked": ranked})
             self.dirty = True
+
+    def record(self, winner: int) -> bool:
+        """the ranking (wins, people put out) counts rounds with at least two teams of people in them, for
+        signed-in players; written away from the world thread"""
+        played = [p for p in self.players.values() if not p.bot and p.state != "spec" and p.team >= 0]
+        if len({p.team for p in played}) < 2:
+            return False
+        rows: dict = {}
+        for p in played:
+            if p.acct:
+                r = rows.setdefault(p.acct[0], [p.acct[1], 0, 0])
+                r[1] = max(r[1], 1 if p.team == winner else 0)
+                r[2] += p.hkills
+        if rows and RECORD:
+            out = [(k, n, {"wins": w, "kills": kk, "rounds": 1}) for k, (n, w, kk) in rows.items()]
+            threading.Thread(target=RECORD, args=("afterschool", out), daemon=True).start()
+        return True
 
     def to_lobby(self):
         self.phase = "lobby"
@@ -780,7 +907,10 @@ class Room:
                 for q in self.foes(b["o"]):
                     if math.hypot(q.x - b["x"], q.z - b["z"]) <= a["r"] + P_R:
                         self.hurt(b["o"], q, a["dmg"])
-                        q.slow_until, q.slow_f = t + a["slow_t"], a["slow"]
+                        if "slow" in a:
+                            q.slow_until, q.slow_f = t + a["slow_t"], a["slow"]
+                        if "root" in a and q.state == "alive":
+                            q.root_until = t + a["root"]
             else:
                 keep.append(b)
         self.lobs = keep
@@ -793,6 +923,15 @@ class Room:
                     q.slow_until, q.slow_f = t + 0.25, a["slow"]
                     if self.tick % 15 == 0:
                         self.hurt(u["o"], q, a["dps"] * 0.5)
+        for p in list(self.players.values()):
+            if p.state != "alive":
+                continue
+            p.ult = min(ULT, p.ult + ULT_PER_S * TICK)
+            if t < p.spin_until and self.tick % 15 == 0:
+                a = p.kit[3]
+                for q in self.foes(p):
+                    if math.hypot(q.x - p.x, q.z - p.z) <= a["r"] + P_R:
+                        self.hurt(p, q, a["dmg"])
         # lying down: losing time; a teammate close by picks you up
         for p in list(self.players.values()):
             if p.state != "down":
@@ -821,10 +960,11 @@ class Room:
         ps = []
         for p in self.players.values():
             code = {"alive": 0, "down": 1, "out": 2, "spec": 3}[p.state]
-            flags = (1 if self.t < p.slow_until else 0) | (2 if self.t < p.guard_until else 0)
+            flags = ((1 if self.t < p.slow_until else 0) | (2 if self.t < p.guard_until else 0) | (4 if self.t < p.root_until else 0)
+                     | (8 if self.t < p.haste_until else 0) | (16 if self.t < p.spin_until else 0))
             extra = round(p.down_hp) if p.state == "down" else 0
             ps.append([p.id, round(p.x, 2), round(p.z, 2), round(p.f, 2), round(p.hp), code, flags, extra,
-                       round(p.revive / REVIVE_T * 100) if p.state == "down" else 0, round(p.maxhp)])
+                       round(p.revive / REVIVE_T * 100) if p.state == "down" else 0, round(p.maxhp), int(p.ult)])
         return {"t": "s", "tm": round(self.t, 3), "p": ps, "z": self.zone_view()}
 
     def step(self):
@@ -857,6 +997,8 @@ class Room:
         spd = b.speed(t)
         mx = mz = 0.0
         face = None
+        if t < b.root_until:
+            return
         if b.state == "alive" and self.tick % 20 == b.id % 20:
             for slot in (0, 1, 2):
                 if self.craft(b, slot):
@@ -894,6 +1036,15 @@ class Room:
                     if td <= rng * 0.95 and t >= b.cd[0]:
                         b.cd[0] = t + a0["cd"] * 1.15
                         self.do(b, 0, ax, az)
+                    u = b.kit[3]
+                    hurt_mate = any(m.team == b.team and m.state == "alive" and m.hp < m.maxhp * 0.55 and math.hypot(m.x - b.x, m.z - b.z) < u.get("r", 0)
+                                    for m in self.players.values())
+                    if b.ult >= ULT and random.random() < 0.5 and (
+                            (u["k"] == "beam" and td <= u["rng"] - 1) or (u["k"] == "spin" and td <= u["r"]) or
+                            (u["k"] == "fan" and td <= u["rng"] - 1.5) or (u["k"] == "pull" and td <= u["r"] - 0.5) or
+                            (u["k"] == "rainbow" and hurt_mate)):
+                        b.ult = 0.0
+                        self.do(b, 3, ax, az)
                     for k2 in (1, 2):
                         a = b.kit[k2]
                         if t < b.cd[k2] or random.random() > 0.35:
@@ -901,6 +1052,9 @@ class Room:
                         kind = a["k"]
                         use = ((kind in ("lob", "puddle") and td <= a["rng"]) or
                                (kind == "charge" and td <= a["dist"]) or
+                               (kind == "whistle" and td <= a["rng"]) or
+                               (kind == "relay" and td <= 9) or
+                               (kind == "haste" and (6 < td < 12 or b.hp < b.maxhp * 0.4)) or
                                (kind == "guard" and t - b.hurt_t < 0.6) or
                                (kind == "heal" and b.hp < b.maxhp * 0.6) or
                                (kind == "dash" and b.hp < b.maxhp * 0.4))
@@ -1027,6 +1181,12 @@ async def serve(ws):
                 if t != "hello":
                     continue
                 name = clean_name(m.get("name"))
+                acct = None
+                if ACCOUNT and isinstance(m.get("token"), str) and m["token"]:
+                    try:
+                        acct = await asyncio.to_thread(ACCOUNT, m["token"])
+                    except Exception:   # the ranking is a bonus: play on without it
+                        acct = None
                 with ROOMS_LOCK:
                     room, err = None, "그런 방이 없어요. 코드를 확인해 주세요."
                     if m.get("make"):
@@ -1041,7 +1201,7 @@ async def serve(ws):
                     conn.send(json.dumps({"t": "err", "msg": err}, ensure_ascii=False))
                     continue
                 conn.room = room
-                room.post(conn, {"t": "join", "name": name})
+                room.post(conn, {"t": "join", "name": name, "acct": acct})
                 continue
             conn.room.post(conn, m)
     except Exception:
