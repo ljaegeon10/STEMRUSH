@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d0e13">
+<title>게임 라이브러리</title>
+<link rel="icon" type="image/png" href="art/stemrush.png">
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
+<style>
+:root {
+  --bg: #0d0e13;
+  --rail: #13141b;
+  --line: rgba(255, 255, 255, .08);
+  --text: #f2f2f5;
+  --text-2: rgba(235, 235, 245, .62);
+  --text-3: rgba(235, 235, 245, .38);
+  --accent: 124, 140, 255;
+  --font: "Pretendard Variable", Pretendard, -apple-system, "Apple SD Gothic Neo", "Malgun Gothic", "Segoe UI", sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.5 var(--font); letter-spacing: -.01em; -webkit-font-smoothing: antialiased; }
+button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; }
+:focus-visible { outline: 2px solid rgb(var(--accent)); outline-offset: 2px; }
+
+.app { display: grid; grid-template-columns: 300px minmax(0, 1fr); height: 100%; }
+
+/* ---------- the shelf: every game, the open one lit */
+.rail { background: var(--rail); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; padding: calc(22px + env(safe-area-inset-top)) 14px 18px; }
+.rail h1 { margin: 0 10px 4px; font-size: 20px; font-weight: 800; letter-spacing: -.02em; }
+.rail .count { margin: 0 10px 18px; font-size: 13px; color: var(--text-3); }
+.shelf { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; overflow-y: auto; }
+.tile { width: 100%; display: grid; grid-template-columns: 46px minmax(0, 1fr); align-items: center; gap: 12px; padding: 8px 10px; border-radius: 12px; text-align: left; transition: background .15s; }
+.tile:hover { background: rgba(255, 255, 255, .05); }
+.tile[aria-selected="true"] { background: rgba(var(--c), .16); box-shadow: inset 0 0 0 1px rgba(var(--c), .35); }
+.tile-art { width: 46px; height: 46px; border-radius: 10px; overflow: hidden; background: #1c1d26 center / cover no-repeat; image-rendering: pixelated; }
+.tile b { display: block; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile small { display: block; font-size: 12.5px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rail .foot { margin-top: auto; padding: 14px 10px 0; font-size: 12.5px; color: var(--text-3); }
+.rail kbd { font: 600 11px var(--font); padding: 1px 6px; border-radius: 5px; background: rgba(255, 255, 255, .08); color: var(--text-2); }
+
+/* ---------- the open game */
+.page { overflow-y: auto; min-height: 0; }
+.hero { position: relative; height: min(56vh, 460px); min-height: 280px; overflow: hidden; background: #111; }
+.hero > .art { position: absolute; inset: 0; transition: opacity .5s ease; }
+.hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(13, 14, 19, 0) 40%, rgba(13, 14, 19, .7) 78%, var(--bg)); pointer-events: none; }
+.body { position: relative; z-index: 1; margin-top: -120px; padding: 0 48px 56px; max-width: 980px; }
+.kicker { font-size: 13px; font-weight: 700; color: rgb(var(--c)); }
+.title { margin: 4px 0 6px; font-size: clamp(36px, 5.4vw, 64px); line-height: 1.02; font-weight: 900; letter-spacing: -.035em; }
+.tagline { margin: 0; font-size: 18px; color: var(--text-2); max-width: 46ch; }
+.actions { display: flex; align-items: center; gap: 18px; margin: 28px 0 34px; flex-wrap: wrap; }
+.play { text-decoration: none; display: inline-flex; align-items: center; gap: 10px; padding: 15px 34px; border-radius: 14px; font-size: 18px; font-weight: 800;
+  color: #fff; background: rgb(var(--c)); box-shadow: 0 12px 30px rgba(var(--c), .35), inset 0 1px 0 rgba(255, 255, 255, .3); transition: transform .12s, filter .15s; }
+.play:hover { filter: brightness(1.1); }
+.play:active { transform: scale(.97); }
+.play svg { width: 18px; height: 18px; }
+.stats { display: flex; gap: 26px; }
+.stats div { font-size: 12.5px; color: var(--text-3); }
+.stats b { display: block; font-size: 15px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 40px; padding-top: 28px; border-top: 1px solid var(--line); }
+.cols h2 { margin: 0 0 10px; font-size: 14px; font-weight: 700; color: var(--text-2); }
+.about p { margin: 0 0 12px; color: var(--text-2); line-height: 1.7; }
+.keys { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.keys li { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; font-size: 14px; color: var(--text-2); }
+.keys kbd { flex: none; font: 600 12.5px var(--font); padding: 3px 9px; border-radius: 7px; background: rgba(255, 255, 255, .07); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .4), inset 0 0 0 1px var(--line); color: var(--text); }
+.tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px; }
+.tags span { font-size: 12.5px; padding: 4px 10px; border-radius: 999px; background: rgba(255, 255, 255, .06); color: var(--text-2); }
+
+/* ---------- STEMRUSH: a record, and the song's parts as lines running across */
+.art-stemrush { background: radial-gradient(80% 90% at 70% 30%, #2a2740, #101118 70%); }
+.art-stemrush svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.art-stemrush .rec { position: absolute; right: 7%; top: 44%; width: min(42vh, 340px); aspect-ratio: 1; transform: translateY(-50%); border-radius: 50%;
+  background: radial-gradient(circle, #6f7cff 0 15%, #0c0c10 15.5% 17%, transparent 17.5%), repeating-radial-gradient(circle, #15151a 0 1.3px, #1f1f25 1.3px 2.8px);
+  box-shadow: 0 30px 80px rgba(0, 0, 0, .6), inset 0 0 0 1px rgba(255, 255, 255, .06); animation: spin 9s linear infinite; }
+.art-stemrush .rec::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(from 20deg, transparent 0 10%, rgba(255, 255, 255, .1) 15%, transparent 22% 58%, rgba(255, 255, 255, .08) 64%, transparent 72%); }
+@keyframes spin { to { transform: translateY(-50%) rotate(360deg); } }
+
+/* ---------- 우물 아래: looking down the well, something looking back */
+.art-well { background: #07060b; }
+.art-well .bricks { position: absolute; inset: 0; background: url(art/brick.png) 0 0 / 96px 96px repeat; image-rendering: pixelated; opacity: .55;
+  -webkit-mask: radial-gradient(closest-side, transparent 38%, #000 74%); mask: radial-gradient(closest-side, transparent 38%, #000 74%); }
+.art-well .shaft { position: absolute; inset: 0; background: radial-gradient(38% 52% at 62% 44%, rgba(122, 63, 209, .28), rgba(7, 6, 11, .2) 60%, #07060b 100%); }
+.art-well .eye { position: absolute; left: 62%; top: 44%; width: min(40vh, 300px); aspect-ratio: 114 / 103; transform: translate(-50%, -50%);
+  background: url(art/eye.png) center / contain no-repeat; image-rendering: pixelated; filter: drop-shadow(0 0 40px rgba(150, 70, 255, .45)); animation: hover 4s ease-in-out infinite; }
+.art-well .hero-sprite { position: absolute; left: 22%; top: 16%; width: 56px; height: 66px; background: url(art/hero.png) 0 0 / 448px 66px no-repeat; image-rendering: pixelated;
+  transform: scale(1.2) rotate(-14deg); animation: fall 5s ease-in-out infinite; }
+@keyframes hover { 50% { transform: translate(-50%, -54%); } }
+@keyframes fall { 50% { transform: scale(1.15) translate(6px, 14px) rotate(-6deg); } }
+
+@media (max-width: 760px) {
+  .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .rail { border-right: 0; border-bottom: 1px solid var(--line); padding: calc(14px + env(safe-area-inset-top)) 12px 10px; }
+  .rail h1 { font-size: 17px; margin: 0 6px 8px; }
+  .rail .count, .rail .foot { display: none; }
+  .shelf { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+  .tile { width: auto; min-width: 200px; }
+  .hero { height: 38vh; min-height: 220px; }
+  .body { margin-top: -70px; padding: 0 20px 40px; }
+  .cols { grid-template-columns: minmax(0, 1fr); gap: 26px; }
+  .tagline { font-size: 16px; }
+  .art-stemrush .rec { width: 30vh; right: -6%; }
+  .art-well .eye { width: 26vh; }
+}
+@media (prefers-reduced-motion: reduce) { .art-stemrush .rec, .art-well .eye, .art-well .hero-sprite { animation: none; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <nav class="rail" aria-label="게임 목록">
+    <h1>게임 라이브러리</h1>
+    <div class="count" id="count"></div>
+    <ul class="shelf" id="shelf" role="listbox" aria-label="게임"></ul>
+    <div class="foot"><kbd>↑</kbd> <kbd>↓</kbd> 고르기, <kbd>Enter</kbd> 플레이</div>
+  </nav>
+  <main class="page" id="page"></main>
+</div>
+
+<script>
+const GAMES = [
+  {
+    id: 'stemrush', title: 'STEMRUSH', color: '124, 140, 255', icon: 'art/stemrush.png',
+    url: 'https://ljaegeon10.github.io/STEMRUSH/', kicker: '리듬 게임',
+    tagline: '아무 노래나 검색하면 보컬, 기타, 베이스, 드럼으로 나눠 그 소리에 맞춰 노트를 만들어 줍니다.',
+    about: ['유튜브에서 곡을 찾거나 음악 파일을 올리면 채보가 만들어집니다. 4키부터 7키, 쉬운 단계부터 아주 어려운 단계까지 고를 수 있고, 휴대폰에서는 화면을 터치해서 칩니다.',
+      '곡 분석은 STEMRUSH 서버가 맡습니다. 서버에 연결되어 있어야 새 곡을 만들 수 있습니다.'],
+    keys: [['노트 치기 (4키)', 'D F J K'], ['일시 정지', 'Esc'], ['다시 시작', '일시 정지 후 선택'], ['휴대폰', '화면 터치']],
+    tags: ['PC', '휴대폰', '태블릿', '키보드', '터치'],
+  },
+  {
+    id: 'well', title: '우물 아래', color: '168, 92, 255', icon: 'art/eye.png',
+    url: 'https://ljaegeon10.github.io/game/', kicker: '탑뷰 어드벤처',
+    tagline: '숲에서 오래된 우물로 떨어진 뒤, 그 아래를 헤매는 짧고 어두운 모험입니다.',
+    about: ['방마다 적을 모두 쓰러뜨려야 다음 문이 열립니다. 오른쪽 아래 미니맵으로 길을 찾으세요.',
+      '한 번 끝까지 하는 데 7~8분쯤 걸립니다. 시작할 때 타임어택 모드와 일반 모드 중에서 고를 수 있습니다. 소리는 화면을 한 번 누르면 켜집니다.'],
+    keys: [['이동', 'W A S D'], ['공격', '방향키'], ['조준하고 쏘기', '마우스'], ['조사, 대화 넘기기', 'Space'], ['처음부터 (쓰러졌을 때)', 'R']],
+    tags: ['PC', '키보드', '마우스', '7~8분'],
+  },
+];
+
+const KEY = 'library.v1';
+const store = (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (_) { return {}; } })();
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(store)); } catch (_) { /* private mode */ } };
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function ago(t) {
+  if (!t) return '아직 안 함';
+  const m = Math.round((Date.now() - t) / 60000);
+  if (m < 1) return '방금';
+  if (m < 60) return `${m}분 전`;
+  const h = Math.round(m / 60);
+  if (h < 24) return `${h}시간 전`;
+  const d = Math.round(h / 24);
+  return d < 30 ? `${d}일 전` : new Date(t).toLocaleDateString('ko-KR');
+}
+
+function artFor(g) {
+  if (g.id === 'stemrush') {
+    // the song's parts as lines: each its own wave, the drums as hits
+    const parts = [['#ff6b6b', 1.0, 0], ['#34d399', 1.7, 1], ['#fbbf24', 2.4, 2], ['#818cf8', 1.3, 3], ['#fb923c', .8, 4], ['#38bdf8', 0, 5]];
+    const paths = parts.map(([c, f, i]) => {
+      const y0 = 60 + i * 64; let d = `M0 ${y0}`;
+      for (let x = 0; x <= 1200; x += 12) {
+        const y = f ? y0 + Math.sin(x / (40 + i * 9) * f + i) * (10 + 8 * Math.sin(x / 210 + i)) : y0 - (x % 96 < 12 ? (x % 96) * 2.2 : 0);
+        d += ` L${x} ${y.toFixed(1)}`;
+      }
+      return `<path d="${d}" fill="none" stroke="${c}" stroke-width="2" stroke-opacity=".45"/>`;
+    }).join('');
+    return `<div class="art art-stemrush"><svg viewBox="0 0 1200 420" preserveAspectRatio="none" aria-hidden="true">${paths}</svg><div class="rec"></div></div>`;
+  }
+  return '<div class="art art-well"><div class="bricks"></div><div class="shaft"></div><div class="eye"></div><div class="hero-sprite"></div></div>';
+}
+
+let cur = GAMES.find((g) => g.id === (location.hash.slice(1) || store.last)) || GAMES[0];
+
+function renderShelf() {
+  const shelf = document.getElementById('shelf');
+  shelf.innerHTML = GAMES.map((g) => `<li><button class="tile" role="option" data-id="${g.id}" style="--c:${g.color}" aria-selected="${g === cur}">
+    <span class="tile-art" style="background-image:url('${g.icon}')"></span>
+    <span><b>${esc(g.title)}</b><small>${esc(g.kicker)}, ${esc(ago((store[g.id] || {}).at))}</small></span></button></li>`).join('');
+  shelf.querySelectorAll('.tile').forEach((b) => b.addEventListener('click', () => open(b.dataset.id)));
+  document.getElementById('count').textContent = `${GAMES.length}개`;
+}
+
+function renderPage() {
+  const g = cur, s = store[g.id] || {};
+  const page = document.getElementById('page');
+  page.style.setProperty('--c', g.color);
+  page.innerHTML = `
+    <div class="hero">${artFor(g)}</div>
+    <div class="body">
+      <div class="kicker">${esc(g.kicker)}</div>
+      <h2 class="title">${esc(g.title)}</h2>
+      <p class="tagline">${esc(g.tagline)}</p>
+      <div class="actions">
+        <a class="play" id="play" href="${g.url}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l12.5-7.5z" fill="currentColor"/></svg>플레이</a>
+        <div class="stats"><div><b>${esc(ago(s.at))}</b>마지막 플레이</div><div><b>${s.n || 0}번</b>실행</div></div>
+      </div>
+      <div class="cols">
+        <section class="about"><h2>소개</h2>${g.about.map((p) => `<p>${esc(p)}</p>`).join('')}
+          <div class="tags">${g.tags.map((t) => `<span>${esc(t)}</span>`).join('')}</div></section>
+        <section><h2>조작</h2><ul class="keys">${g.keys.map(([a, k]) => `<li><span>${esc(a)}</span><kbd>${esc(k)}</kbd></li>`).join('')}</ul></section>
+      </div>
+    </div>`;
+  document.getElementById('play').addEventListener('click', () => {
+    store[g.id] = { at: Date.now(), n: (s.n || 0) + 1 };
+    store.last = g.id;
+    save();
+  });
+  document.title = `${g.title}: 게임 라이브러리`;
+}
+
+function open(id) {
+  const g = GAMES.find((x) => x.id === id);
+  if (!g) return;
+  cur = g;
+  store.last = id; save();
+  history.replaceState(null, '', '#' + id);
+  renderShelf(); renderPage();
+  document.getElementById('page').scrollTop = 0;
+}
+
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, textarea')) return;
+  const i = GAMES.indexOf(cur);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowRight') { e.preventDefault(); open(GAMES[(i + 1) % GAMES.length].id); document.querySelector('.tile[aria-selected="true"]').focus(); }
+  else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') { e.preventDefault(); open(GAMES[(i - 1 + GAMES.length) % GAMES.length].id); document.querySelector('.tile[aria-selected="true"]').focus(); }
+  else if (e.key === 'Enter' && !e.target.closest('a')) document.getElementById('play').click();
+});
+// coming back with the browser's back button: the times are fresh
+addEventListener('pageshow', () => { renderShelf(); renderPage(); });
+renderShelf(); renderPage();
+</script>
+</body>
+</html>
