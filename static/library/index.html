@@ -88,6 +88,9 @@ button { font: inherit; color: inherit; border: 0; background: none; cursor: poi
 @keyframes hover { 50% { transform: translate(-50%, -54%); } }
 @keyframes fall { 50% { transform: scale(1.15) translate(6px, 14px) rotate(-6deg); } }
 
+/* ---------- 섬 우편부: the island itself, from the game's own camera */
+.art-diorama { background: #3f9fb3 url(art/diorama.jpg) 62% 40% / cover no-repeat; }
+
 @media (max-width: 760px) {
   .app { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .rail { border-right: 0; border-bottom: 1px solid var(--line); padding: calc(14px + env(safe-area-inset-top)) 12px 10px; }
@@ -136,6 +139,15 @@ const GAMES = [
     keys: [['이동', 'W A S D'], ['공격', '방향키'], ['조준하고 쏘기', '마우스'], ['조사, 대화 넘기기', 'Space'], ['처음부터 (쓰러졌을 때)', 'R']],
     tags: ['PC', '키보드', '마우스', '7~8분'],
   },
+  {
+    id: 'diorama', title: '섬 우편부', color: '63, 184, 175', icon: 'art/diorama-icon.png',
+    url: 'https://ljaegeon10.github.io/diorama/', kicker: '복셀 퍼즐',
+    tagline: '레버를 당겨 작은 섬의 길을 바꾸고, 우체부를 우체통까지 보내는 퍼즐입니다.',
+    about: ['기둥을 올리고 내리고, 다리를 돌리고, 나무 발판을 밀어서 길을 이어요. 장치 위에 서 있으면 함께 움직입니다.',
+      '섬은 8개입니다. 레버를 적게 당길수록 별을 많이 받아요. 막히면 섬을 돌려서 다른 쪽에서 보세요.'],
+    keys: [['걷기, 레버 당기기', '클릭 / 터치'], ['섬 돌리기', 'Q E / 옆으로 밀기'], ['되돌리기', 'Z'], ['처음부터', 'R']],
+    tags: ['PC', '휴대폰', '마우스', '터치', '섬 8개'],
+  },
 ];
 
 const KEY = 'library.v1';
@@ -168,6 +180,7 @@ function artFor(g) {
     }).join('');
     return `<div class="art art-stemrush"><svg viewBox="0 0 1200 420" preserveAspectRatio="none" aria-hidden="true">${paths}</svg><div class="rec"></div></div>`;
   }
+  if (g.id === 'diorama') return '<div class="art art-diorama" role="img" aria-label="바다 위 복셀 섬"></div>';
   return '<div class="art art-well"><div class="bricks"></div><div class="shaft"></div><div class="eye"></div><div class="hero-sprite"></div></div>';
 }
 
