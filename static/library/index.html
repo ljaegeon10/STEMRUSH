@@ -6,6 +6,12 @@
 <meta name="theme-color" content="#0d0e13">
 <title>게임 라이브러리</title>
 <link rel="icon" type="image/png" href="art/stemrush.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="art/stemrush.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="게임 라이브러리">
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" media="print" onload="this.media='all'">
 <style>
@@ -356,8 +362,30 @@ document.addEventListener('keydown', (e) => {
 });
 // coming back with the browser's back button: the times are fresh
 addEventListener('pageshow', () => { renderShelf(); renderPage(); });
+// fullscreen: browsers only allow it from a touch, click or key, so the first one on the page turns it on.
+// Added to the home screen, the library opens without the browser's bars at all (manifest.webmanifest).
+const asApp = matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches || navigator.standalone === true;
+const goFull = (e) => {
+  if (e.type === 'keydown' && (e.key === 'Escape' || e.key === 'F11')) return;
+  removeEventListener('pointerup', goFull, true); removeEventListener('keydown', goFull, true);
+  const de = document.documentElement;
+  if (document.fullscreenElement || document.webkitFullscreenElement) return;
+  const go = de.requestFullscreen ? de.requestFullscreen({ navigationUI: 'hide' }) : de.webkitRequestFullscreen && de.webkitRequestFullscreen();
+  if (go && go.catch) go.catch(() => {});
+};
+if (!asApp && (document.fullscreenEnabled || document.webkitFullscreenEnabled)) {
+  addEventListener('pointerup', goFull, true); addEventListener('keydown', goFull, true);
+}
+
 renderMe(); renderShelf(); renderPage();
-Account.check().then(() => renderMe());   // a sign-in the server has forgotten is let go
+// a sign-in the server has forgotten is let go; signed out, the sign-in box comes first,
+// once a visit (coming back from a game in the same tab doesn't ask again)
+Account.check().then(() => {
+  renderMe();
+  let asked = false;
+  try { asked = sessionStorage.getItem('library.signInAsked') === '1'; sessionStorage.setItem('library.signInAsked', '1'); } catch (_) {}
+  if (!Account.signedIn && !asked && !document.querySelector('.acct-back')) Account.open('login');
+});
 </script>
 </body>
 </html>
