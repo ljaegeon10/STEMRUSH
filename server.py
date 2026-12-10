@@ -1367,7 +1367,7 @@ class GameBoards:
     data: dict | None = None
     # game -> board -> (is higher better, the most it can be)
     BOARDS = {
-        "diorama": {"stars": (True, 24)},
+        "diorama": {"stars": (True, 36)},
         "fishing": {"species": (True, 120), "earned": (True, 100_000_000), "biggest": (True, 1000)},
         "well": {"time": (False, 24 * 3600)},
     }
