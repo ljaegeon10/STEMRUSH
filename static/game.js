@@ -814,7 +814,6 @@ const Ahead = {
     this.t = setTimeout(async () => {
       if (selected?.id !== song.id) return;
       const vid = ytIdOf(song);
-      if (S.yt && vid) return;   // YouTube's player plays it: nothing of ours to fetch
       await AudioSys.fetchRaw(song.id).catch(() => null);
       if (S.mv && vid && selected?.id === song.id) MvFile.prefetch(song);
     }, 700);
@@ -1452,20 +1451,9 @@ bindSeg('#set-fx', 'fx');
 bindSeg('#set-shake', 'shake');
 bindSeg('#set-auto', 'auto');
 bindSeg('#set-vocals', 'vocals');
-bindSeg('#set-yt', 'yt');
 bindSeg('#set-mv', 'mv');
-bindSeg('#set-ytp', 'ytp');
 bindSeg('#set-full', 'full');
 bindSeg('#set-persp', 'persp');
-/* YouTube sign-in: the video player uses whatever YouTube account this browser is signed in to, so a
-   Premium account plays without ads. The PC program keeps its own cookies: it opens the sign-in in a
-   window of its own, a browser in a new tab. */
-$('#btn-yt-login').addEventListener('click', () => {
-  const url = 'https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F';
-  const pw = window.pywebview && window.pywebview.api;
-  if (pw && pw.youtube_login) { pw.youtube_login(url); return; }
-  window.open(url, '_blank', 'noopener');
-});
 bindSeg('#set-glass', 'glass');
 bindSeg('#set-neon', 'neon');
 // the library as cards (covers) or as a numbered list
@@ -2078,7 +2066,7 @@ const MvFile = {
   },
   async prepare(song) {
     let st, got;
-    try { got = await api.get(`${API}/api/songs/${song.id}/mv`, 8000); st = got.state; } catch (_) { return 'old'; }
+    try { got = await api.get(`${API}/api/songs/${song.id}/mv`, 15000); st = got.state; } catch (_) { return 'old'; }
     if (st !== 'video') return st;
     // a dark video (a night scene, a black stage) under the blur and the shade came out all black:
     // lit up so its mean comes near a normal one's (at most 2.4 times)
@@ -2465,7 +2453,9 @@ class Game {
     $('#loading-overlay').classList.remove('hidden');
     $('#pause-overlay').classList.add('hidden');
     const vid = ytIdOf(song);
-    const useYt = !!(S.yt && vid), wantMv = !!(S.mv && vid);
+    // every song plays from the files the server downloaded (sound and video), never YouTube's player;
+    // an old "YouTube" setting left in a browser is ignored
+    const useYt = false, wantMv = !!(S.mv && vid);
     $('#loading-text').textContent = useYt ? '채보와 유튜브 영상을 불러오는 중…' : '채보와 음원을 불러오는 중…';
     Tube.show(false);
     $('#mv').style.removeProperty('--mvbr'); $('#mv').style.removeProperty('--mvbs');
@@ -2478,7 +2468,7 @@ class Game {
       const back = !wantMv ? Promise.resolve(null)
         : useYt ? tube.then((ok) => (ok ? 'tube' : null))
           : MvFile.prepare(song).then(
-            (st) => (st === 'old' ? viaTube().then((ok) => (ok ? 'tube' : 'fail')) : st === 'video' ? 'file' : st),
+            (st) => (st === 'old' ? 'slow' : st === 'video' ? 'file' : st),
             (e) => { tubeErr = e.message; return 'fail'; });
       const [chart, buf, tubeOk, skin, bgKind] = await Promise.all([
         api.get(`${API}/api/songs/${song.id}/chart?keys=${keys}&difficulty=${encodeURIComponent(diff)}&vocals=${S.vocals}`),
@@ -2501,6 +2491,8 @@ class Game {
         toast('뮤비 받는 중. 다음 판부터 영상 배경', 3000);
       } else if (bgKind === 'cover') {
         toast('이 곡 영상은 멈춘 그림(앨범 커버, 가사 영상)이라 커버로 배경', 3500);
+      } else if (bgKind === 'slow') {
+        toast('서버가 뮤비 상태에 답하지 않아 이번 판은 커버로 배경', 3000);
       } else if (bgKind === 'none') {
         toast('이 곡 뮤비를 받지 못해 커버로 배경', 3000);
       }
