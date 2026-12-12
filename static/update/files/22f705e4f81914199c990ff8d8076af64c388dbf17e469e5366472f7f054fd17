@@ -590,6 +590,8 @@ def generate(an: dict, keys: int = 6, difficulty: str = "normal", seed: str = ""
 
     # no flams: notes a hair apart in different lanes read as a broken staircase
     out_notes = _tidy(out_notes, beats, P["chord"])
+    from .chartgen import clear_holds   # nothing on a long note's lane or hand while it is held
+    out_notes = clear_holds(out_notes, K, difficulty)
 
     # chord streams callout
     from collections import Counter

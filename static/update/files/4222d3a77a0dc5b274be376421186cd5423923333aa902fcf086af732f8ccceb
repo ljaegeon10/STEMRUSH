@@ -754,6 +754,7 @@ def _generate(an: dict, K: int, difficulty: str, seed: str, vocals: bool, holds:
     out_notes = _ergo(out_notes, K, difficulty)
     out_notes = _free_hold_hand(out_notes, K, difficulty)
     out_notes = _cap_chords(out_notes, K, P["chord"])
+    out_notes = clear_holds(out_notes, K, difficulty)
     for nt in out_notes:
         nt.pop("f", None)
 
@@ -1123,6 +1124,97 @@ def _free_hold_hand(notes: list, K: int, difficulty: str) -> list:
     # two notes landed on one lane at one time (a moved note onto a chord): keep one
     out, seen = [], set()
     for n in notes:
+        k = (n["t"], n["l"])
+        if k not in seen:
+            seen.add(k)
+            out.append(n)
+    return out
+
+
+def clear_holds(notes: list, K: int, difficulty: str) -> list:
+    """The last word on long notes, after every other pass: while a long note is held, nothing else
+    comes on its lane (nor in the moment after it is let go), and the fingers of the hand holding it
+    play nothing (the other hand, and the 5K / 7K thumb, still do). A note in the way moves to a free
+    lane of a free hand where it makes no jack; a note beside the long note on the same hand is held
+    with it when there is room; otherwise the long note is let go before it (or becomes a tap)."""
+    import bisect
+    from rhythm.patterns import hand_of
+    hand = [hand_of(K, l) for l in range(K)]
+    half = K // 2
+    mid = half if K % 2 else None
+    jack_t = ERGO_JACK.get(difficulty, 0.2)
+    gap, min_len, eps = 0.1, 0.22, 1e-3
+    notes = sorted(notes, key=lambda n: (n["t"], n["l"]))
+    lane_t: dict = {l: [] for l in range(K)}
+    for n in notes:
+        lane_t[n["l"]].append(n["t"])
+
+    def mirror_of(o):
+        if mid is not None and o == mid:
+            return o
+        return o + half + (1 if mid is not None else 0) if o < half else o - half - (1 if mid is not None else 0)
+
+    holds = [n for n in notes if n["e"] is not None]
+
+    def held(t, me=None):
+        """the long notes being held at t (or let go only just before it)"""
+        return [h for h in holds if h is not me and h["e"] is not None and h["t"] < t - eps and t < h["e"] + gap - eps]
+
+    def lane_free(l, t, me):
+        ts = lane_t[l]
+        i = bisect.bisect_left(ts, t - jack_t)
+        if i < len(ts) and ts[i] < t + jack_t:
+            return False
+        return not any(h["l"] == l for h in held(t, me))
+
+    def clash(h, n):
+        if h["l"] == n["l"]:
+            return True
+        if n["e"] is not None:   # a long note beside a long note: the hand holds both
+            return False
+        return hand[h["l"]] != "C" and hand[h["l"]] == hand[n["l"]] and n["t"] < h["e"] - eps
+
+    def one_pass(both: bool) -> bool:
+        changed = False
+        for n in notes:
+            for _ in range(4):   # a long note let go early can leave another one in the way
+                t = n["t"]
+                hs = [h for h in held(t, n) if clash(h, n)]
+                if not hs:
+                    break
+                changed = True
+                h = hs[0]
+                if n["e"] is None:
+                    busy = {hand[x["l"]] for x in held(t, n) if t < x["e"] - eps} - {"C"}
+                    m = mirror_of(n["l"])
+                    cands = sorted((l for l in range(K) if l != n["l"] and hand[l] not in busy),
+                                   key=lambda l: (l != m, abs(l - m)))
+                    to = next((l for l in cands if lane_free(l, t, n)), None)
+                    if to is not None:
+                        ts = lane_t[n["l"]]
+                        ts.pop(bisect.bisect_left(ts, t))
+                        bisect.insort(lane_t[to], t)
+                        n["l"] = to
+                        continue
+                    if both and h["l"] != n["l"] and t < h["e"] - eps:   # beside it on the same hand: hold both
+                        ts = lane_t[n["l"]]
+                        i = bisect.bisect_right(ts, t + eps)
+                        end = h["e"] if i >= len(ts) else min(h["e"], ts[i] - gap)
+                        if end - t >= min_len and not any(x is not h and x["l"] == n["l"] for x in held(t, n)):
+                            n["e"] = round(end, 4)
+                            holds.append(n)
+                            continue
+                end = t - gap   # let go of the long note before this one
+                h["e"] = round(end, 4) if end - h["t"] >= min_len else None
+        return changed
+
+    # a long note let go early, or turned back into a tap, can put a note before it in the way again:
+    # passes until nothing changes (the last ones only shorten long notes, so they come to an end)
+    for k in range(40):
+        if not one_pass(k < 3):
+            break
+    out, seen = [], set()
+    for n in sorted(notes, key=lambda n: (n["t"], n["l"])):
         k = (n["t"], n["l"])
         if k not in seen:
             seen.add(k)
