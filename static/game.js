@@ -66,7 +66,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the music video behind the notes now comes from the server as a plain file (no YouTube player, which
@@ -156,6 +156,55 @@ let TOUCH = matchMedia('(pointer: coarse)').matches;
 // a phone (not a tablet): touch screen whose short side is under 600 CSS px
 const PHONE = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 600;
 addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') TOUCH = true; }, true);
+
+/* Graphics quality (S.gfx): 0 automatic, 1 full, 2 light. Light turns off the liquid glass (an SVG filter
+   per panel, redrawn whenever what is behind it moves), draws the playfield at a lower resolution and
+   drops the blur layers and most particles while a song plays. Automatic starts light on a touch device
+   with little memory or few cores, and switches to light for good on this device ('stemrush.perf') when
+   frames keep coming late: while a song plays, or while a list is scrolled. */
+const Perf = {
+  auto: localStorage.getItem('stemrush.perf') === 'lite',
+  get weak() {
+    const mem = navigator.deviceMemory || 8, cores = navigator.hardwareConcurrency || 8;
+    return matchMedia('(pointer: coarse)').matches && (mem <= 4 || cores <= 4);
+  },
+  get lite() { return S.gfx === 2 || (S.gfx !== 1 && (this.auto || this.weak)); },
+  apply() {
+    document.documentElement.classList.toggle('lite', this.lite);
+    LiquidGlass.set(S.glass !== 0);   // only ever called after the page has loaded
+    dispatchEvent(new Event('resize'));   // the playfield's resolution
+  },
+  // frame times: late frames (over 28 ms, under ~35 fps) in most of a stretch of 90 frames, twice in a row
+  raf: 0, last: 0, n: 0, late: 0, strikes: 0, until: 0,
+  watch(ms) {
+    if (S.gfx !== 0 || this.lite) return;
+    this.until = Math.max(this.until, performance.now() + ms);
+    if (this.raf) return;
+    const step = (ts) => {
+      this.raf = 0;
+      if (this.last && document.visibilityState === 'visible') {
+        const d = ts - this.last;
+        if (d < 250) { this.n++; if (d > 28) this.late++; }   // longer: the tab was away, not slow
+      }
+      this.last = ts;
+      if (this.n >= 90) {
+        this.strikes = this.late / this.n > 0.3 ? this.strikes + 1 : 0;
+        this.n = this.late = 0;
+        if (this.strikes >= 2) { this.goLite(); return; }
+      }
+      if (ts < this.until && !this.lite) this.raf = requestAnimationFrame(step);
+      else { this.last = 0; this.n = this.late = 0; }
+    };
+    this.raf = requestAnimationFrame(step);
+  },
+  goLite() {
+    this.auto = true; this.last = 0;
+    localStorage.setItem('stemrush.perf', 'lite');
+    this.apply();
+    toast('이 기기에서 화면이 끊겨서 그래픽을 가볍게 바꿨어요. 설정 > 그래픽에서 바꿀 수 있어요', 4500);
+  },
+};
+addEventListener('scroll', () => Perf.watch(1500), { capture: true, passive: true });
 // how songs are played: 0 keyboard (the gear in the middle, song card beside it), 1 tap (the lanes
 // across the whole screen, the song on one line at the top). Until picked: tap on touch screens.
 if (S.tap !== 0 && S.tap !== 1) S.tap = TOUCH ? 1 : 0;
@@ -1462,6 +1511,11 @@ const libLook = () => ['#library', '#made-list'].forEach((s) => $(s).classList.t
 $$('#lib-view button').forEach((b) => b.addEventListener('click', libLook));
 libLook();
 $$('#set-glass button').forEach((b) => b.addEventListener('click', () => LiquidGlass.set(!!S.glass)));
+bindSeg('#set-gfx', 'gfx');
+$$('#set-gfx button').forEach((b) => b.addEventListener('click', () => {
+  if (S.gfx === 1) { Perf.auto = false; localStorage.removeItem('stemrush.perf'); }   // full picked: start over
+  Perf.apply();
+}));
 bindRange('#set-mvblur', 'mvblur', (x) => (x > 0 ? `${x}px` : '선명'));
 $('#set-mvblur').addEventListener('input', () => Tube.look());
 /* skins: pick one, add a .qs file, remove one */
@@ -3024,6 +3078,8 @@ class Game {
       if (this.mvOn && !this.yt) this.mvTick(this.view, ts);
     }
     this.render(this.view);
+    // a song well under way (not its first seconds, which load and decode): are frames on time?
+    if (!this.paused && this.now > 3 && !Perf.raf) Perf.watch(4000);
     if (this.running) this.raf = requestAnimationFrame((x) => this.frame(x));
   }
 
@@ -3083,6 +3139,8 @@ class Game {
       q.life -= dt; q.x += q.vx * dt; q.y += q.vy * dt; q.vy += q.g * dt; q.vx *= 0.985;
     }
     this.particles = this.particles.filter((q) => q.life > 0);
+    const pcap = Perf.lite ? 60 : 400;
+    if (this.particles.length > pcap) this.particles.splice(0, this.particles.length - pcap);
     for (const r of this.rings) { r.life -= dt; r.r += r.vr * dt; }
     this.rings = this.rings.filter((r) => r.life > 0);
     for (const e of this.pillars) e.life -= dt;
@@ -3261,7 +3319,9 @@ class Game {
   }
 
   resize(W = innerWidth, H = innerHeight) {   // a size of its own: the skin preview in the settings
-    const dpr = Math.min(2, devicePixelRatio || 1);
+    // the playfield is redrawn whole every frame: light quality draws it at about 1.6 MP, full at up to 4.5
+    const budget = Perf.lite ? 1.6e6 : 4.5e6, raw = Math.min(Perf.lite ? 1.25 : 2, devicePixelRatio || 1);
+    const dpr = Math.max(1, Math.min(raw, Math.sqrt(budget / Math.max(1, W * H))));
     this.W = W; this.H = H; this.dpr = dpr;
     this.cv.width = Math.round(W * dpr);
     this.cv.height = Math.round(H * dpr);
@@ -3430,7 +3490,7 @@ class Game {
     const mvShown = this.mvOn && !(this.bgv === MvFile && MvFile.blocked);
     if (mvShown) {
       g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, this.cv.width, this.cv.height); g.restore();
-      if (Math.abs(z - this.mvZ) > 0.002) { this.mvZ = z; $('#mv').style.setProperty('--mvz', z.toFixed(3)); }
+      if (Math.abs(z - this.mvZ) > (Perf.lite ? 0.02 : 0.002)) { this.mvZ = z; $('#mv').style.setProperty('--mvz', z.toFixed(3)); }
     } else {
       g.save();
       g.translate(W / 2, H / 2); g.scale(z, z); g.translate(-W / 2, -H / 2);
@@ -5108,7 +5168,7 @@ const LiquidGlass = {
   // the see-through UI setting (S.glass): off turns every panel solid and drops the blur
   set(see) {
     document.documentElement.classList.toggle('solid', !see);
-    this.on = see && this.ok;
+    this.on = see && this.ok && !Perf.lite;
     document.documentElement.classList.toggle('lg', this.on);
     if (!this.on) {
       for (const el of document.querySelectorAll('[data-lg]')) { el.style.backdropFilter = ''; delete el.dataset.lg; el.lgSig = ''; }
@@ -5660,6 +5720,7 @@ const Listen = {
 })();
 
 /* ------------------------------------------------------------------ boot */
+document.documentElement.classList.toggle('lite', Perf.lite);
 LiquidGlass.init();
 // this copy of the page belongs to the server that handed it out: no switching to this computer's program
 if (SELF_HOSTED) $$('.start-local').forEach((el) => el.classList.add('hidden'));
