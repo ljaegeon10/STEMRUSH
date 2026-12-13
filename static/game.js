@@ -51,7 +51,11 @@ async function findPc() {
   const ask = (base, ms) => fetch(base + '/api/version', { signal: timeout(ms) })
     .then((r) => { if (r.status === 403) pcProblem = 'code'; return r.ok ? base : Promise.reject(); });
   const any = (list) => new Promise((res) => { let left = list.length; list.forEach((pr) => pr.then(res, () => { if (--left === 0) res(null); })); });
-  if (PLACE.where === 'server') return !!(await any([ask(API, 10000)]));
+  if (PLACE.where === 'server') {   // a server from an old share link that is gone: the public one
+    const server = await any([...new Set([API, PUBLIC_SERVER])].map((b) => ask(b, 10000)));
+    if (server && server !== API) { API = server; localStorage.setItem('stemrush.server', server); }   // the library and the other games read it too
+    return !!server;
+  }
   const ports = [LOCAL_API, ...[8765, 8766, 8767, 8768, 8769].map((n) => 'http://127.0.0.1:' + n).filter((b) => b !== LOCAL_API)];
   const local = await any(ports.map((b) => ask(b, 2500)));
   if (local) {
@@ -59,8 +63,10 @@ async function findPc() {
     if (local !== LOCAL_API) localStorage.setItem('stemrush.pc', local.replace('http://', ''));
     return true;
   }
-  if (PLACE.where === 'auto') {   // nothing running here and nothing chosen: use the server computer
-    const server = await any([ask(PLACE.server, 10000)]);
+  // nothing running here: use the server computer. Also when 'this computer' was chosen: the program that
+  // used to run on the old server PC is off since the move (2026-12), and a dead end helps no one
+  {
+    const server = await any([...new Set([PLACE.server, PUBLIC_SERVER])].map((b) => ask(b, 10000)));
     if (server) { API = server; ON_SERVER = true; return true; }
   }
   pcProblem = pcProblem || 'wait';
