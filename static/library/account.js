@@ -2,7 +2,9 @@
 // It is kept where STEMRUSH keeps it (stemrush.token / stemrush.user in this site's storage), so whoever
 // signed in to STEMRUSH is signed in here too, and signing in here signs in to STEMRUSH.
 // The accounts, rankings and saved progress live on the STEMRUSH server computer.
-const PUBLIC_SERVER = 'https://jaegeon-desktop.tail90161f.ts.net:8443';
+const PUBLIC_SERVER = 'https://server-desktop.tail6bdedb.ts.net:8443';
+// the server computer moved (2026-12): the old address kept in this browser goes to the new one
+try { if (/^https:\/\/jaegeon-desktop\.tail90161f\.ts\.net(:\d+)?(\/|$)/.test(localStorage.getItem('stemrush.server') || '')) localStorage.setItem('stemrush.server', PUBLIC_SERVER); } catch (_) { /* private mode */ }
 const K = { token: 'stemrush.token', user: 'stemrush.user', server: 'stemrush.server', client: 'stemrush.client' };
 const get = (k) => { try { return localStorage.getItem(k) || ''; } catch (_) { return ''; } };
 const put = (k, v) => { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch (_) { /* private mode */ } };

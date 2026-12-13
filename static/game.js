@@ -12,7 +12,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
             (https://<name>.trycloudflare.com/k/<code>)
    Nothing chosen yet: this computer if its program is running, else the server computer.
    ?pc=... in a link picks one and is kept. Opened from the program itself (/static/), it is that program. */
-const PUBLIC_SERVER = 'https://jaegeon-desktop.tail90161f.ts.net:8443';
+const PUBLIC_SERVER = 'https://server-desktop.tail6bdedb.ts.net:8443';
+// the server computer moved (2026-12): a browser that kept the old address goes to the new one
+const OLD_SERVER = /^https:\/\/jaegeon-desktop\.tail90161f\.ts\.net(:\d+)?(\/|$)/;
+try { if (OLD_SERVER.test(localStorage.getItem('stemrush.server') || '')) localStorage.setItem('stemrush.server', PUBLIC_SERVER); } catch (_) { /* private mode */ }
 // raised when the page and the program must change together; the program says which page it needs
 const PAGE_VERSION = 7;
 // the page handed out by the public server itself (https://<server>/static/), for networks that block
