@@ -482,8 +482,19 @@ $$('.login-tabs button').forEach((b) => b.addEventListener('click', () => {
 
 // fetch, once more if the connection dropped (the server computer is often far away, through a tunnel);
 // still nothing: say so in words, not the browser's "NetworkError" / "Failed to fetch"
+// requests to the server computer go out a few at a time: the tunnel (Tailscale Funnel) slowed to
+// seconds and dropped some when a page asked for many at once (2026-12)
+const Lane = { n: 0, max: 6, q: [] };
+async function inLane(fn) {
+  while (Lane.n >= Lane.max) await new Promise((r) => Lane.q.push(r));
+  Lane.n++;
+  let out = false;
+  const free = () => { if (out) return; out = true; Lane.n--; const next = Lane.q.shift(); if (next) next(); };
+  const t = setTimeout(free, 15000);   // one stuck in the tunnel doesn't hold the others back
+  try { return await fn(); } finally { clearTimeout(t); free(); }
+}
 async function net(url, opts = {}, again = true) {
-  try { return await fetch(url, opts); } catch (e) {
+  try { return await (ON_SERVER && API && url.startsWith(API) ? inLane(() => fetch(url, opts)) : fetch(url, opts)); } catch (e) {
     if (e.name === 'AbortError' || e.name === 'TimeoutError') throw e;
     if (again) { await new Promise((r) => setTimeout(r, 1200)); return net(url, opts, false); }
     throw new Error(ON_SERVER
@@ -2139,7 +2150,11 @@ const MvFile = {
     const src = this.srcOf(song, got);
     // the whole video, if it comes while the song loads; else streamed for now
     const whole = this.fetchWhole(src);
-    const url = await withTimeout(whole, 10000, '').catch(() => null);
+    const url = await withTimeout(whole, ON_SERVER ? 20000 : 10000, '').catch(() => null);
+    // through the tunnel the video is never streamed: its range requests, dropped and asked again at
+    // every seek and reload, choked the tunnel for everyone (2026-12). Not here in time: this game has the
+    // cover behind it, and the download goes on for the next one
+    if (!url && ON_SERVER) return 'pending';
     const cur = url || src;
     if (!this.el) { this.el = this.make(src, cur); $('#mv').appendChild(this.el); }
     const v = this.el;
@@ -2171,7 +2186,8 @@ const MvFile = {
     const v = this.el;
     if (!v || !v.dataset.src) return;
     const src = v.dataset.src;
-    v.dataset.cur = this.whole?.src === src ? this.whole.url : `${src}${src.includes('?') ? '&' : '?'}r=${Date.now() % 1e7}`;
+    if (ON_SERVER && this.whole?.src !== src) return;   // not streamed through the tunnel (see prepare)
+    v.dataset.cur =this.whole?.src === src ? this.whole.url : `${src}${src.includes('?') ? '&' : '?'}r=${Date.now() % 1e7}`;
     v.src = v.dataset.cur;
     v.load();
     if (!v.dataset.cur.startsWith('blob:')) this.fetchWhole(src).then((u) => this.swapIn(u, src), () => null);
