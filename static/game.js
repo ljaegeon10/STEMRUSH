@@ -3020,12 +3020,12 @@ class Game {
     this.tuneInfo();
     $('#pause-overlay').classList.remove('hidden');
   }
-  // 계속하기: 5, 4, 3, 2, 1 over the frozen field, then the song moves again
+  // 계속하기: 3, 2, 1 over the frozen field, then the song moves again
   resume() {
     if (!this.paused || this.cd) return;
     $('#pause-overlay').classList.add('hidden');
     const el = $('#countdown'), num = $('b', el);
-    let n = 5;
+    let n = 3;
     const tick = () => {
       if (n === 0) { this.cdStop(); this.resumeNow(); return; }
       num.textContent = n--;
