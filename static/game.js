@@ -259,17 +259,28 @@ const coverSrcs = (s) => [s.has_cover ? withAuth(`${API}/api/songs/${s.id}/cover
   ytThumb(s)].filter(Boolean);
 const coverUrl = (s) => coverSrcs(s)[0] || coverFallback(s).toDataURL();
 async function loadCover(song) {
-  for (const src of coverSrcs(song)) {
+  const list = coverSrcs(song);
+  const twice = !!API && !!list[0]?.startsWith(API);
+  if (twice) list.splice(1, 0, retryUrl(list[0]));   // the server's, once more after a moment
+  for (const [i, src] of list.entries()) {
+    if (twice && i === 1) await new Promise((r) => setTimeout(r, 1500));
     const img = new Image(); img.crossOrigin = 'anonymous'; img.referrerPolicy = 'no-referrer';
     img.src = src;
     try { await img.decode(); if (img.naturalWidth) return img; } catch (_) { /* the next one */ }
   }
   return coverFallback(song, 512);
 }
+// a cover from the server that didn't come (the tunnel dropped a moment) is asked once more before the next
+const retryUrl = (u) => `${u}${u.includes('?') ? '&' : '?'}r=1`;
 function discImg(img, song) {
-  const next = [...coverSrcs(song).slice(1), coverFallback(song).toDataURL()];
-  img.onerror = () => { const u = next.shift(); if (!u) { img.onerror = null; return; } img.src = u; };
-  img.src = coverUrl(song);
+  const first = coverUrl(song), next = [...coverSrcs(song).slice(1), coverFallback(song).toDataURL()];
+  const tok = img.dataset.tok = String(Math.random());
+  let again = !!API && first.startsWith(API);
+  img.onerror = () => {
+    if (again) { again = false; setTimeout(() => { if (img.dataset.tok === tok) img.src = retryUrl(first); }, 1500); return; }
+    const u = next.shift(); if (!u) { img.onerror = null; return; } img.src = u;
+  };
+  img.src = first;
 }
 const DIFF_NAMES = { soeasy: 'So Easy', easy: 'Easy', normal: 'Normal', hard: 'Hard', extreme: 'Extreme' };
 const DIFF_COLORS = { soeasy: '#ffd60a', easy: '#30d158', normal: '#64d2ff', hard: '#ff9f0a', extreme: '#ff375f' };
@@ -493,14 +504,23 @@ async function inLane(fn) {
   const t = setTimeout(free, 15000);   // one stuck in the tunnel doesn't hold the others back
   try { return await fn(); } finally { clearTimeout(t); free(); }
 }
+// The tunnel now and then drops its whole connection for 1-3 s, and every request on it with it (2026-12):
+// a look (GET) is asked again for longer, the waits growing; anything else once, as before
 async function net(url, opts = {}, again = true) {
-  try { return await (ON_SERVER && API && url.startsWith(API) ? inLane(() => fetch(url, opts)) : fetch(url, opts)); } catch (e) {
-    if (e.name === 'AbortError' || e.name === 'TimeoutError') throw e;
-    if (again) { await new Promise((r) => setTimeout(r, 1200)); return net(url, opts, false); }
-    throw new Error(ON_SERVER
-      ? '서버 컴퓨터 연결 끊김. 서버의 STEMRUSH가 켜져 있는지 확인하세요'
-      : 'STEMRUSH 프로그램 연결 끊김. 프로그램이 켜져 있는지 확인하세요');
+  const method = (opts.method || 'GET').toUpperCase();
+  const waits = !again ? [] : method === 'GET' || method === 'HEAD' ? [800, 1600, 3200, 6000] : [1200];
+  for (let i = 0; ; i++) {
+    try { return await (ON_SERVER && API && url.startsWith(API) ? inLane(() => fetch(url, opts)) : fetch(url, opts)); } catch (e) {
+      if (e.name === 'AbortError' || e.name === 'TimeoutError') throw e;
+      if (i < waits.length) { await new Promise((r) => setTimeout(r, waits[i])); continue; }
+      throw netError();
+    }
   }
+}
+function netError() {
+  return new Error(ON_SERVER
+    ? '서버 컴퓨터 연결 끊김. 서버의 STEMRUSH가 켜져 있는지 확인하세요'
+    : 'STEMRUSH 프로그램 연결 끊김. 프로그램이 켜져 있는지 확인하세요');
 }
 
 /* Before accounts, songs made with a server computer were kept in the browser (IndexedDB).
