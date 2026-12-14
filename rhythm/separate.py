@@ -18,6 +18,87 @@ _model_lock = threading.Lock()
 MODEL_NAME = "htdemucs_6s"
 STEM_SR = 22050
 STEMS = ("drums", "bass", "guitar", "piano", "vocals", "other")
+# STEMRUSH_KEEP_GPU=1: keep the Demucs model on the GPU between songs (loaded at startup by preload())
+KEEP_GPU = os.environ.get("STEMRUSH_KEEP_GPU") == "1"
+
+# Two GPUs visible (e.g. CUDA_VISIBLE_DEVICES=1,2 = V100,P40) and KEEP_GPU: Demucs lives on the fast GPU
+# while nothing else is using it (the LLM server sleeping), and moves to the other one as soon as the LLM
+# loads there. On the shared fast GPU it is capped (FAST_CAP_MIB) so the LLM always fits next to it.
+FAST_CAP_MIB = int(os.environ.get("STEMRUSH_FAST_CAP_MIB", "1536"))
+OTHERS_BUSY_MIB = int(os.environ.get("STEMRUSH_OTHERS_BUSY_MIB", "3000"))
+_job_lock = threading.Lock()
+_gpus = None   # (fast index, slow index) or None
+
+
+def _gpu_pair():
+    global _gpus
+    if _gpus is None:
+        _gpus = ()
+        try:
+            import torch
+            if KEEP_GPU and torch.cuda.is_available() and torch.cuda.device_count() >= 2:
+                order = sorted(range(torch.cuda.device_count()),
+                               key=lambda i: torch.cuda.get_device_capability(i), reverse=True)
+                fast, slow = order[0], order[1]
+                total = torch.cuda.get_device_properties(fast).total_memory
+                torch.cuda.set_per_process_memory_fraction(min(1.0, FAST_CAP_MIB * 2**20 / total), fast)
+                _gpus = (fast, slow)
+                print(f"[separate] GPU switch: fast={torch.cuda.get_device_name(fast)} "
+                      f"slow={torch.cuda.get_device_name(slow)}")
+        except Exception as e:  # noqa: BLE001
+            print(f"[separate] GPU switch off: {e}")
+    return _gpus or None
+
+
+def _fast_free() -> bool:
+    """True when no other program holds much memory on the fast GPU (the LLM is not loaded there)."""
+    import torch
+    fast, _ = _gpus
+    free, total = torch.cuda.mem_get_info(fast)
+    others = (total - free) // 2**20 - torch.cuda.memory_reserved(fast) // 2**20 - 400   # ~400 MiB: our context
+    return others < OTHERS_BUSY_MIB
+
+
+def _target() -> str:
+    pair = _gpu_pair()
+    if not pair:
+        return "cuda"
+    return f"cuda:{pair[0] if _fast_free() else pair[1]}"
+
+
+def _model_device(model) -> str:
+    try:
+        d = next(model.parameters()).device
+        return "cuda" if d.type == "cuda" and not _gpu_pair() else str(d)
+    except StopIteration:
+        return "cpu"
+
+
+def _move(model, dev: str) -> None:
+    import torch
+    old = _model_device(model)
+    if old == dev:
+        return
+    model.to(dev)
+    if old.startswith("cuda"):
+        with torch.cuda.device(old):
+            torch.cuda.empty_cache()
+    print(f"[separate] {MODEL_NAME}: {old} -> {dev} ({torch.cuda.get_device_name(dev)})")
+
+
+def _rebalance_loop():
+    import time
+    while True:
+        time.sleep(3)
+        try:
+            if _model is None or not _job_lock.acquire(blocking=False):
+                continue
+            try:
+                _move(_model, _target())
+            finally:
+                _job_lock.release()
+        except Exception as e:  # noqa: BLE001
+            print(f"[separate] rebalance: {e}")
 
 
 def demucs_status() -> dict:
@@ -27,6 +108,14 @@ def demucs_status() -> dict:
     except Exception as e:  # noqa: BLE001
         return {"available": False, "device": None, "reason": str(e)}
     dev, name = pick_device()
+    try:
+        if _model is not None and _gpu_pair():
+            import torch
+            d = _model_device(_model)
+            if d.startswith("cuda"):
+                name = torch.cuda.get_device_name(d)
+    except Exception:  # noqa: BLE001
+        pass
     return {"available": True, "device": dev, "device_name": name}
 
 
@@ -67,6 +156,25 @@ def _get_model():
         return _model
 
 
+def preload() -> None:
+    """Load the Demucs model onto the GPU now, so the first song does not wait for it (KEEP_GPU only)."""
+    try:
+        st = demucs_status()
+        if not (KEEP_GPU and st["available"] and st["device"] == "cuda"):
+            return
+        model = _get_model()
+        with _job_lock:
+            if _gpu_pair():
+                _move(model, _target())
+            else:
+                model.to("cuda")
+                print(f"[separate] {MODEL_NAME} kept on the GPU ({st.get('device_name')})")
+        if _gpu_pair():
+            threading.Thread(target=_rebalance_loop, daemon=True).start()
+    except Exception as e:  # noqa: BLE001
+        print(f"[separate] preload failed: {e}")
+
+
 def separate(mix_path: Path, out_dir: Path, progress=None, force_fallback: bool = False) -> dict:
     """Writes <stem>.flac for every stem into out_dir. Returns {'method': ..., 'stems': [...]}."""
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -90,6 +198,23 @@ def separate(mix_path: Path, out_dir: Path, progress=None, force_fallback: bool 
 
 
 def _separate_demucs(mix_path: Path, out_dir: Path, progress=None, device: str | None = None):
+    if device is None and _gpu_pair():
+        import torch
+        with _job_lock:
+            dev = _target()
+            try:
+                return _separate_demucs_on(mix_path, out_dir, progress, dev)
+            except torch.cuda.OutOfMemoryError:
+                slow = f"cuda:{_gpus[1]}"
+                if dev == slow:
+                    raise
+                print(f"[separate] out of memory on {dev}, retrying on {slow}")
+                torch.cuda.empty_cache()
+                return _separate_demucs_on(mix_path, out_dir, progress, slow)
+    return _separate_demucs_on(mix_path, out_dir, progress, device)
+
+
+def _separate_demucs_on(mix_path: Path, out_dir: Path, progress=None, device: str | None = None):
     import torch
     from demucs.apply import apply_model
 
@@ -107,7 +232,10 @@ def _separate_demucs(mix_path: Path, out_dir: Path, progress=None, device: str |
     wav = (wav - mean) / std
 
     device = device or pick_device()[0]
-    model.to(device)
+    if _gpu_pair() and device.startswith("cuda"):
+        _move(model, device)
+    else:
+        model.to(device)
     n = wav.shape[-1]
 
     def cb(d):
@@ -133,11 +261,12 @@ def _separate_demucs(mix_path: Path, out_dir: Path, progress=None, device: str |
         y = librosa.resample(out[names.index(stem)].mean(0), orig_sr=sr, target_sr=STEM_SR)
         sf.write(str(out_dir / f"{stem}.flac"), np.clip(y, -1, 1), STEM_SR, subtype="PCM_16")
         saved.append(stem)
-    if device == "cuda":
-        torch.cuda.empty_cache()
+    if device.startswith("cuda"):
+        with torch.cuda.device(device):
+            torch.cuda.empty_cache()
     elif device == "mps":
         torch.mps.empty_cache()
-    if device != "cpu":
+    if device != "cpu" and not (KEEP_GPU and device.startswith("cuda")):
         model.to("cpu")
     if progress:
         progress(1.0)

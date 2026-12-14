@@ -2691,6 +2691,7 @@ def main():
             threading.Timer(1.5, lambda: set_public(True)).start()
     except Exception:  # noqa: BLE001
         pass
+    threading.Thread(target=separate.preload, daemon=True).start()   # STEMRUSH_KEEP_GPU=1: model stays on the GPU
     uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning", timeout_keep_alive=KEEP_ALIVE)
 
 
