@@ -380,11 +380,16 @@ const Wall = {
     this.key = url;
     if (!url) { this.els.forEach((e) => e.classList.remove('on')); applyTint(null); return; }
     const img = new Image(); img.crossOrigin = 'anonymous';
-    img.onload = () => {
+    img.onload = async () => {
       if (this.key !== url) return;
+      const baked = await this.bake(img);
+      if (this.key !== url) { if (baked) URL.revokeObjectURL(baked); return; }
       this.cur ^= 1;
       const el = this.els[this.cur];
-      el.style.backgroundImage = `url("${url}")`;
+      if (el.dataset.blob) URL.revokeObjectURL(el.dataset.blob);
+      el.dataset.blob = baked || '';
+      el.style.backgroundImage = `url("${baked || url}")`;
+      el.classList.toggle('baked', !!baked);
       el.classList.add('on');
       this.els[this.cur ^ 1].classList.remove('on');
       applyTint(pickTint(img));
@@ -397,6 +402,27 @@ const Wall = {
       if (i >= 0 && i + 1 < all.length) { this.key = null; this.set(song, all[i + 1]); }
     };
     img.src = url;
+  },
+  // The wallpaper's look (#wall i in style.css: the cover over the screen and 14% past each edge,
+  // blurred by 80 px, a little greyer, half as bright) made once into a picture an eighth of the
+  // size: blurred that much it looks the same stretched back up, and nothing is left to blur again
+  // on every frame something moves above it. null where a canvas has no filters (older Safari)
+  // or can't read the cover: the CSS filter does it there, as before.
+  K: 8,
+  canFilter: (() => { try { const g = document.createElement('canvas').getContext('2d'); g.filter = 'blur(1px)'; return g.filter === 'blur(1px)'; } catch { return false; } })(),
+  bake(img) {
+    if (!this.canFilter || !img.naturalWidth) return Promise.resolve(null);
+    const W = innerWidth * 1.28, H = innerHeight * 1.28, K = this.K;
+    const c = document.createElement('canvas');
+    c.width = Math.max(8, Math.ceil(W / K)); c.height = Math.max(8, Math.ceil(H / K));
+    const g = c.getContext('2d');
+    const s = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight);   // background-size: cover
+    const w = img.naturalWidth * s, h = img.naturalHeight * s;
+    g.filter = `blur(${80 / K}px) saturate(.85) brightness(.5)`;
+    g.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
+    return new Promise((done) => {
+      try { c.toBlob((b) => done(b ? URL.createObjectURL(b) : null), 'image/png'); } catch { done(null); }
+    });
   },
 };
 
@@ -5395,6 +5421,86 @@ const LiquidGlass = {
 /* ------------------------------------------------------------------ start screen
    The title over the six stems a song is split into (each line in its notes' colour), then: 시작, or
    signing in on a server computer. Its tap also lets the page play sound. */
+/* The title's halo, drawn once per colour instead of by the #neon-title filter on every frame (see
+   .start-glow in style.css). Same recipe as the filter: the letters in the colour at .34, blurred by
+   32, 15 and 5 px, laid on each other, inside the filter's own region (30% of the width to each
+   side, 60% of the height above and below). Drawn at half the resolution: it is all blur. Each
+   letter goes where the page put it, stretched to its width, so the halo sits on the letters even
+   where a canvas can't stretch the font. Until it's drawn (the font still loading) the filter stays. */
+const Neon = {
+  COLORS: ['#ff6961', '#ff9f0a', '#30d158', '#64d2ff', '#7d7aff'],
+  BLURS: [32, 15, 5], Q: 0.5,
+  baked: false, size: '', busy: false, waiting: false, rt: 0,
+  async bake() {
+    const h1 = $('.start-mark'), logo = $('.start-logo');
+    if (this.busy || !h1 || !logo || !$('#start').offsetWidth) return;
+    const box = h1.getBoundingClientRect(), size = `${Math.round(box.width)}x${Math.round(box.height)}`;
+    if (this.baked && size === this.size) return;
+    const fam = '"Anybody Variable"';
+    if (!document.fonts || !document.fonts.check(`900 40px ${fam}`)) {   // not in yet: once it is
+      if (document.fonts && !this.waiting) {
+        this.waiting = true;
+        document.fonts.addEventListener('loadingdone', () => { this.waiting = false; this.bake(); }, { once: true });
+      }
+      return;
+    }
+    this.busy = true;
+    try {
+      await document.fonts.load(`900 40px ${fam}`);
+      this.draw(h1, logo, h1.getBoundingClientRect());
+      this.size = size;
+    } catch { /* the filter stays */ }
+    this.busy = false;
+  },
+  draw(h1, logo, box) {
+    const cs = getComputedStyle(h1), px = parseFloat(cs.fontSize), ls = parseFloat(cs.letterSpacing) || 0;
+    const padX = 0.3 * box.width, padY = 0.6 * box.height, Q = this.Q;
+    const W = Math.ceil((box.width + 2 * padX) * Q), H = Math.ceil((box.height + 2 * padY) * Q);
+    if (!W || !H || W * H > 4e6) return;
+    // the letters, white, where the page put them
+    const mask = document.createElement('canvas'); mask.width = W; mask.height = H;
+    const m = mask.getContext('2d');
+    m.font = `900 ${px}px ${cs.fontFamily}`;
+    if ('fontStretch' in m) m.fontStretch = 'ultra-expanded';
+    m.fillStyle = '#fff';
+    const text = h1.firstChild, range = document.createRange();
+    if (!text || text.nodeType !== 3) return;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text.data[i];
+      if (ch === ' ') continue;
+      range.setStart(text, i); range.setEnd(text, i + 1);
+      const r = range.getBoundingClientRect(), tm = m.measureText(ch);
+      const asc = tm.fontBoundingBoxAscent || r.height * 0.8, sx = tm.width ? (r.width - ls) / tm.width : 1;
+      m.setTransform(Q * sx, 0, 0, Q, (r.left - box.left + padX) * Q, (r.top - box.top + padY + asc) * Q);
+      m.fillText(ch, 0, 0);
+    }
+    // per colour: three blurred copies (a canvas shadow is a Gaussian blur of half its size),
+    // cast from a copy drawn off to the left so only the shadow lands
+    const off = W + 64, wrap = document.createElement('div');
+    wrap.className = 'start-glow';
+    wrap.setAttribute('aria-hidden', 'true');
+    wrap.style.cssText = `left:${-padX}px;top:${-padY}px;width:${box.width + 2 * padX}px;height:${box.height + 2 * padY}px`;
+    this.COLORS.forEach((hex, i) => {
+      const c = document.createElement('canvas'); c.width = W; c.height = H;
+      c.style.setProperty('--i', i);
+      const g = c.getContext('2d'), n = parseInt(hex.slice(1), 16);
+      g.shadowColor = `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},.34)`;
+      g.shadowOffsetX = off;
+      for (const s of this.BLURS) { g.shadowBlur = 2 * s * Q; g.drawImage(mask, -off, 0); }
+      wrap.appendChild(c);
+    });
+    logo.querySelector('.start-glow')?.remove();
+    logo.prepend(wrap);
+    logo.classList.add('baked');
+    this.baked = true;
+    $('#fx-defs').pauseAnimations?.();
+  },
+};
+addEventListener('resize', () => {
+  clearTimeout(Neon.rt);
+  Neon.rt = setTimeout(() => { if (Start.shown) Neon.bake(); }, 200);
+});
+
 const Start = {
   raf: 0, t0: 0,
   STEMS: [['v', 'Vocals'], ['g', 'Guitar'], ['p', 'Piano'], ['o', 'Synth'], ['b', 'Bass'], ['k', 'Drums']],
@@ -5403,12 +5509,14 @@ const Start = {
     const el = $('#start');
     el.dataset.state = state;
     el.classList.remove('gone');
+    document.documentElement.classList.add('start-up');
     $('#start-who').innerHTML = who ? `<b>${esc(who)}</b> 계정으로 시작합니다. <a href="#" id="start-switch">다른 계정으로 로그인</a>` : '';
     if (state === 'login') setTimeout(() => (Auth.name ? $('#login-pw') : $('#login-name')).focus(), 50);
     if (state === 'go') setTimeout(() => $('#start-go').focus(), 50);
     this.run();
   },
   hide() {
+    document.documentElement.classList.remove('start-up');   // the page under it, seen as it fades
     $('#start').classList.add('gone');
     cancelAnimationFrame(this.raf);
     this.raf = 0;
@@ -5420,7 +5528,8 @@ const Start = {
     if (!this.t0) this.t0 = performance.now();
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
     const defs = $('#fx-defs');
-    if (still) { defs.pauseAnimations?.(); defs.setCurrentTime?.(0); } else defs.unpauseAnimations?.();
+    if (still || Neon.baked) { defs.pauseAnimations?.(); defs.setCurrentTime?.(0); } else defs.unpauseAnimations?.();
+    Neon.bake();
     const step = (now) => {
       this.draw((now - this.t0) / 1000, still);
       this.raf = still || !this.shown ? 0 : requestAnimationFrame(step);

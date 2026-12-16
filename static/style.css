@@ -47,6 +47,9 @@ h1, h2, h3 { letter-spacing: -0.025em; }
 #wall { position: fixed; inset: 0; z-index: 0; overflow: hidden; background: radial-gradient(90% 70% at 30% 20%, #1e1f28, #0b0b0e 70%); }
 #wall i { position: absolute; inset: -14%; background: center / cover no-repeat; filter: blur(80px) saturate(.85) brightness(.5); opacity: 0; transition: opacity 1s ease; }
 #wall i.on { opacity: 1; }
+/* the cover already blurred, darkened and shrunk into a small picture by Wall.bake: no filter on the
+   whole screen left to redo whenever anything above it changes */
+#wall i.baked { filter: none; }
 #wall::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(0, 0, 0, .5), rgba(0, 0, 0, .72)); }
 
 /* ---------------- the glass material
@@ -615,6 +618,25 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 .fx-defs { position: absolute; width: 0; height: 0; overflow: hidden; pointer-events: none; }
 .start-mark { filter: url(#neon-title); }
 .start.gone .start-mark { filter: none; }
+/* Once the font is in, Start.Neon draws that same halo into one canvas per colour, once, and the
+   colour drifts by cross-fading them: only opacity moves, which the compositor does by itself. The
+   filter redrew three wide blurs over the whole title on every frame, the heaviest thing on the
+   start screen on a slow tablet or phone. plus-lighter adds two fading halos into exactly the
+   colour in between, as the filter's own colour animation did. */
+.start-logo.baked .start-mark { position: relative; z-index: 1; filter: none; text-shadow: 0 0 1px rgba(255, 255, 255, .55); }
+.start-glow { position: absolute; z-index: 0; pointer-events: none; isolation: isolate; }
+.start-glow canvas { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; mix-blend-mode: plus-lighter;
+  animation: neon-fade 14s linear infinite; animation-delay: calc(var(--i) * 2.8s - 14s); }
+@keyframes neon-fade { 0%, 100% { opacity: 1; } 20%, 80% { opacity: 0; } }
+.start.gone .start-glow canvas { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .start-glow canvas { animation: none; }
+  .start-glow canvas:first-child { opacity: 1; }
+}
+/* while the start screen covers everything, the song list and its wallpaper under it aren't drawn:
+   their glass, blurs and spinning record cost every frame for nothing. Start.hide shows them
+   before the start screen fades out. */
+html.start-up :is(#home, #wall) { visibility: hidden; }
 /* Anybody at its widest and heaviest, sized so the eight letters fill the line (11.3cqw, measured) */
 .start-mark { margin: 0; font-family: "Anybody Variable", var(--font); font-weight: 900; font-stretch: 150%;
   font-size: 11.3cqw; line-height: .9; letter-spacing: -.01em; white-space: nowrap; }
