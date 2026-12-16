@@ -403,37 +403,48 @@ const Wall = {
     };
     img.src = url;
   },
-  // The wallpaper's look (#wall i in style.css: the cover over the screen and 14% past each edge,
-  // blurred by 80 px, a little greyer, half as bright) made once into a picture an eighth of the
-  // size: blurred that much it looks the same stretched back up, and nothing is left to blur again
-  // on every frame something moves above it. null where a canvas has no filters (older Safari)
-  // or can't read the cover: the CSS filter does it there, as before.
-  K: 8,
-  // drawn and looked at, not just asked: a browser without canvas filters (Safari before 18) keeps a
-  // "filter" set on the context as a plain property, so asking said yes, the cover was drawn unblurred
-  // and the wallpaper showed the album itself instead of its colours
-  canFilter: (() => {
-    try {
-      const c = document.createElement('canvas'); c.width = c.height = 20;
-      const g = c.getContext('2d', { willReadFrequently: true });
-      g.filter = 'blur(3px)'; g.fillStyle = '#fff'; g.fillRect(8, 8, 4, 4);
-      const px = (x, y) => g.getImageData(x, y, 1, 1).data[3];
-      return px(4, 9) > 0 && px(9, 9) < 255;   // spread out from the square, and thinner in its middle
-    } catch { return false; }
-  })(),
+  /* The wallpaper is the cover's colours, not the cover: the part of it a screen-shaped crop would show is
+     averaged into a few patches (3 across, 2 down; turned on a tall screen), each a little greyer and half
+     as bright (as #wall i's CSS filter did), and that handful of pixels is stretched over the screen, so
+     the colours flow into each other with no shape of the picture left. Drawn once per song; nothing on
+     the page blurs it again. null where the cover can't be read (the CSS blur of the cover does it then). */
   bake(img) {
-    if (!this.canFilter || !img.naturalWidth) return Promise.resolve(null);
-    const W = innerWidth * 1.28, H = innerHeight * 1.28, K = this.K;
-    const c = document.createElement('canvas');
-    c.width = Math.max(8, Math.ceil(W / K)); c.height = Math.max(8, Math.ceil(H / K));
-    const g = c.getContext('2d');
-    const s = Math.max(c.width / img.naturalWidth, c.height / img.naturalHeight);   // background-size: cover
-    const w = img.naturalWidth * s, h = img.naturalHeight * s;
-    g.filter = `blur(${80 / K}px) saturate(.85) brightness(.5)`;
-    g.drawImage(img, (c.width - w) / 2, (c.height - h) / 2, w, h);
-    return new Promise((done) => {
-      try { c.toBlob((b) => done(b ? URL.createObjectURL(b) : null), 'image/png'); } catch { done(null); }
-    });
+    try {
+      if (!img.naturalWidth) return Promise.resolve(null);
+      const tall = innerHeight > innerWidth, C = tall ? 2 : 3, R = tall ? 3 : 2;
+      const SW = C * 12, SH = R * 12;
+      const a = document.createElement('canvas'); a.width = SW; a.height = SH;
+      const ga = a.getContext('2d', { willReadFrequently: true });
+      ga.imageSmoothingQuality = 'high';
+      const iw = img.naturalWidth, ih = img.naturalHeight, want = innerWidth / innerHeight;
+      let sw = iw, sh = ih;
+      if (iw / ih > want) sw = ih * want; else sh = iw / want;   // background-size: cover
+      ga.drawImage(img, (iw - sw) / 2, (ih - sh) / 2, sw, sh, 0, 0, SW, SH);
+      const d = ga.getImageData(0, 0, SW, SH).data;
+      const o = document.createElement('canvas'); o.width = C; o.height = R;
+      const go = o.getContext('2d'), px = go.createImageData(C, R);
+      for (let cy = 0; cy < R; cy++) for (let cx = 0; cx < C; cx++) {
+        let r = 0, g = 0, b = 0;
+        for (let y = cy * 12; y < cy * 12 + 12; y++) for (let x = cx * 12; x < cx * 12 + 12; x++) {
+          const k = (y * SW + x) * 4; r += d[k]; g += d[k + 1]; b += d[k + 2];
+        }
+        r /= 144; g /= 144; b /= 144;
+        const grey = 0.2126 * r + 0.7152 * g + 0.0722 * b, k = (cy * C + cx) * 4;
+        px.data[k] = (grey + (r - grey) * 0.85) * 0.5;
+        px.data[k + 1] = (grey + (g - grey) * 0.85) * 0.5;
+        px.data[k + 2] = (grey + (b - grey) * 0.85) * 0.5;
+        px.data[k + 3] = 255;
+      }
+      go.putImageData(px, 0, 0);
+      // a size in between, smoothed, so the stretch to the screen is soft rather than straight-lined
+      const m = document.createElement('canvas'); m.width = C * 8; m.height = R * 8;
+      const gm = m.getContext('2d');
+      gm.imageSmoothingQuality = 'high';
+      gm.drawImage(o, 0, 0, m.width, m.height);
+      return new Promise((done) => {
+        try { m.toBlob((bl) => done(bl ? URL.createObjectURL(bl) : null), 'image/png'); } catch { done(null); }
+      });
+    } catch { return Promise.resolve(null); }   // a cover from elsewhere that can't be read
   },
 };
 
