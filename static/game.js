@@ -409,7 +409,18 @@ const Wall = {
   // on every frame something moves above it. null where a canvas has no filters (older Safari)
   // or can't read the cover: the CSS filter does it there, as before.
   K: 8,
-  canFilter: (() => { try { const g = document.createElement('canvas').getContext('2d'); g.filter = 'blur(1px)'; return g.filter === 'blur(1px)'; } catch { return false; } })(),
+  // drawn and looked at, not just asked: a browser without canvas filters (Safari before 18) keeps a
+  // "filter" set on the context as a plain property, so asking said yes, the cover was drawn unblurred
+  // and the wallpaper showed the album itself instead of its colours
+  canFilter: (() => {
+    try {
+      const c = document.createElement('canvas'); c.width = c.height = 20;
+      const g = c.getContext('2d', { willReadFrequently: true });
+      g.filter = 'blur(3px)'; g.fillStyle = '#fff'; g.fillRect(8, 8, 4, 4);
+      const px = (x, y) => g.getImageData(x, y, 1, 1).data[3];
+      return px(4, 9) > 0 && px(9, 9) < 255;   // spread out from the square, and thinner in its middle
+    } catch { return false; }
+  })(),
   bake(img) {
     if (!this.canFilter || !img.naturalWidth) return Promise.resolve(null);
     const W = innerWidth * 1.28, H = innerHeight * 1.28, K = this.K;
