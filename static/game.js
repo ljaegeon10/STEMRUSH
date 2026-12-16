@@ -2114,11 +2114,11 @@ const Tube = {
    through the tunnel it stalled now and then, and the game, waiting for it, froze the picture. Not here
    in time for the start, it streams first and is changed for the whole one when that has come. */
 /* Music videos kept in this browser (Cache Storage) once they have come: the next time the game or the
-   turntable wants one it is taken from here, not downloaded again. The newest MAX are kept; a video cut
-   again has a new "v" in its address, so it comes again. No Cache Storage (a plain http page) or no room
-   left: it simply comes over the network each time, as before. */
+   turntable wants one it is taken from here, not downloaded again. All of them are kept (the browser's
+   own room is the only limit); a video cut again has a new "v" in its address, so it comes again and the
+   old copy goes. No Cache Storage (a plain http page) or no room left: it comes over the network, as before. */
 const MvKeep = {
-  NAME: 'stemrush-mv', MAX: 30, BIG: 80 * 1024 * 1024,
+  NAME: 'stemrush-mv',
   key(src) { const u = new URL(src, location.href); u.searchParams.delete('st'); return u.href; },   // not the sign-in token
   async get(src) {
     try {
@@ -2127,12 +2127,12 @@ const MvKeep = {
     } catch (_) { return null; }
   },
   async put(src, blob) {
-    if (blob.size > this.BIG) return;
     try {
       const c = await caches.open(this.NAME);
-      await c.put(this.key(src), new Response(blob, { headers: { 'Content-Type': blob.type || 'video/mp4' } }));
-      const keys = await c.keys();   // oldest first
-      for (const k of keys.slice(0, Math.max(0, keys.length - this.MAX))) await c.delete(k);
+      const key = this.key(src), same = key.replace(/([?&])v=\d+&?/, '$1');
+      // the same video's older cut (another "v") is not needed any more
+      for (const k of await c.keys()) if (k.url !== key && k.url.replace(/([?&])v=\d+&?/, '$1') === same) await c.delete(k);
+      await c.put(key, new Response(blob, { headers: { 'Content-Type': blob.type || 'video/mp4' } }));
     } catch (_) { /* see above */ }
   },
 };
