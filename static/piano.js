@@ -1,6 +1,6 @@
 /* STEMRUSH piano mode (건반 모드): play the song's melody yourself on the computer keyboard,
    a MIDI keyboard or the screen. Loaded after game.js and uses its AudioSys, Clock, settings and
-   look; a "🎹 건반으로" button appears next to 플레이 in the song panel. */
+   look; a "건반 모드" button appears next to 플레이 in the song panel. */
 'use strict';
 /* STEMRUSH piano mode — the part with no screen: melody line out of the analysis, playability
    limits, and a pitch check against the song's own audio. Also loads in node for tests. */
@@ -683,7 +683,7 @@
     showMidi() {
       const el = $p('#pn-midi');
       el.classList.toggle('ok', !!(this.midi && this.midi.size));
-      el.textContent = this.midi && this.midi.size ? `🎹 ${[...this.midi].join(', ')}` : '';
+      el.textContent = this.midi && this.midi.size ? `MIDI 연결됨: ${[...this.midi].join(', ')}` : '';
     },
     onMidi(e) {
       if (!this.open_) return;
