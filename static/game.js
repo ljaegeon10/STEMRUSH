@@ -2113,6 +2113,29 @@ const Tube = {
 /* The video is taken whole into memory (the light copy is a few MB) and played from there: streamed
    through the tunnel it stalled now and then, and the game, waiting for it, froze the picture. Not here
    in time for the start, it streams first and is changed for the whole one when that has come. */
+/* Music videos kept in this browser (Cache Storage) once they have come: the next time the game or the
+   turntable wants one it is taken from here, not downloaded again. The newest MAX are kept; a video cut
+   again has a new "v" in its address, so it comes again. No Cache Storage (a plain http page) or no room
+   left: it simply comes over the network each time, as before. */
+const MvKeep = {
+  NAME: 'stemrush-mv', MAX: 30, BIG: 80 * 1024 * 1024,
+  key(src) { const u = new URL(src, location.href); u.searchParams.delete('st'); return u.href; },   // not the sign-in token
+  async get(src) {
+    try {
+      const r = await (await caches.open(this.NAME)).match(this.key(src));
+      return r ? await r.blob() : null;
+    } catch (_) { return null; }
+  },
+  async put(src, blob) {
+    if (blob.size > this.BIG) return;
+    try {
+      const c = await caches.open(this.NAME);
+      await c.put(this.key(src), new Response(blob, { headers: { 'Content-Type': blob.type || 'video/mp4' } }));
+      const keys = await c.keys();   // oldest first
+      for (const k of keys.slice(0, Math.max(0, keys.length - this.MAX))) await c.delete(k);
+    } catch (_) { /* see above */ }
+  },
+};
 const MvFile = {
   el: null,
   whole: null,   // {src, url}: the last video taken whole (one is kept: a retry needs no new download)
@@ -2121,10 +2144,14 @@ const MvFile = {
     if (this.whole?.src === src) return Promise.resolve(this.whole.url);
     if (this.dl?.src === src) return this.dl.p;
     const p = (async () => {
-      const r = ON_SERVER ? await net(src, { headers: Auth.headers() }) : await fetch(src);
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      let b = await r.blob();
-      if (!b.type) b = new Blob([b], { type: 'video/mp4' });
+      let b = await MvKeep.get(src);
+      if (!b) {
+        const r = ON_SERVER ? await net(src, { headers: Auth.headers() }) : await fetch(src);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        b = await r.blob();
+        if (!b.type) b = new Blob([b], { type: 'video/mp4' });
+        MvKeep.put(src, b);
+      }
       const old = this.whole;
       this.whole = { src, url: URL.createObjectURL(b) };
       // the one before goes, unless it is still on screen (then when it is changed)
@@ -5648,7 +5675,7 @@ const Listen = {
     discImg($('.ls-label', el), song);
     this.setArm(4, false);
     this.show(0, 0);
-    el.classList.remove('hidden', 'playing', 'in');
+    el.classList.remove('hidden', 'playing', 'in', 'mv');
     el.classList.add('loading');
     $('.ls-play', el).disabled = true;
     $('.ls-now', el).textContent = '받는 중';
@@ -5671,14 +5698,59 @@ const Listen = {
     this.lcd([songArtist(song), songTitle(song)].filter(Boolean).join(' - '));
     this.mediaInfo(song);
     this.play();
+    this.mvLoad(song);
+  },
+  /* The song's music video on the sleeve, when it has one (the light 360p copy, the one the game takes too):
+     cut square by the sleeve, under an old-TV look (style.css). Muted; the sound is the clock and the video
+     follows it. Not where the sleeve isn't shown (phones), nor with videos off in the settings. */
+  mv: null,   // {v: the <video>, t: last scrub}
+  async mvLoad(song) {
+    if (!S.mv || !ytIdOf(song) || getComputedStyle($('.ls-sleeve', this.el)).display === 'none') return;
+    const got = await api.get(`${API}/api/songs/${song.id}/mv`, 8000).catch(() => null);
+    if (got?.state !== 'video' || this.song !== song) return;
+    const src = withAuth(`${API}/api/songs/${song.id}/mv.mp4?q=low${got.v ? `&v=${got.v}` : ''}`);
+    const url = await MvFile.fetchWhole(src).catch(() => null);   // whole, as in the game (never streamed through the tunnel)
+    if (!url || this.song !== song || this.mv) return;
+    const v = MvFile.make(src, url);
+    v.addEventListener('loadeddata', () => this.mvSync(true), { once: true });
+    v.addEventListener('ended', () => this.mvSync());
+    $('.ls-mv', this.el).appendChild(v);
+    this.mv = { v, t: 0 };
+  },
+  // same place as the sound, playing when it plays; set again only when it drifts off. Past the video's
+  // end (a song longer than its video) the cover shows again
+  mvSync(force) {
+    const m = this.mv, a = this.audio;
+    if (!m || !a) return;
+    const v = m.v, t = a.currentTime, dur = v.duration || 0, inside = dur > 0 && t < dur - 0.05;
+    this.el.classList.toggle('mv', inside && v.readyState >= 2);
+    if (!inside) { if (!v.paused) v.pause(); return; }
+    if (force || Math.abs(v.currentTime - t) > 0.3) v.currentTime = t;
+    if (a.paused) { if (!v.paused) v.pause(); } else if (v.paused) v.play().catch(() => null);
+  },
+  // the record turned by hand: the picture goes along with it (a few times a second)
+  mvScrub(t) {
+    const m = this.mv, now = performance.now();
+    if (!m || now - m.t < 120) return;
+    m.t = now;
+    const v = m.v;
+    if (!v.paused) v.pause();
+    if (v.duration && t < v.duration) { if (v.fastSeek) v.fastSeek(t); else v.currentTime = t; }
+  },
+  mvDrop() {
+    const m = this.mv;
+    this.mv = null;
+    this.el.classList.remove('mv');
+    if (m) { m.v.pause(); m.v.removeAttribute('src'); m.v.load(); m.v.remove(); }   // the file stays with MvFile (one is kept)
   },
   makeAudio() {
     const a = new Audio();
     a.preload = 'auto';
     a.addEventListener('loadedmetadata', () => this.show(a.currentTime, a.duration));
-    a.addEventListener('timeupdate', () => { if (!this.dragging) this.show(a.currentTime, a.duration); });
-    a.addEventListener('play', () => this.state(true));
-    a.addEventListener('pause', () => this.state(false));
+    a.addEventListener('timeupdate', () => { if (!this.dragging) this.show(a.currentTime, a.duration); this.mvSync(); });
+    a.addEventListener('play', () => { this.state(true); this.mvSync(true); });
+    a.addEventListener('pause', () => { this.state(false); this.mvSync(); });
+    a.addEventListener('seeked', () => this.mvSync(true));
     a.addEventListener('ended', () => { a.currentTime = 0; this.state(false); this.show(0, a.duration); });
     return a;
   },
@@ -5739,6 +5811,7 @@ const Listen = {
     this.song = null;
     const a = this.audio;
     if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
+    this.mvDrop();
     if (this.url) { URL.revokeObjectURL(this.url); this.url = ''; }
     if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; } catch (_) { /* empty */ } }
     el.classList.remove('in', 'playing');
@@ -5799,6 +5872,7 @@ const Listen = {
     $('.ls-now', el).textContent = fmtTime(spin.t);
     $('.ls-seek', el).value = Math.round((spin.t / a.duration) * 1000);
     Listen.setArm(25 + 25 * (spin.t / a.duration), false);
+    Listen.mvScrub(spin.t);
   });
   const letGo = () => {
     if (!spin) return;

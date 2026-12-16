@@ -1015,6 +1015,20 @@ html.solid .listen { -webkit-backdrop-filter: none; backdrop-filter: none; backg
 .ls-stage { position: relative; width: calc(var(--rec) * 1.88); height: calc(var(--rec) * 1.12); }
 .ls-sleeve { position: absolute; left: 0; top: calc(var(--rec) * .135); z-index: 0; width: calc(var(--rec) * .85); aspect-ratio: 1; object-fit: cover; border-radius: 4px; display: block;
   transform: rotate(-6deg); box-shadow: 0 24px 50px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
+/* the song's music video on the sleeve (Listen.mvLoad), cut square, over the cover: an old TV's picture,
+   warm and a little faded, with scanlines, a dark edge and moving grain. Where the video ends the cover shows again */
+.ls-mv { position: absolute; left: 0; top: calc(var(--rec) * .135); z-index: 0; width: calc(var(--rec) * .85); aspect-ratio: 1; border-radius: 4px; overflow: hidden;
+  transform: rotate(-6deg); background: #000; opacity: 0; transition: opacity .6s ease; pointer-events: none; isolation: isolate; }
+.listen.mv .ls-mv { opacity: 1; }
+.ls-mv video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; filter: sepia(.3) saturate(1.4) contrast(1.12) brightness(.92); }
+.ls-mv::before { content: ""; position: absolute; inset: 0; z-index: 1;
+  background: repeating-linear-gradient(180deg, rgba(0, 0, 0, .3) 0 1px, transparent 1px 3px), radial-gradient(125% 125% at 50% 45%, transparent 48%, rgba(0, 0, 0, .62)),
+    linear-gradient(160deg, rgba(255, 140, 60, .12), rgba(40, 60, 160, .1)); }
+.ls-mv::after { content: ""; position: absolute; inset: -40%; z-index: 2; opacity: .3; mix-blend-mode: overlay; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E") 0 0 / 160px;
+  animation: ls-grain .5s steps(1) infinite; }
+.listen:not(.playing) .ls-mv::after { animation-play-state: paused; }
+html.lite .ls-mv::after { animation: none; }
+@keyframes ls-grain { 0% { transform: translate(0, 0); } 25% { transform: translate(-7%, 4%); } 50% { transform: translate(5%, -6%); } 75% { transform: translate(-3%, 7%); } }
 .ls-stage .ls-deck { position: absolute; left: calc(var(--rec) * .58); top: 0; z-index: 1;
   background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
 html.solid .ls-stage .ls-deck { background: none; }
@@ -1103,7 +1117,7 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 @media (max-width: 640px) {
   .listen { --rec: min(72vw, 60vh); --pad: 0; }
   .ls-lcd { top: calc(100% + 16px); width: calc(var(--rec) * .86); }   /* under the turntable's glass base */
-  .ls-sleeve { display: none; }
+  .ls-sleeve, .ls-mv { display: none; }
   .ls-main { display: flex; flex-direction: column; align-items: center; gap: 20px; }
   .ls-stage { width: auto; height: auto; }
   .ls-stage .ls-deck { position: relative; left: auto;   /* no cover here: the turntable stands on its own glass plinth */
@@ -1114,14 +1128,14 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 @media (max-height: 480px) and (min-width: 641px) {
   .listen { --rec: min(60vh, 36vw); --pad: 0; }
   .ls-lcd { top: calc(100% + 12px); }
-  .ls-sleeve { display: none; }
+  .ls-sleeve, .ls-mv { display: none; }
   .ls-stage { width: auto; height: auto; }
   .ls-stage .ls-deck { position: relative; left: auto;   /* no cover here: the turntable stands on its own glass plinth */
     background: linear-gradient(180deg, var(--fill-3), var(--fill)); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, .26), inset 0 0 0 1px var(--fill), 0 30px 60px rgba(0, 0, 0, .4); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ls-record, .listen.loading .ls-label, .ls-lcd-run, .listen.loading .ls-lcd-run span { animation: none; }
+  .ls-record, .listen.loading .ls-label, .ls-lcd-run, .listen.loading .ls-lcd-run span, .ls-mv::after { animation: none; }
   .ls-lcd-win { -webkit-mask: none; mask: none; }
   .ls-lcd-run { flex: 1; min-width: 0; }
   .ls-lcd-run span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding-right: 0; }
