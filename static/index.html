@@ -312,11 +312,43 @@
   <button type="button" class="ls-close" aria-label="감상 모드 닫기"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   <div class="ls-main">
   <div class="ls-stage">
-    <img class="ls-sleeve" alt="" draggable="false">
     <div class="ls-mv" aria-hidden="true"></div>
+    <img class="ls-sleeve" alt="" draggable="false">
+    <button type="button" class="ls-cover" aria-label="뮤비 보기" aria-pressed="true" hidden></button>
     <div class="ls-deck">
       <div class="ls-platter" aria-hidden="true"><div class="ls-turn"><div class="ls-record"><img class="ls-label" alt="" draggable="false"></div></div></div>
-      <div class="ls-arm" role="button" tabindex="0" aria-label="톤암: 눌러서 재생 또는 일시정지, 끌어서 레코드 위에 놓으면 그 자리부터 재생"><i class="ls-weight"></i><i class="ls-rod"></i><i class="ls-head"></i></div>
+      <div class="ls-arm" role="button" tabindex="0" aria-label="톤암: 눌러서 재생 또는 일시정지, 끌어서 레코드 위에 놓으면 그 자리부터 재생"><svg class="ls-arm-art" viewBox="-110 -230 220 1200" aria-hidden="true">
+        <defs>
+          <linearGradient id="lsg-metal" x1="0" x2="1"><stop offset="0" stop-color="#6f6f78"/><stop offset=".38" stop-color="#f6f6f9"/><stop offset=".55" stop-color="#c4c4cb"/><stop offset="1" stop-color="#5f5f68"/></linearGradient>
+          <linearGradient id="lsg-dark" x1="0" x2="1"><stop offset="0" stop-color="#2b2b30"/><stop offset=".4" stop-color="#76767e"/><stop offset=".6" stop-color="#4a4a51"/><stop offset="1" stop-color="#232327"/></linearGradient>
+          <radialGradient id="lsg-gimbal" cx=".38" cy=".34" r=".8"><stop offset="0" stop-color="#fbfbfd"/><stop offset=".55" stop-color="#a4a4ad"/><stop offset="1" stop-color="#5a5a63"/></radialGradient>
+          <linearGradient id="lsg-shell" x1="0" x2="1"><stop offset="0" stop-color="#9a9aa3"/><stop offset=".45" stop-color="#ededf1"/><stop offset="1" stop-color="#85858e"/></linearGradient>
+        </defs>
+        <g class="ls-cw">
+          <rect x="-9" y="-122" width="18" height="90" fill="url(#lsg-metal)"/>
+          <rect x="-44" y="-214" width="88" height="96" rx="7" fill="url(#lsg-dark)"/>
+          <path d="M-44 -196h88M-44 -186h88M-44 -176h88M-44 -166h88M-44 -156h88M-44 -146h88M-44 -136h88" stroke="#000" stroke-opacity=".28" stroke-width="2"/>
+          <rect x="-44" y="-122" width="88" height="6" rx="2" fill="#9c9ca5"/>
+          <rect x="-44" y="-214" width="88" height="6" rx="2" fill="#9c9ca5"/>
+        </g>
+        <rect x="-10" y="30" width="20" height="800" rx="10" fill="url(#lsg-metal)"/>
+        <path d="M-3 60V810" stroke="#fff" stroke-opacity=".55" stroke-width="2" stroke-linecap="round"/>
+        <circle r="46" fill="url(#lsg-gimbal)"/>
+        <circle r="31" fill="none" stroke="#000" stroke-opacity=".3" stroke-width="3"/>
+        <circle r="31" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width="1.5" transform="translate(0 2)"/>
+        <circle r="9" fill="#3a3a41"/><path d="M-6 0h12" stroke="#9a9aa3" stroke-width="2.5"/>
+        <rect x="-14" y="812" width="28" height="40" rx="4" fill="url(#lsg-dark)"/>
+        <g class="ls-shell" transform="translate(0 850) rotate(-14)">
+          <path d="M28 40 C50 34 60 18 66 2" fill="none" stroke="url(#lsg-metal)" stroke-width="7" stroke-linecap="round"/>
+          <path d="M-14 0H14L30 24V120Q30 132 18 132H-18Q-30 132 -30 120V24Z" fill="url(#lsg-shell)"/>
+          <path class="ls-shell-hi" d="M-14 0H14L30 24V120Q30 132 18 132H-18Q-30 132 -30 120V24Z" fill="#fff"/>
+          <circle cx="-14" cy="44" r="3.5" fill="#55555d"/><circle cx="14" cy="44" r="3.5" fill="#55555d"/>
+          <rect x="-21" y="64" width="42" height="58" rx="3" fill="#18181c"/>
+          <rect x="-21" y="70" width="42" height="5" class="ls-cart-mark"/>
+          <path d="M-4 122H4L1.5 138H-1.5Z" fill="#c9c9cf"/>
+        </g>
+      </svg></div>
+      <i class="ls-rest" aria-hidden="true"></i>
       <i class="ls-pivot" aria-hidden="true"></i>
       <div class="ls-lcd" aria-hidden="true"><div class="ls-lcd-win"><div class="ls-lcd-run"><span></span><span></span></div></div></div>
     </div>

@@ -1014,12 +1014,22 @@ html.solid .listen { -webkit-backdrop-filter: none; backdrop-filter: none; backg
 .ls-main { position: relative; }
 .ls-stage { position: relative; width: calc(var(--rec) * 1.88); height: calc(var(--rec) * 1.12); }
 .ls-sleeve { position: absolute; left: 0; top: calc(var(--rec) * .135); z-index: 0; width: calc(var(--rec) * .85); aspect-ratio: 1; object-fit: cover; border-radius: 4px; display: block;
-  transform: rotate(-6deg); box-shadow: 0 24px 50px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke); }
-/* the song's music video on the sleeve (Listen.mvLoad), cut square, over the cover: an old TV's picture,
-   warm and a little faded, with scanlines, a dark edge and moving grain. Where the video ends the cover shows again */
+  transform: rotate(-6deg) translateX(-50%) perspective(calc(var(--rec) * 2.2)) rotateY(0deg) translateX(50%); box-shadow: 0 24px 50px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke);
+  transition: transform .7s cubic-bezier(.4, 0, .2, 1), opacity .2s ease, filter .7s ease; }
+/* with a video (Listen.mvLoad) the cover opens on it before the song starts: it swings toward you on its left
+   edge like a door, darkening as it turns, and goes; where the video ends it shuts again */
+.listen.mv .ls-sleeve { transform: rotate(-6deg) translateX(-50%) perspective(calc(var(--rec) * 2.2)) rotateY(-80deg) translateX(50%); opacity: 0; filter: brightness(.55);
+  transition: transform 1.1s cubic-bezier(.65, 0, .25, 1), opacity .3s ease .8s, filter 1.1s ease; }
+/* the video itself, cut square, under the cover: an old TV's picture, warm and a little faded, with scanlines,
+   a dark edge and moving grain. Shown only while the cover is open (or opening, or still shutting) */
 .ls-mv { position: absolute; left: 0; top: calc(var(--rec) * .135); z-index: 0; width: calc(var(--rec) * .85); aspect-ratio: 1; border-radius: 4px; overflow: hidden;
-  transform: rotate(-6deg); background: #000; opacity: 0; transition: opacity .6s ease; pointer-events: none; isolation: isolate; }
-.listen.mv .ls-mv { opacity: 1; }
+  transform: rotate(-6deg); background: #000; opacity: 0; transition: opacity 0s .7s; pointer-events: none; isolation: isolate; }
+.listen.mv .ls-mv { opacity: 1; transition-delay: 0s; }
+/* the cover is also a switch when there is a video: a tap shuts it over the video (video off), another opens it */
+.ls-cover { position: absolute; left: 0; top: calc(var(--rec) * .135); z-index: 0; width: calc(var(--rec) * .85); aspect-ratio: 1; padding: 0; border: 0; border-radius: 4px;
+  background: none; transform: rotate(-6deg); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ls-cover[hidden] { display: none; }
+.ls-cover:focus-visible { outline: 2px solid #fff; outline-offset: 4px; }
 .ls-mv video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; filter: sepia(.3) saturate(1.4) contrast(1.12) brightness(.92); }
 .ls-mv::before { content: ""; position: absolute; inset: 0; z-index: 1;
   background: repeating-linear-gradient(180deg, rgba(0, 0, 0, .3) 0 1px, transparent 1px 3px), radial-gradient(125% 125% at 50% 45%, transparent 48%, rgba(0, 0, 0, .62)),
@@ -1067,13 +1077,23 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 .ls-arm { cursor: grab; touch-action: none; outline: none; }
 .listen.drag .ls-arm { cursor: grabbing; }
 .ls-arm::before { content: ""; position: absolute; left: calc(var(--rec) * -.07); top: calc(var(--rec) * -.18); width: calc(var(--rec) * .14); height: calc(100% + var(--rec) * .2); }
-.ls-arm:focus-visible .ls-rod, .ls-arm:focus-visible .ls-head { outline: 2px solid #fff; outline-offset: 2px; }
-.ls-arm:hover .ls-head { background: linear-gradient(180deg, #fff, #b8b8c0); }
-.ls-rod { position: absolute; left: calc(var(--rec) * -.011); top: 0; width: calc(var(--rec) * .022); height: 88%; border-radius: 4px; background: linear-gradient(90deg, #8d8d96, #f2f2f6 45%, #9b9ba4); box-shadow: 2px 4px 8px rgba(0, 0, 0, .45); }
-.ls-head { position: absolute; left: calc(var(--rec) * -.035); bottom: 0; width: calc(var(--rec) * .07); height: calc(var(--rec) * .15); border-radius: 3px 3px 6px 6px; transform: rotate(-14deg); transform-origin: 50% 0;
-  background: linear-gradient(180deg, #e9e9ee, #a3a3ac); box-shadow: 2px 5px 10px rgba(0, 0, 0, .5); }
-.ls-weight { position: absolute; left: calc(var(--rec) * -.04); top: calc(var(--rec) * -.16); width: calc(var(--rec) * .08); height: calc(var(--rec) * .1); border-radius: 4px; background: linear-gradient(90deg, #4b4b52, #8e8e97 45%, #45454b); }
-.ls-rod, .ls-head, .ls-weight { display: block; }
+/* the arm itself, drawn (index.html): counterweight with its ridges, the gimbal over the pivot, a polished tube,
+   the headshell set at an angle with its finger lift, cartridge and stylus. Units: a thousandth of the record */
+.ls-arm-art { position: absolute; left: calc(var(--rec) * -.11); top: calc(var(--rec) * -.23); width: calc(var(--rec) * .22); height: calc(var(--rec) * 1.2); overflow: visible;
+  filter: drop-shadow(calc(var(--rec) * .006) calc(var(--rec) * .012) calc(var(--rec) * .01) rgba(0, 0, 0, .5)); }
+.ls-arm:focus-visible .ls-arm-art { outline: 2px solid #fff; outline-offset: 2px; border-radius: 8px; }
+.ls-shell-hi { opacity: 0; transition: opacity .2s ease; }
+.ls-arm:hover .ls-shell-hi { opacity: .3; }
+.ls-cart-mark { fill: rgb(var(--tint-rgb)); }
+/* the base the arm turns on: brushed metal rings around the bearing */
+.ls-pivot { background: radial-gradient(circle, #34343b 0 31%, #16161a 32% 36%, transparent 37%), radial-gradient(circle, transparent 0 62%, rgba(0, 0, 0, .35) 63% 65%, transparent 66%),
+    conic-gradient(from 10deg, #d6d6dc, #7c7c85 13%, #eeeef2 26%, #8b8b94 40%, #dcdce1 55%, #77777f 70%, #e4e4e9 85%, #d6d6dc);
+  box-shadow: inset 0 0 0 calc(var(--rec) * .004) rgba(255, 255, 255, .35), 0 6px 14px rgba(0, 0, 0, .45); }
+/* the arm rest: a post with a cradle the tube lies in when the arm is off the record (at 4deg, .62 of the way down) */
+.ls-rest { position: absolute; z-index: 1; left: calc(var(--rec) * (1.16 + var(--pad) - .0432)); top: calc(var(--rec) * (.14 + .6185)); width: calc(var(--rec) * .052); height: calc(var(--rec) * .052);
+  transform: translate(-50%, -50%); border-radius: 50%; background: radial-gradient(circle at 40% 35%, #5c5c64, #26262b 70%); box-shadow: 0 3px 8px rgba(0, 0, 0, .5), inset 0 0 0 1px rgba(255, 255, 255, .12); }
+.ls-rest::after { content: ""; position: absolute; left: 50%; top: 50%; width: 140%; height: 34%; transform: translate(-50%, -50%) rotate(4deg); border-radius: 3px;
+  background: linear-gradient(180deg, #4a4a52, #1d1d22); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18); }
 
 /* under the record: a little green dot-matrix display, like an old car stereo's, with the artist and
    the song going by. Unlit dots show faintly behind the lit ones; the text moves in small jumps */
@@ -1117,7 +1137,7 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 @media (max-width: 640px) {
   .listen { --rec: min(72vw, 60vh); --pad: 0; }
   .ls-lcd { top: calc(100% + 16px); width: calc(var(--rec) * .86); }   /* under the turntable's glass base */
-  .ls-sleeve, .ls-mv { display: none; }
+  .ls-sleeve, .ls-mv, .ls-cover { display: none; }
   .ls-main { display: flex; flex-direction: column; align-items: center; gap: 20px; }
   .ls-stage { width: auto; height: auto; }
   .ls-stage .ls-deck { position: relative; left: auto;   /* no cover here: the turntable stands on its own glass plinth */
@@ -1128,7 +1148,7 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 @media (max-height: 480px) and (min-width: 641px) {
   .listen { --rec: min(60vh, 36vw); --pad: 0; }
   .ls-lcd { top: calc(100% + 12px); }
-  .ls-sleeve, .ls-mv { display: none; }
+  .ls-sleeve, .ls-mv, .ls-cover { display: none; }
   .ls-stage { width: auto; height: auto; }
   .ls-stage .ls-deck { position: relative; left: auto;   /* no cover here: the turntable stands on its own glass plinth */
     background: linear-gradient(180deg, var(--fill-3), var(--fill)); -webkit-backdrop-filter: blur(30px) saturate(180%); backdrop-filter: blur(30px) saturate(180%);
@@ -1141,6 +1161,7 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
   .ls-lcd-run span { overflow: hidden; text-overflow: ellipsis; max-width: 100%; padding-right: 0; }
   .ls-lcd-run span + span { display: none; }
   .listen, .listen .ls-platter, .ls-arm { transition: none; }
+  .ls-sleeve, .listen.mv .ls-sleeve { transform: rotate(-6deg); filter: none; transition: opacity .3s ease; }   /* the cover fades instead of opening */
 }
 
 /* ================================================================ song select

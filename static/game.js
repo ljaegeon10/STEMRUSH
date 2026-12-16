@@ -75,7 +75,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '' };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the music video behind the notes now comes from the server as a plain file (no YouTube player, which
@@ -5677,6 +5677,9 @@ const Listen = {
     this.show(0, 0);
     el.classList.remove('hidden', 'playing', 'in', 'mv');
     el.classList.add('loading');
+    const t0 = performance.now();
+    this.mvWait = true;
+    const mvP = this.mvLoad(song);   // the video comes alongside the sound
     $('.ls-play', el).disabled = true;
     $('.ls-now', el).textContent = '받는 중';
     this.lcd('LOADING...');
@@ -5697,34 +5700,58 @@ const Listen = {
     $('.ls-play', el).disabled = false;
     this.lcd([songArtist(song), songTitle(song)].filter(Boolean).join(' - '));
     this.mediaInfo(song);
+    // with a video: the cover is seen a moment, opens on the video, and then the song starts. One not
+    // here within a few seconds opens the cover later, wherever the song is by then
+    const hasMv = await withTimeout(mvP, 5000, '').catch(() => false);
+    if (this.song !== song || el.classList.contains('hidden')) return;
+    this.mvWait = false;
+    if (hasMv && S.lpmv) {
+      const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      await new Promise((r) => setTimeout(r, Math.max(0, 900 - (performance.now() - t0))));   // the cover first
+      if (this.song !== song || el.classList.contains('hidden')) return;
+      this.mvSync(true);   // opens
+      await new Promise((r) => setTimeout(r, still ? 300 : 950));
+      if (this.song !== song || el.classList.contains('hidden')) return;
+    }
     this.play();
-    this.mvLoad(song);
   },
   /* The song's music video on the sleeve, when it has one (the light 360p copy, the one the game takes too):
      cut square by the sleeve, under an old-TV look (style.css). Muted; the sound is the clock and the video
      follows it. Not where the sleeve isn't shown (phones), nor with videos off in the settings. */
   mv: null,   // {v: the <video>, t: last scrub}
+  mvWait: false,   // while open() holds the song for the cover to open
+  // true once the video can show its first frame
   async mvLoad(song) {
-    if (!S.mv || !ytIdOf(song) || getComputedStyle($('.ls-sleeve', this.el)).display === 'none') return;
+    if (!S.mv || !ytIdOf(song) || getComputedStyle($('.ls-sleeve', this.el)).display === 'none') return false;
     const got = await api.get(`${API}/api/songs/${song.id}/mv`, 8000).catch(() => null);
-    if (got?.state !== 'video' || this.song !== song) return;
+    if (got?.state !== 'video' || this.song !== song) return false;
     const src = withAuth(`${API}/api/songs/${song.id}/mv.mp4?q=low${got.v ? `&v=${got.v}` : ''}`);
     const url = await MvFile.fetchWhole(src).catch(() => null);   // whole, as in the game (never streamed through the tunnel)
-    if (!url || this.song !== song || this.mv) return;
+    if (!url || this.song !== song || this.mv) return false;
     const v = MvFile.make(src, url);
-    v.addEventListener('loadeddata', () => this.mvSync(true), { once: true });
     v.addEventListener('ended', () => this.mvSync());
     $('.ls-mv', this.el).appendChild(v);
     this.mv = { v, t: 0 };
+    const ok = await new Promise((res) => {
+      if (v.readyState >= 2) { res(true); return; }
+      v.addEventListener('loadeddata', () => res(true), { once: true });
+      v.addEventListener('error', () => res(false), { once: true });
+    });
+    if (!ok || this.mv?.v !== v) return false;
+    this.mvSync(true);   // (nothing while open() holds the song: it opens the cover itself)
+    return true;
   },
   // same place as the sound, playing when it plays; set again only when it drifts off. Past the video's
   // end (a song longer than its video) the cover shows again
   mvSync(force) {
     const m = this.mv, a = this.audio;
-    if (!m || !a) return;
-    const v = m.v, t = a.currentTime, dur = v.duration || 0, inside = dur > 0 && t < dur - 0.05;
-    this.el.classList.toggle('mv', inside && v.readyState >= 2);
-    if (!inside) { if (!v.paused) v.pause(); return; }
+    if (!m || !a || this.mvWait) return;
+    const v = m.v, t = a.currentTime, dur = v.duration || 0, inside = dur > 0 && t < dur - 0.05, ready = v.readyState >= 2;
+    this.el.classList.toggle('mv', inside && ready && !!S.lpmv);
+    const btn = $('.ls-cover', this.el);
+    btn.hidden = !(inside && ready);
+    btn.setAttribute('aria-pressed', S.lpmv ? 'true' : 'false');
+    if (!inside || !S.lpmv) { if (!v.paused) v.pause(); return; }   // shut: nothing to play under it
     if (force || Math.abs(v.currentTime - t) > 0.3) v.currentTime = t;
     if (a.paused) { if (!v.paused) v.pause(); } else if (v.paused) v.play().catch(() => null);
   },
@@ -5737,10 +5764,17 @@ const Listen = {
     if (!v.paused) v.pause();
     if (v.duration && t < v.duration) { if (v.fastSeek) v.fastSeek(t); else v.currentTime = t; }
   },
+  // the cover tapped: shut over the video, or opened on it again (kept for the next songs too)
+  mvToggle() {
+    S.lpmv = S.lpmv ? 0 : 1;
+    saveSettings();
+    this.mvSync(true);
+  },
   mvDrop() {
     const m = this.mv;
     this.mv = null;
     this.el.classList.remove('mv');
+    $('.ls-cover', this.el).hidden = true;
     if (m) { m.v.pause(); m.v.removeAttribute('src'); m.v.load(); m.v.remove(); }   // the file stays with MvFile (one is kept)
   },
   makeAudio() {
@@ -5812,6 +5846,7 @@ const Listen = {
     const a = this.audio;
     if (a) { a.pause(); a.removeAttribute('src'); a.load(); }
     this.mvDrop();
+    this.mvWait = false;
     if (this.url) { URL.revokeObjectURL(this.url); this.url = ''; }
     if ('mediaSession' in navigator) { try { navigator.mediaSession.metadata = null; } catch (_) { /* empty */ } }
     el.classList.remove('in', 'playing');
@@ -5823,6 +5858,7 @@ const Listen = {
 (() => {
   const el = Listen.el, seek = $('.ls-seek', el);
   $('.ls-close', el).addEventListener('click', () => Listen.close());
+  $('.ls-cover', el).addEventListener('click', () => Listen.mvToggle());
   $('.ls-play', el).addEventListener('click', () => Listen.toggle());
   seek.addEventListener('input', () => {
     const a = Listen.audio;
@@ -5888,7 +5924,7 @@ const Listen = {
   platter.addEventListener('pointerup', letGo);
   platter.addEventListener('pointercancel', letGo);
   el.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('.ls-arm, .ls-platter')) return;
+    if (e.target.closest('.ls-arm, .ls-platter, .ls-cover')) return;
     if (e.target.closest('.ls-bar, .ls-close')) { Listen.showUi(); return; }
     if (el.classList.contains('ui')) Listen.hideUi(); else Listen.showUi();
   });
