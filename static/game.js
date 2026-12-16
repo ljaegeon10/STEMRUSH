@@ -5680,8 +5680,8 @@ const Listen = {
     const t0 = performance.now();
     this.mvWait = true;
     const mvP = this.mvLoad(song);   // the video comes alongside the sound
-    $('.ls-play', el).disabled = true;
-    $('.ls-now', el).textContent = '받는 중';
+    $('.ls-now', el).textContent = '-:--';
+    this.bar(0);
     this.lcd('LOADING...');
     requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add('in')));
     $('.ls-arm', el).focus({ preventScroll: true });   // Space plays and pauses from the start (not the hidden close button)
@@ -5689,7 +5689,7 @@ const Listen = {
     a.volume = S.music > 0 ? Math.min(1, S.music) : 0.8;
     let ab;
     try { ab = await AudioSys.fetchRaw(song.id); } catch (_) {
-      if (this.song === song) { $('.ls-now', el).textContent = '실패'; this.lcd('NO SIGNAL'); toast('음원을 받지 못했어요. 잠시 후 다시 해 보세요.'); el.classList.remove('loading'); this.showUi(8000); }
+      if (this.song === song) { $('.ls-now', el).textContent = '-:--'; this.lcd('NO SIGNAL'); toast('음원을 받지 못했어요. 잠시 후 다시 해 보세요.'); el.classList.remove('loading'); this.showUi(8000); }
       return;
     }
     if (this.song !== song || el.classList.contains('hidden')) return;
@@ -5697,8 +5697,8 @@ const Listen = {
     this.url = URL.createObjectURL(new Blob([ab], type ? { type } : {}));
     a.src = this.url;
     el.classList.remove('loading');
-    $('.ls-play', el).disabled = false;
-    this.lcd([songArtist(song), songTitle(song)].filter(Boolean).join(' - '));
+    this.lcdText = [songArtist(song), songTitle(song)].filter(Boolean).join(' - ');
+    this.lcd(this.lcdText);
     this.mediaInfo(song);
     // with a video: the cover is seen a moment, opens on the video, and then the song starts. One not
     // here within a few seconds opens the cover later, wherever the song is by then
@@ -5799,7 +5799,11 @@ const Listen = {
     run.style.setProperty('--lcd-steps', Math.max(1, Math.round(w / 3)));
     run.style.animation = 'none'; void run.offsetWidth; run.style.animation = '';   // from the start
   },
-  play() { this.audio?.play().catch(() => { this.state(false); this.showUi(6000); }); },   // a phone may want one more tap: the button comes up
+  // a phone may want one more tap: the display says where (there is no play button: the arm is it)
+  lcdText: '', asked: false,
+  play() { this.audio?.play().catch(() => { this.state(false); this.asked = true; this.lcd('톤암을 눌러 재생'); }); },
+  // the segment bar on the display: its value and how much of it is lit
+  bar(v) { const s = $('.ls-seek', this.el); s.value = v; s.style.setProperty('--p', (v / 10).toFixed(1) + '%'); },
   // the play bar and the close button: up on a tap, down again after a few quiet seconds
   uiT: 0,
   showUi(ms = 3000) {
@@ -5811,7 +5815,7 @@ const Listen = {
   toggle() { const a = this.audio; if (!a || !a.src) return; if (a.paused) this.play(); else a.pause(); },
   state(on) {
     this.el.classList.toggle('playing', on);
-    $('.ls-play', this.el).setAttribute('aria-label', on ? '일시정지' : '재생');
+    if (on && this.asked) { this.asked = false; this.lcd(this.lcdText); }
     const a = this.audio;
     if (this.el.classList.contains('drag')) { /* the hand has the arm */ }
     else if (on) this.setArm(25 + 25 * (a.duration ? a.currentTime / a.duration : 0), false);
@@ -5827,7 +5831,7 @@ const Listen = {
     const el = this.el;
     $('.ls-now', el).textContent = fmtTime(t || 0);
     $('.ls-len', el).textContent = d ? fmtTime(d) : '0:00';
-    if (!this.dragging) $('.ls-seek', el).value = d ? Math.round((t / d) * 1000) : 0;
+    if (!this.dragging) this.bar(d ? Math.round((t / d) * 1000) : 0);
     if (el.classList.contains('playing') && d) this.setArm(25 + 25 * (t / d), true);
   },
   mediaInfo(song) {
@@ -5859,10 +5863,10 @@ const Listen = {
   const el = Listen.el, seek = $('.ls-seek', el);
   $('.ls-close', el).addEventListener('click', () => Listen.close());
   $('.ls-cover', el).addEventListener('click', () => Listen.mvToggle());
-  $('.ls-play', el).addEventListener('click', () => Listen.toggle());
   seek.addEventListener('input', () => {
     const a = Listen.audio;
     Listen.dragging = true;
+    Listen.bar(+seek.value);
     if (a && a.duration) $('.ls-now', el).textContent = fmtTime((seek.value / 1000) * a.duration);
   });
   seek.addEventListener('change', () => {
@@ -5906,7 +5910,7 @@ const Listen = {
     turnEl.style.setProperty('--turn', turned.toFixed(1) + 'deg');
     spin.t = clamp(spin.t + (d / 360) * SEC_PER_TURN, 0, a.duration - 0.05);
     $('.ls-now', el).textContent = fmtTime(spin.t);
-    $('.ls-seek', el).value = Math.round((spin.t / a.duration) * 1000);
+    Listen.bar(Math.round((spin.t / a.duration) * 1000));
     Listen.setArm(25 + 25 * (spin.t / a.duration), false);
     Listen.mvScrub(spin.t);
   });
@@ -5925,7 +5929,7 @@ const Listen = {
   platter.addEventListener('pointercancel', letGo);
   el.addEventListener('pointerdown', (e) => {
     if (e.target.closest('.ls-arm, .ls-platter, .ls-cover')) return;
-    if (e.target.closest('.ls-bar, .ls-close')) { Listen.showUi(); return; }
+    if (e.target.closest('.ls-lcd-bar, .ls-close')) { Listen.showUi(); return; }
     if (el.classList.contains('ui')) Listen.hideUi(); else Listen.showUi();
   });
   // the tonearm: a tap plays or pauses; dragged onto the record it plays from that groove, off it, it stops
@@ -5968,7 +5972,7 @@ const Listen = {
   arm.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); Listen.toggle(); } });
   el.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); Listen.close(); return; }
-    Listen.showUi(5000);   // moving around with the keyboard: the bar has to be there
+    Listen.showUi(5000);   // moving around with the keyboard: the close button has to be there
     if (e.key === ' ' && e.target !== seek && e.target.tagName !== 'BUTTON') { e.preventDefault(); Listen.toggle(); }   // the arm too
   });
   // three taps on the wordmark, each within half a second of the last

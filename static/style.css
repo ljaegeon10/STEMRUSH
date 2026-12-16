@@ -993,26 +993,24 @@ html.solid .game-pause { background: #2a2b33; }
 
 /* ---------------- listening mode (three taps on the wordmark): the picked song on a turntable */
 .wordmark { -webkit-user-select: none; user-select: none; }
-.listen { --rec: min(79vh, 50vw); --pad: 0; position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
+.listen { --rec: min(74vh, 50vw); --pad: 0; position: fixed; inset: 0; z-index: 24; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: clamp(20px, 4vh, 40px);
   padding: calc(24px + env(safe-area-inset-top)) 24px calc(24px + env(safe-area-inset-bottom));
   background: radial-gradient(70% 60% at 50% 40%, rgba(var(--tint-rgb), .2), rgba(8, 8, 11, .6) 75%), rgba(10, 10, 13, .72);
   -webkit-backdrop-filter: blur(28px) saturate(150%); backdrop-filter: blur(28px) saturate(150%);
   opacity: 0; transition: opacity .35s ease; }
 html.solid .listen { -webkit-backdrop-filter: none; backdrop-filter: none; background: radial-gradient(70% 60% at 50% 40%, rgba(var(--tint-rgb), .22), #0b0b0e 75%); }
 .listen.in { opacity: 1; }
-.ls-close { position: absolute; top: calc(16px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer;
+.ls-close { position: absolute; top: calc(16px + env(safe-area-inset-top)); left: calc(16px + env(safe-area-inset-left)); width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; color: #fff; cursor: pointer;
   background: var(--fill-2); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .25); }
 .ls-close:hover { background: var(--fill-3); }
-/* the play bar (floating at the bottom) and the close button come up only on a tap and go away by themselves */
-.ls-bar, .ls-close { opacity: 0; pointer-events: none; transition: opacity .25s ease, transform .25s ease; }
-.ls-bar { position: absolute; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translate(-50%, 12px); }
-.listen.ui .ls-bar, .listen.ui .ls-close { opacity: 1; pointer-events: auto; }
-.listen.ui .ls-bar { transform: translate(-50%, 0); }
+/* the close button (top left) comes up only on a tap and goes away by itself; where the song is shows on the display */
+.ls-close { opacity: 0; pointer-events: none; transition: opacity .25s ease; }
+.listen.ui .ls-close { opacity: 1; pointer-events: auto; }
 /* a large cover, tilted a little, with the record lying over its right quarter and the arm beside it;
    no plinth on these screens. Sizes in --rec (the record's width): cover .85, turntable 1.3 x 1.12,
    the turntable's platter starting 75% across the cover; the whole stage fills the screen */
 .ls-main { position: relative; }
-.ls-stage { position: relative; width: calc(var(--rec) * 1.88); height: calc(var(--rec) * 1.12); }
+.ls-stage { position: relative; width: calc(var(--rec) * 1.88); height: calc(var(--rec) * 1.12); margin-bottom: calc(var(--rec) * .02 + 34px); }   /* room for the display's second line */
 .ls-sleeve { position: absolute; left: 0; top: calc(var(--rec) * .135); z-index: 0; width: calc(var(--rec) * .85); aspect-ratio: 1; object-fit: cover; border-radius: 4px; display: block;
   transform: rotate(-6deg) translateX(-50%) perspective(calc(var(--rec) * 2.2)) rotateY(0deg) translateX(50%); box-shadow: 0 24px 50px rgba(0, 0, 0, .45), 0 0 0 1px var(--stroke);
   transition: transform .7s cubic-bezier(.4, 0, .2, 1), opacity .2s ease, filter .7s ease; }
@@ -1097,12 +1095,13 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 
 /* under the record: a little green dot-matrix display, like an old car stereo's, with the artist and
    the song going by. Unlit dots show faintly behind the lit ones; the text moves in small jumps */
-.ls-lcd { position: absolute; left: calc(var(--rec) * (.56 + var(--pad))); top: calc(var(--rec) * 1.085); width: calc(var(--rec) * .7); height: max(24px, calc(var(--rec) * .052));
+.ls-lcd { --lh: max(24px, calc(var(--rec) * .052)); position: absolute; left: calc(var(--rec) * (.56 + var(--pad))); top: calc(var(--rec) * 1.085); width: calc(var(--rec) * .7);
+  display: grid; grid-template-rows: var(--lh) auto; padding-bottom: 4px;
   transform: translateX(-50%); pointer-events: none; border-radius: 5px;
   background: radial-gradient(rgba(120, 255, 150, .07) 38%, transparent 42%) 0 0 / 3px 3px, linear-gradient(180deg, #0c2414, #071a0d 60%, #06150b);
   box-shadow: inset 0 0 0 1px rgba(130, 255, 160, .1), inset 0 2px 8px rgba(0, 0, 0, .85), 0 0 0 3px #0e0f11, 0 0 0 4px rgba(255, 255, 255, .07), 0 8px 20px rgba(0, 0, 0, .45);
   transition: opacity .5s ease; }
-.ls-lcd-win { position: absolute; inset: 0 6px; display: flex; align-items: center; overflow: hidden;
+.ls-lcd-win { position: relative; margin: 0 6px; display: flex; align-items: center; overflow: hidden;
   -webkit-mask: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); mask: linear-gradient(90deg, transparent, #000 6%, #000 94%, transparent); }
 /* the dots: a fine grid laid over the letters, and a little glass on top */
 .ls-lcd::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
@@ -1111,23 +1110,28 @@ html.solid .ls-deck { -webkit-backdrop-filter: none; backdrop-filter: none; back
 .ls-lcd-run span { padding-right: 4em; font: 400 max(11px, calc(var(--rec) * .028))/1 Galmuri11, GalmuriMono11, "DotGothic16", ui-monospace, monospace; letter-spacing: .08em; -webkit-font-smoothing: none;
   color: #9dffa8; text-shadow: 0 0 3px rgba(110, 255, 140, .9), 0 0 10px rgba(70, 255, 120, .45); }
 @keyframes ls-lcd { to { transform: translateX(-50%); } }
+/* second line of the display: time, a bar of lit segments (tap or drag it to move through the song), length */
+.ls-lcd-bar { position: relative; display: flex; align-items: center; gap: 8px; padding: 0 9px; pointer-events: auto;
+  font: 400 max(10px, calc(var(--rec) * .022))/1 Galmuri11, GalmuriMono11, "DotGothic16", ui-monospace, monospace; -webkit-font-smoothing: none; color: #9dffa8; text-shadow: 0 0 3px rgba(110, 255, 140, .8); }
+.ls-now, .ls-len { flex: none; min-width: 4.4ch; font-variant-numeric: tabular-nums; }
+.ls-len { text-align: right; opacity: .7; }
+.ls-seek { --p: 0%; -webkit-appearance: none; appearance: none; flex: 1; min-width: 0; height: max(22px, calc(var(--lh) * .8)); margin: 0; padding: 0; background: none; cursor: pointer; touch-action: none;
+  filter: drop-shadow(0 0 2px rgba(110, 255, 140, .75)); }
+.ls-seek::-webkit-slider-runnable-track { height: 8px; border: 0; background: linear-gradient(90deg, #9dffa8 0 var(--p), rgba(110, 255, 140, .16) var(--p));
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); }
+.ls-seek::-moz-range-track { height: 8px; border: 0; background: linear-gradient(90deg, #9dffa8 0 var(--p), rgba(110, 255, 140, .16) var(--p));
+  mask: repeating-linear-gradient(90deg, #000 0 4px, transparent 4px 6px); }
+.ls-seek::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 4px; height: 8px; border: 0; background: transparent; }
+.ls-seek::-moz-range-thumb { width: 4px; height: 8px; border: 0; border-radius: 0; background: transparent; }
+.listen:not(.playing) .ls-lcd-bar { color: #6fd77c; text-shadow: 0 0 3px rgba(110, 255, 140, .5); }
 .listen:not(.playing) .ls-lcd-run { animation-play-state: paused; }
 .listen:not(.playing) .ls-lcd-run span { color: #6fd77c; text-shadow: 0 0 3px rgba(110, 255, 140, .5); }
 .listen.loading .ls-lcd-run span { animation: ls-wait .8s steps(2) infinite; }
 .listen:not(.in) .ls-lcd { opacity: 0; }
 
-.ls-bar { display: flex; align-items: center; gap: 14px; width: min(560px, calc(100% - 48px)); padding: 10px 18px 10px 10px; border-radius: var(--r-pill); }
-.ls-play { width: 48px; height: 48px; flex: none; padding: 0; border: 0; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; color: var(--on-tint); background: rgb(var(--tint-rgb)); box-shadow: 0 6px 18px rgba(var(--tint-rgb), .35); }
-.ls-play .ic { width: 22px; height: 22px; }
-.ls-play .ls-i-play { fill: currentColor; stroke: none; }
-.ls-play .ls-i-pause, .listen.playing .ls-play .ls-i-play { display: none; }
-.listen.playing .ls-play .ls-i-pause { display: block; }
-.ls-play:disabled { opacity: .5; cursor: default; }
-.ls-now, .ls-len { font-size: var(--fs-sm); color: var(--label-2); min-width: 4.2ch; text-align: center; }
-.ls-seek { flex: 1; min-width: 0; }
 .listen.loading .ls-label { animation: ls-wait 1.2s ease-in-out infinite alternate; }
 @keyframes ls-wait { from { opacity: 1; } to { opacity: .45; } }
-.ls-close:focus-visible, .ls-play:focus-visible, .ls-seek:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.ls-close:focus-visible, .ls-seek:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 
 /* the record slides out of its sleeve when the mode opens */
 .listen .ls-platter { transition: transform .7s cubic-bezier(.2, .8, .2, 1), opacity .5s ease; }
