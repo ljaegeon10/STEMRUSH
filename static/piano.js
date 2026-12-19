@@ -387,6 +387,7 @@
     async open(song) {
       this.song = song;
       this.open_ = true;
+      if (typeof Preview !== 'undefined') Preview.stop(0.2);   // the list's highlight loop: not under the keys
       root.classList.add('on');
       // the song list goes away; the site's blurred album-cover wallpaper stays behind the keys
       this.hid = [...document.querySelectorAll('.screen.active')];

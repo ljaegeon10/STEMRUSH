@@ -75,7 +75,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1 };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the music video behind the notes now comes from the server as a plain file (no YouTube player, which
@@ -934,7 +934,7 @@ const Preview = {
   want: '', cur: null, cache: new Map(),
   // inside the tap: Safari opens the sound only there
   pick(id) {
-    if (!(S.music > 0)) return;
+    if (!(S.music > 0) || !S.preview) return;
     AudioSys.unlock();
     this.play(id);
   },
@@ -956,7 +956,8 @@ const Preview = {
       this.cache.set(id, buf);
       while (this.cache.size > 6) this.cache.delete(this.cache.keys().next().value);
     }
-    if (this.want !== id || !$('#home').classList.contains('active') || document.hidden) return;
+    if (this.want !== id || !S.preview || !$('#home').classList.contains('active') || document.hidden
+      || (window.PianoMode && PianoMode.open_)) return;
     this.stop(0.25);
     this.want = id;
     const ctx = AudioSys.ctx, now = ctx.currentTime;
@@ -1633,6 +1634,8 @@ bindSeg('#set-shake', 'shake');
 bindSeg('#set-auto', 'auto');
 bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-mv', 'mv');
+bindSeg('#set-preview', 'preview');
+$$('#set-preview button').forEach((b) => b.addEventListener('click', () => { if (!S.preview) Preview.stop(0.2); }));
 bindSeg('#set-full', 'full');
 bindSeg('#set-persp', 'persp');
 bindSeg('#set-glass', 'glass');
