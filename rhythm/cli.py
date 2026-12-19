@@ -299,7 +299,6 @@ def cmd_search(a, data: Path):
 def download_mv(d: Path, sid: str, progress) -> Path:
     """the music video without sound, small enough to decode smoothly behind the notes"""
     from rhythm import fetch
-    from yt_dlp import YoutubeDL
 
     for old in d.glob("mv.*"):
         old.unlink(missing_ok=True)
@@ -315,8 +314,7 @@ def download_mv(d: Path, sid: str, progress) -> Path:
         "outtmpl": str(d / "mv.%(ext)s"), "progress_hooks": [hook], "overwrites": True,
     })
     try:
-        with YoutubeDL(opts) as ydl:
-            ydl.extract_info(f"https://www.youtube.com/watch?v={sid}", download=True)
+        fetch.extract(opts, f"https://www.youtube.com/watch?v={sid}")
     except Exception as e:  # noqa: BLE001
         raise Fail(f"뮤직비디오를 받지 못했어요: {str(e)[:200]}") from e
     files = [p for p in d.glob("mv.*") if p.suffix not in (".part", ".ytdl")]

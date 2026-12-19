@@ -5,6 +5,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 from pathlib import Path
 
@@ -22,6 +23,21 @@ for _scripts in (os.path.dirname(sys.executable), os.path.join(os.path.dirname(s
 
 class FetchError(RuntimeError):
     pass
+
+
+def extract(opts: dict, url: str, tries: int = 4) -> dict:
+    """Download with yt-dlp. YouTube sometimes answers a stream link with 403 partway
+    through; a fresh extraction gets a new link, which usually goes through."""
+    from yt_dlp import YoutubeDL
+
+    for i in range(tries):
+        try:
+            with YoutubeDL(opts) as ydl:
+                return ydl.extract_info(url, download=True)
+        except Exception as e:  # noqa: BLE001
+            if i == tries - 1 or "403" not in str(e):
+                raise
+            time.sleep(1.5 * (i + 1))
 
 
 def _ydl_opts(extra: dict | None = None) -> dict:
@@ -105,7 +121,6 @@ def safe_id(s: str) -> str:
 
 def download(url: str, out_dir: Path, progress=None) -> Path:
     """Download best audio stream into out_dir/source.*; returns the file path."""
-    from yt_dlp import YoutubeDL
 
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -122,8 +137,7 @@ def download(url: str, out_dir: Path, progress=None) -> Path:
         "overwrites": True,
     })
     try:
-        with YoutubeDL(opts) as ydl:
-            ydl.extract_info(url, download=True)
+        extract(opts, url)
     except Exception as e:  # noqa: BLE001
         raise FetchError(f"다운로드 실패: {e}") from e
     files = [p for p in out_dir.glob("source.*") if p.suffix not in (".part", ".ytdl")]
