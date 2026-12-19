@@ -565,6 +565,36 @@ async function net(url, opts = {}, again = true) {
     }
   }
 }
+// A whole file (sound, video), as a Blob. The tunnel also drops a connection halfway through a download
+// (Firefox then says "Content-Length header of network response exceeds response Body"): the rest is
+// asked for from where it broke off (Range), the waits growing like net's
+async function netWhole(url, opts = {}, fail = '') {
+  const parts = [], waits = [800, 1600, 3200, 6000];
+  let got = 0, total = 0, type = '';
+  for (let i = 0; ; i++) {
+    const headers = new Headers(opts.headers || {});
+    if (got) headers.set('Range', `bytes=${got}-`);
+    const r = ON_SERVER ? await net(url, { ...opts, headers }) : await fetch(url, { ...opts, headers });
+    if (got && r.status !== 206) { parts.length = 0; got = 0; total = 0; }   // the range was not kept: from the start
+    if (!r.ok) throw new Error(fail || `HTTP ${r.status}`);
+    if (!got) { total = +r.headers.get('Content-Length') || 0; type = r.headers.get('Content-Type') || ''; }
+    try {
+      if (!r.body || !r.body.getReader) { parts.push(await r.blob()); break; }
+      const rd = r.body.getReader();
+      for (;;) {
+        const { done, value } = await rd.read();
+        if (done) break;
+        parts.push(value); got += value.length;
+      }
+      if (!total || got >= total) break;   // ended early without saying so: ask for the rest too
+    } catch (e) {
+      if (e.name === 'AbortError' || e.name === 'TimeoutError') throw e;
+    }
+    if (i >= waits.length) throw netError();
+    await new Promise((res) => setTimeout(res, waits[i]));
+  }
+  return new Blob(parts, { type: type.split(';')[0] });
+}
 function netError() {
   return new Error(ON_SERVER
     ? '서버 컴퓨터 연결 끊김. 서버의 STEMRUSH가 켜져 있는지 확인하세요'
@@ -1973,10 +2003,8 @@ const AudioSys = {
   fetchRaw(id) {
     if (!this.raw.has(id)) {
       const p = (async () => {
-        const r = ON_SERVER ? await net(`${API}/api/songs/${id}/audio?fmt=${AUDIO_FMT}`, { headers: Auth.headers() })
-          : await fetch(`${API}/api/songs/${id}/audio`);
-        if (!r.ok) throw new Error('음원 다운로드 실패');
-        return r.arrayBuffer();
+        const url = ON_SERVER ? `${API}/api/songs/${id}/audio?fmt=${AUDIO_FMT}` : `${API}/api/songs/${id}/audio`;
+        return (await netWhole(url, ON_SERVER ? { headers: Auth.headers() } : {}, '음원 다운로드 실패')).arrayBuffer();
       })();
       this.raw.set(id, p);
       p.catch(() => { if (this.raw.get(id) === p) this.raw.delete(id); });
@@ -2168,9 +2196,7 @@ const MvFile = {
     const p = (async () => {
       let b = await MvKeep.get(src);
       if (!b) {
-        const r = ON_SERVER ? await net(src, { headers: Auth.headers() }) : await fetch(src);
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        b = await r.blob();
+        b = await netWhole(src, ON_SERVER ? { headers: Auth.headers() } : {});
         if (!b.type) b = new Blob([b], { type: 'video/mp4' });
         MvKeep.put(src, b);
       }
