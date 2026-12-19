@@ -278,12 +278,13 @@
   const isBlack = (p) => [1, 3, 6, 8, 10].includes(((p % 12) + 12) % 12);
   const DIFF_LABEL = { easy: '쉬움', normal: '보통', hard: '전부' };
 
-  const P = Object.assign({ diff: 'easy', src: 'game', hands: 'two', range: 49, wait: 0, speed: 1, tone: 0.55, stems: {} },
+  const P = Object.assign({ diff: 'easy', src: 'game', hands: 'two', easy: 1, range: 49, wait: 0, speed: 1, tone: 0.55, stems: {} },
     JSON.parse(localStorage.getItem('stemrush.piano2') || '{}'));
   if (!DIFF_LABEL[P.diff]) P.diff = 'easy';
   if (!LAYOUTS[P.hands]) P.hands = 'solfa';
   if (!P.v) { P.v = 2; if (P.hands === 'two') P.hands = 'solfa'; }   // the note-name keys are the default now
   if (!RANGES[P.range]) P.range = 49;
+  if (!P.easyV) { P.easy = 1; P.easyV = 1; }   // every song starts in the easy key (once; the switch still works)
   const saveP = () => localStorage.setItem('stemrush.piano2', JSON.stringify(P));
   const BESTP = PIANO_BEST;   // game.js keeps it: in the account's records file when signed in
   const FONT = typeof FF !== 'undefined' ? FF : 'sans-serif';
@@ -327,6 +328,7 @@
     <span class="t" id="pn-title"></span>
     <span class="seg" id="pn-stem" title="어느 소리의 멜로디를 칠지"></span>
     <span class="seg" id="pn-src" title="노래 음을 딴 방법"></span>
+    <span class="seg" id="pn-easy" title="치는 건반만 다장조(단조 곡은 가단조) 자리로 옮겨요. 노래와 소리는 원래 그대로: 반음(#)이 거의 없어져요"><button data-v="0">원래 조</button><button data-v="1">쉬운 조</button></span>
     <span class="seg" id="pn-hands">${Object.entries(LAYOUTS).map(([k, v]) => `<button data-v="${k}">${v.label}</button>`).join('')}</span>
     <span class="seg" id="pn-range" title="디지털 피아노의 건반 수">${Object.keys(RANGES).map((k) => `<button data-v="${k}">${k}건반</button>`).join('')}</span>
     <span class="seg" id="pn-diff">${Object.entries(DIFF_LABEL).map(([k, v]) => `<button data-v="${k}">${v}</button>`).join('')}</span>
@@ -379,7 +381,7 @@
   const Pn = {
     song: null, an: null, buf: null, corr: null, stem: null, notes: [], open_: false,
     src: null, t0: 0, playing: false, pausedAt: 0, ended: false, waitingFor: null, paused: false,
-    held: new Set(), sounding: new Map(), flash: new Map(), fx: [], judge: null,
+    held: new Set(), T: 0, sounding: new Map(), flash: new Map(), fx: [], judge: null,
     codes: ROWS.a, pitches: [], shifts: [], start0: 0, stat: null, raf: 0, midi: null,
 
     async open(song) {
@@ -390,7 +392,7 @@
       this.hid = [...document.querySelectorAll('.screen.active')];
       this.hid.forEach((el) => { el.style.visibility = 'hidden'; });
       $p('#pn-title').textContent = song.title || song.id;
-      this.stem = null; this.corr = null;
+      this.stem = null; this.corr = null; this.T = 0;
       this.card('<h2>멜로디 불러오는 중</h2><p>처음 여는 곡은 보컬 음 추출에 몇 초 더 걸립니다.</p>');
       this.syncBar();
       this.connectMidi();
@@ -438,6 +440,15 @@
       this.stem = stem; this.tracked = tracked;
       const notes = C.buildMelody(an, stem, P.diff);
       if (!tracked && this.corr) for (const n of notes) if (this.corr.has(n.t)) n.p = this.corr.get(n.t);
+      /* 쉬운 조: the song's key from its whole melody; only what is played moves to C major (A minor for a
+         minor key), the key with no sharps or flats. The song is left as it is and every key sounds its
+         original pitch (key - T), like a transposing instrument, so nothing heard clashes with the song */
+      const keySrc = C.buildMelody(an, stem, 'hard');
+      if (!tracked && this.corr) for (const n of keySrc) if (this.corr.has(n.t)) n.p = this.corr.get(n.t);
+      this.key = C.guessKey(keySrc);
+      const T = (((this.key.minor ? 9 : 0) - this.key.tonic) % 12 + 18) % 12 - 6;   // -6..+5: the smaller move
+      this.T = 0;
+      if (P.easy && T) { this.T = T; for (const n of notes) n.p += T; }
       if (P.hands === 'midi' || P.hands === 'solfa') return this.prepareMidi(notes, stem, tracked);
       this.codes = LAYOUTS[P.hands].keys;
       const K = this.codes.length;
@@ -457,6 +468,7 @@
         ${this.shifts.length ? `<p>음이 건반보다 많아 쉬는 구간에서 배열이 ${this.shifts.length}번 이동합니다 (미리 선으로 표시).</p>` : ''}
         ${this.midi && this.midi.size ? '<p>디지털 피아노는 원래 음 그대로 연주.</p>' : ''}
         ${!tracked && stem === 'vocals' ? '<p class="warn">보컬 정밀 분석이 없는 곡이라 음이 부정확할 수 있습니다.</p>' : ''}
+        ${this.keyLine()}
         ${best ? `<p>최고 기록 ${best.acc.toFixed(1)}%</p>` : ''}
         <div class="row"><button class="primary" data-a="start">시작 <kbd>Space</kbd></button><button data-a="close">닫기</button></div>`);
     },
@@ -497,6 +509,7 @@
           ${folded ? `<p>49건반 밖의 ${folded}음은 계이름 유지, 옥타브만 이동.</p>` : ''}
           ${this.midi && this.midi.size ? '<p>디지털 피아노는 화면의 높이 그대로 연주.</p>' : ''}
           ${!tracked && stem === 'vocals' ? '<p class="warn">보컬 정밀 분석이 없는 곡이라 음이 부정확할 수 있습니다.</p>' : ''}
+          ${this.keyLine()}
           ${best ? `<p>최고 기록 ${best.acc.toFixed(1)}%</p>` : ''}
           <div class="row"><button class="primary" data-a="start">시작 <kbd>Space</kbd></button><button data-a="close">닫기</button></div>`);
         return;
@@ -509,11 +522,19 @@
         ${out ? `<p>건반 밖의 음 ${out}개 제외.</p>` : ''}
         <p>${midiOn ? `${esc([...this.midi].join(', '))} 연결됨. 내려오는 건반을 그대로 연주하세요.` : '연결된 디지털 피아노 없음. USB로 연결하면 바로 인식합니다 (Chrome, Edge. Safari는 MIDI 미지원). 화면 건반도 입력됩니다.'}</p>
         ${!tracked && stem === 'vocals' ? '<p class="warn">보컬 정밀 분석이 없는 곡이라 음이 부정확할 수 있습니다.</p>' : ''}
+        ${this.keyLine()}
         ${best ? `<p>최고 기록 ${best.acc.toFixed(1)}%</p>` : ''}
         <div class="row"><button class="primary" data-a="start">시작 <kbd>Space</kbd></button><button data-a="close">닫기</button></div>`);
     },
 
-    bestKey() { return `${this.song.id}|${this.stem}|${this.srcUsed}|${P.hands}${P.hands === 'midi' ? P.range : P.hands === 'solfa' ? '49' : ''}|${P.diff}`; },
+    keyLine() {
+      if (!P.easy || !this.key) return '';
+      const K = ['다', '올림다', '라', '내림마', '마', '바', '올림바', '사', '내림가', '가', '내림나', '나'];
+      const to = this.key.minor ? '가단조' : '다장조';
+      return this.T ? `<p>치는 건반만 ${to} 자리로 옮김 (원래 ${K[this.key.tonic]}${this.key.minor ? '단조' : '장조'}, ${Math.abs(this.T)}반음). 노래와 건반 소리는 원래 그대로.</p>`
+        : `<p>원래 ${to}라 그대로.</p>`;
+    },
+    bestKey() { return `${this.song.id}|${this.stem}|${this.srcUsed}|${P.hands}${P.hands === 'midi' ? P.range : P.hands === 'solfa' ? '49' : ''}|${P.diff}${P.easy ? '|easy' : ''}`; },
 
     reset() {
       for (const n of this.notes) { n.hit = null; n.miss = false; }
@@ -529,6 +550,7 @@
       $p('#pn-src').innerHTML = both ? `<button data-v="game" class="${this.srcUsed === 'game' ? 'on' : ''}">정밀 추출</button><button data-v="pyin" class="${this.srcUsed === 'pyin' ? 'on' : ''}">기존</button>` : '';
       $p('#pn-src').style.display = both ? '' : 'none';
       root.querySelectorAll('#pn-hands button').forEach((b) => b.classList.toggle('on', b.dataset.v === P.hands));
+      root.querySelectorAll('#pn-easy button').forEach((b) => b.classList.toggle('on', +b.dataset.v === (P.easy ? 1 : 0)));
       root.querySelectorAll('#pn-range button').forEach((b) => b.classList.toggle('on', +b.dataset.v === P.range));
       $p('#pn-range').style.display = P.hands === 'midi' ? '' : 'none';
       root.querySelectorAll('#pn-diff button').forEach((b) => b.classList.toggle('on', b.dataset.v === P.diff));
@@ -617,13 +639,13 @@
       const n = this.judgePress(i, m, perf, how);
       const snd = n ? n.p : m != null ? m : this.pitchOfKey(i, this.now(perf));
       this.sounding.set(id, snd);
-      Tone.on(snd);
+      Tone.on(snd == null ? snd : snd - this.T);   // heard at the song's own pitch
     },
     release(i, m, how) {
       const id = how === 'midi' ? 'm' + m : how === 'solfa' ? 's' + m : 'k' + i;
       this.held.delete(id);
       const snd = this.sounding.get(id); this.sounding.delete(id);
-      if (snd != null) Tone.off(snd);
+      if (snd != null) Tone.off(snd - this.T);
     },
     matches(n, i, m, how) {
       if (how === 'solfa') return ((n.p - m) % 12 + 12) % 12 === 0;   // the same name, any octave
@@ -1048,6 +1070,7 @@
     else if (a === 'close' || b.id === 'pn-close') Pn.close();
     else if (b.parentElement.id === 'pn-stem') { P.stems[Pn.song.id] = b.dataset.v; saveP(); Pn.prepare(b.dataset.v); }
     else if (b.parentElement.id === 'pn-src') { P.src = b.dataset.v; saveP(); Pn.prepare(Pn.stem); }
+    else if (b.parentElement.id === 'pn-easy') { P.easy = +b.dataset.v; saveP(); Pn.prepare(Pn.stem); }
     else if (b.parentElement.id === 'pn-hands') { P.hands = b.dataset.v; saveP(); Pn.prepare(Pn.stem); }
     else if (b.parentElement.id === 'pn-range') { P.range = +b.dataset.v; saveP(); Pn.prepare(Pn.stem); }
     else if (b.parentElement.id === 'pn-diff') { P.diff = b.dataset.v; saveP(); Pn.prepare(Pn.stem); }
