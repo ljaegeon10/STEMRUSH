@@ -2011,6 +2011,10 @@ def levels(sid: str, keys: int = 6, vocals: int = 1):
     return out
 
 
+chart_locks: dict = {}
+chart_locks_lock = threading.Lock()
+
+
 def get_chart(sid: str, keys: int, diff: str, vocals: bool = True, holds: bool = True) -> dict:
     m = IMPORT_RE.match(diff)
     if m:
@@ -2019,12 +2023,24 @@ def get_chart(sid: str, keys: int, diff: str, vocals: bool = True, holds: bool =
             chart_cache[key] = build_import_chart(sid, m.group(1))
         return chart_cache[key]
     key = (ck(sid), keys, diff, vocals) + (() if holds else ("taps",))
-    if key not in chart_cache:
-        an = load_analysis(sid)
-        chart_cache[key] = chartgen.generate(an, keys, diff, seed=sid, vocals=vocals, holds=holds)
-        if len(chart_cache) > 64:
-            chart_cache.pop(next(iter(chart_cache)))
-    return chart_cache[key]
+    c = chart_cache.get(key)
+    if c is not None:
+        return c
+    # the same chart asked for again while it is being made (the page asks twice, a second tab, a tap on
+    # Play while the list still loads) waits for that one: made side by side, each took many times longer
+    with chart_locks_lock:
+        lk = chart_locks.setdefault(key, threading.Lock())
+    with lk:
+        c = chart_cache.get(key)
+        if c is None:
+            an = load_analysis(sid)
+            c = chart_cache[key] = chartgen.generate(an, keys, diff, seed=sid, vocals=vocals, holds=holds)
+            while len(chart_cache) > 64:
+                chart_cache.pop(next(iter(chart_cache)))
+    with chart_locks_lock:
+        if chart_locks.get(key) is lk and not lk.locked():
+            del chart_locks[key]
+    return c
 
 
 _gen_an: dict[str, dict] = {}

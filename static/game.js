@@ -684,8 +684,22 @@ async function req(url, opts = {}) {
   }
   return r.json();
 }
+// the same look asked for again while the first is still on its way (a second tap, the list reloaded twice,
+// a job watched twice) shares that answer instead of making the server work it out once more; each caller
+// gets its own copy, so one changing it leaves the others' alone
+const inflight = new Map();
+const copyOf = (v) => (typeof structuredClone === 'function' ? structuredClone(v) : JSON.parse(JSON.stringify(v)));
 const api = {
-  get: (u, ms) => req(u, ms ? { signal: timeout(ms) } : {}),
+  get: (u, ms) => {
+    let p = inflight.get(u);
+    if (!p) {
+      p = req(u, ms ? { signal: timeout(ms) } : {});
+      inflight.set(u, p);
+      const done = () => { if (inflight.get(u) === p) inflight.delete(u); };
+      p.then(done, done);
+    }
+    return p.then(copyOf);
+  },
   post: (u, body) => req(u, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
   upload: (u, file) => req(u, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file }),
   del: (u) => req(u, { method: 'DELETE' }),
@@ -780,7 +794,7 @@ document.addEventListener('click', (e) => {
 
 async function loadLibrary(selectId) {
   let offline = false;
-  try { songs = await api.get(API + '/api/songs', 20000); } catch (e) { songs = []; offline = true; }
+  try { songs = await api.get(API + '/api/songs', 60000); } catch (e) { songs = []; offline = true; }
   if (ON_SERVER && !PC_OK && !songs.length) offline = true;
   const lib = $('#library');
   $('#lib-count').textContent = songs.length ? `${songs.length}곡` : '';
