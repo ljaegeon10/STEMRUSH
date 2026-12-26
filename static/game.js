@@ -75,7 +75,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1 };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1, calm: 1 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the music video behind the notes now comes from the server as a plain file (no YouTube player, which
@@ -1631,6 +1631,7 @@ bindRange('#set-hit', 'hit', (x) => Math.round(x * 100) + '%');
 bindRange('#set-dim', 'dim', (x) => Math.round(x * 100) + '%');
 bindSeg('#set-fx', 'fx');
 bindSeg('#set-shake', 'shake');
+bindSeg('#set-calm', 'calm');
 bindSeg('#set-auto', 'auto');
 bindSeg('#set-vocals', 'vocals');
 bindSeg('#set-mv', 'mv');
@@ -3361,6 +3362,9 @@ class Game {
       this.melTrail.push({ pn: m.pn, src: m.src, s: m.s, t0: m.t, end: Math.max(m.end, m.t + 0.25) });
     }
     if (this.melTrail.length) this.melTrail = this.melTrail.filter((r) => t < r.end + 0.4).slice(-24);
+    // 눈 편하게: nothing moves or lights the whole screen on the beat. The eyes follow the notes for minutes,
+    // and a field that jumps or a background that blinks makes them refocus every time
+    if (S.calm) { this.pulse = this.zoom = this.flash = this.shake = 0; this.bassGlow = 0.25; }
   }
 
   // YouTube mode can't read the sound, so the side bars are rebuilt from the song's analysis
@@ -3403,11 +3407,11 @@ class Game {
   }
   hitFx(l, note, jd, tail) {
     if (this.sk) { this.laneFlash[l] = 1; this.skHit[l] = this.now; return; }   // the skin's hit lighting
-    const lvl = S.fx;
+    const lvl = S.fx, soft = S.calm ? 0.5 : 1;
     const col = SRC[note.src] || SRC.c;
     const x = this.laneX(l) + this.laneW / 2, y = this.judgeY;
-    this.laneFlash[l] = 1;
-    const n = [6, 14, 26][lvl] * (jd.id === 'perfect' ? 1 : 0.6) * (tail ? 0.6 : 1) * (1 + (this.groove.level - 1) * 0.15);
+    this.laneFlash[l] = soft;
+    const n = soft * [6, 14, 26][lvl] * (jd.id === 'perfect' ? 1 : 0.6) * (tail ? 0.6 : 1) * (1 + (this.groove.level - 1) * 0.15);
     for (let i = 0; i < n; i++) {
       const a = -Math.PI / 2 + (Math.random() - 0.5) * Math.PI * 1.1;
       const sp = 220 + Math.random() * 520 * (lvl === 2 ? 1.3 : 1);
@@ -3417,8 +3421,9 @@ class Game {
     if (lvl === 2 && jd.id === 'perfect' && !tail) this.rings.push({ x, y, r: 4, vr: this.ts * 1.6, life: 0.22, max: 0.22, color: '#ffffff', w: 6 });
     const perfect = jd.id === 'perfect';
     // bloom at the hit point, a column of light up the lane, a flat shock wave along the line, fast streaks
-    this.glows.push({ x, y, r: this.ts * (perfect ? 1.3 : 0.95), life: 0.2, max: 0.2, color: perfect ? col.hi : jd.color, a: tail ? 0.5 : 0.9 });
-    if (lvl > 0 && !tail) this.pillars.push({ l, life: 0.3, max: 0.3, color: perfect ? col.mid : jd.color, a: perfect ? 1 : 0.6 });
+    this.glows.push({ x, y, r: this.ts * (perfect ? 1.3 : 0.95), life: 0.2, max: 0.2, color: perfect ? col.hi : jd.color, a: (tail ? 0.5 : 0.9) * soft });
+    if (lvl > 0 && !tail) this.pillars.push({ l, life: 0.3, max: 0.3, color: perfect ? col.mid : jd.color, a: (perfect ? 1 : 0.6) * soft });
+    if (S.calm) return;
     if (lvl > 0 && !tail) this.rings.push({ x, y, r: this.ts * 0.3, vr: this.ts * (perfect ? 6 : 4), life: 0.26, max: 0.26, color: perfect ? '#ffffff' : jd.color, w: 2.5, flat: 0.22 });
     if (lvl > 0) {
       const ns = Math.round((perfect ? 7 : 4) * (lvl === 2 ? 1.5 : 1) * (tail ? 0.5 : 1));
@@ -3435,7 +3440,7 @@ class Game {
     this.flash = 1;
     this.zoom = 1.2;
     this.shakeBy(7);
-    if (S.fx === 0 || this.sk) return;
+    if (S.fx === 0 || this.sk || S.calm) return;
     this.rings.push({ x, y, r: 10, vr: this.H * 1.6, life: 0.6, max: 0.6, color: '#ffffff', w: 10 });
     this.rings.push({ x, y, r: 10, vr: this.H * 1.1, life: 0.7, max: 0.7, color: this.tc(1), w: 5 });
     const n = S.fx === 2 ? 90 : 40;
@@ -3661,7 +3666,7 @@ class Game {
       g.drawImage(this.bg, -20, -20, W + 40, H + 40);
       g.restore();
     }
-    g.fillStyle = `rgba(3,3,8,${mvShown ? shade * 0.42 : shade})`;   // a music video stays visible under it
+    g.fillStyle = `rgba(3,3,8,${mvShown ? shade * (S.calm ? 0.75 : 0.42) : shade})`;   // a music video stays visible under it
     g.fillRect(-20, -20, W + 40, H + 40);
     if (fxl) {
       const cx = this.fieldX + this.fieldW / 2;
@@ -3705,7 +3710,7 @@ class Game {
     const fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW;
     const neon = !!S.neon && fxl > 0;   // neon setting: the lanes light up like tubes in the theme colour
     // over a music video the lanes are lighter, lightest when they fill the screen (tap mode)
-    const see = this.mvOn ? (this.compact ? 0.36 : 0.55) : 1;
+    const see = this.mvOn ? (this.compact ? 0.36 : 0.55) + (S.calm ? 0.3 : 0) : 1;
     g.fillStyle = neon ? `rgba(5,5,12,${0.84 * see})` : `rgba(14,14,18,${0.74 * see})`;
     g.fillRect(fx0, 0, fw, jy);
     const gl = this.groove.level;
@@ -3743,7 +3748,7 @@ class Game {
         g.fillStyle = lg;
         g.fillRect(x + 1, jy - bh, lw - 1, bh);
         const eg = g.createLinearGradient(0, jy, 0, jy - bh * 0.7);
-        eg.addColorStop(0, `rgba(255,255,255,${0.85 * a})`); eg.addColorStop(1, 'rgba(255,255,255,0)');
+        eg.addColorStop(0, `rgba(255,255,255,${(S.calm ? 0.35 : 0.85) * a})`); eg.addColorStop(1, 'rgba(255,255,255,0)');
         g.fillStyle = eg;
         g.fillRect(x + 1, jy - bh * 0.7, 1.5, bh * 0.7); g.fillRect(x + lw - 1.5, jy - bh * 0.7, 1.5, bh * 0.7);
         g.globalCompositeOperation = 'source-over';
@@ -3791,7 +3796,7 @@ class Game {
     const H = this.H, K = this.keys, fxl = S.fx;
     const fx0 = this.fieldX, fw = this.fieldW, lw = this.laneW, jy = this.judgeY;
     const neon = !!S.neon && fxl > 0;
-    const beatPh = this.beatPhase(t);
+    const beatPh = S.calm ? 0.5 : this.beatPhase(t);
     if (neon) {
       const jp = 0.55 + 0.45 * (1 - beatPh), jh = 20;
       const jg = g.createLinearGradient(0, jy - jh, 0, jy + jh);
@@ -3861,7 +3866,7 @@ class Game {
       for (let l = 0; l < K; l++) {
         if (!this.holding[l]) continue;
         const x = this.laneX(l) + lw / 2, c = (SRC[this.holding[l].src] || SRC.c).mid;
-        const r = this.ts * (0.75 + 0.12 * Math.sin(this.now * 30 + l));
+        const r = this.ts * (0.75 + (S.calm ? 0 : 0.12 * Math.sin(this.now * 30 + l)));
         const rg3 = g.createRadialGradient(x, jy, 0, x, jy, r);
         rg3.addColorStop(0, c); rg3.addColorStop(1, 'rgba(0,0,0,0)');
         g.globalAlpha = 0.55;
@@ -4097,7 +4102,7 @@ class Game {
           const lg = g.createLinearGradient(0, top, 0, bot);
           lg.addColorStop(0, holding ? c.hi : c.mid);
           lg.addColorStop(1, c.lo);
-          g.globalAlpha = holding ? 0.75 + Math.sin(t * 40) * 0.12 : 0.45;
+          g.globalAlpha = holding ? 0.75 + (S.calm ? 0 : Math.sin(t * 40) * 0.12) : 0.45;
           g.fillStyle = lg;
           g.fillRect(bx, top, bw, bot - top);
           g.globalAlpha = 0.9;
@@ -4168,7 +4173,7 @@ class Game {
       const bin = Math.floor(Math.pow(i / n, 1.9) * 220) + 2;
       const v = f[bin] / 255;
       const h = v * v * H * 0.32;
-      g.fillStyle = `rgba(255,255,255,${0.04 + v * 0.12})`;
+      g.fillStyle = `rgba(255,255,255,${(0.04 + v * 0.12) * (S.calm ? 0.5 : 1)})`;
       const xl = this.edgeL - 24 - (i + 1) * (bw + gap);
       const xr = this.edgeR + 24 + i * (bw + gap);
       g.fillRect(xl, H - h, bw, h);
@@ -4213,7 +4218,7 @@ class Game {
     if (sk && sk.combo) this.drawSkinCombo(g);
     else if (this.combo >= 3) {
       const age = Math.max(0, this.now - this.comboT);
-      const bump = 1 + Math.max(0, 0.18 - age) * 1.6;
+      const bump = 1 + Math.max(0, 0.18 - age) * (S.calm ? 0.4 : 1.6);
       g.save();
       // right under the score plate (phones: under the header), the "COMBO" label above the number
       const cs = Math.round(this.ts * 0.7), top = this.compact ? 84 : this.topH;
@@ -4440,7 +4445,7 @@ class Game {
   drawSkinCombo(g) {
     if (this.combo < 1) return;
     const sk = this.sk, s = this.H / 768, h = sk.combo[0].height * sk.comboScale / 100 * s;
-    const age = Math.max(0, this.now - this.comboT), bump = 1 + Math.max(0, 0.12 - age) * 1.2;
+    const age = Math.max(0, this.now - this.comboT), bump = 1 + Math.max(0, 0.12 - age) * (S.calm ? 0.4 : 1.2);
     g.save();
     g.translate(this.skX(683 + sk.comboX), this.lowY(this.H / 2 + sk.comboY * s));
     g.scale(bump, bump);
