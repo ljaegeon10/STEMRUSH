@@ -23,6 +23,20 @@ const PAGE_VERSION = 7;
 // (under a path too: https://<server>/stemrush/static/, on port 443 for networks that block other ports)
 const SELF_BASE = (location.pathname.match(/^(.*?)\/static\//) || [])[1];
 const SELF_HOSTED = SELF_BASE !== undefined && !/^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname);
+/* A challenge link (the button on a player's Discord status, see Discord below):
+   ?song=<YouTube id>&keys=4&diff=hard, and &mode=piano for the piano mode. Its song is on the public
+   server, so this visit goes there, whatever this browser chose before (that choice is kept). */
+const DARE = (() => {
+  const u = new URL(location.href), q = u.searchParams, id = q.get('song') || '';
+  if (!q.has('song')) return null;
+  const d = { id, keys: +q.get('keys'), diff: q.get('diff') || '', piano: q.get('mode') === 'piano' };
+  ['song', 'keys', 'diff', 'mode'].forEach((k) => q.delete(k));   // a refresh later is an ordinary visit
+  history.replaceState(null, '', u.pathname + u.search + u.hash);
+  if (!/^[\w-]{11}$/.test(id)) return null;
+  if (![4, 5, 6, 7].includes(d.keys)) d.keys = 4;
+  if (!['soeasy', 'easy', 'normal', 'hard', 'extreme'].includes(d.diff)) d.diff = 'normal';
+  return d;
+})();
 const PLACE = (() => {
   if (SELF_HOSTED) return { where: 'server', server: location.origin + SELF_BASE };
   const u = new URL(location.href), q = (u.searchParams.get('pc') || '').trim().replace(/\/+$/, '');
@@ -32,6 +46,7 @@ const PLACE = (() => {
     u.searchParams.delete('pc');   // keep share codes out of the address bar and bookmarks
     history.replaceState(null, '', u.pathname + u.search + u.hash);
   }
+  if (DARE) return { where: 'server', server: PUBLIC_SERVER };
   const w = localStorage.getItem('stemrush.where');
   return { where: w === 'server' || w === 'local' ? w : 'auto', server: localStorage.getItem('stemrush.server') || PUBLIC_SERVER };
 })();
@@ -75,7 +90,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1, calm: 1 };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1, calm: 1, discord: 0 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the music video behind the notes now comes from the server as a plain file (no YouTube player, which
@@ -716,7 +731,7 @@ function toast(msg, ms = 2600) {
 function show(screen) {
   if (screen !== 'home') Preview.stop();
   $$('.screen').forEach((s) => s.classList.toggle('active', s.id === screen));
-  if (screen === 'home') setTimeout(() => Version.maybeReload(), 1500);
+  if (screen === 'home') { setTimeout(() => Version.maybeReload(), 1500); Dare.run(); }
 }
 
 /* ------------------------------------------------------------------ updates
@@ -1917,6 +1932,7 @@ $('#btn-settings').addEventListener('click', () => {
   vocalsAtOpen = S.vocals;
   KeyBind.fill();
   Where.fill();
+  Discord.fill();
   $('#settings').classList.remove('hidden');
 });
 function closeSettings() {
@@ -5608,6 +5624,7 @@ const Start = {
     el.classList.remove('gone');
     document.documentElement.classList.add('start-up');
     $('#start-who').innerHTML = who ? `<b>${esc(who)}</b> 계정으로 시작합니다. <a href="#" id="start-switch">다른 계정으로 로그인</a>` : '';
+    Dare.card(state);
     if (state === 'login') setTimeout(() => (Auth.name ? $('#login-pw') : $('#login-name')).focus(), 50);
     if (state === 'go') setTimeout(() => $('#start-go').focus(), 50);
     this.run();
@@ -5619,7 +5636,7 @@ const Start = {
     this.raf = 0;
     $('#fx-defs').pauseAnimations?.();   // the title's colour drift
   },
-  go() { AudioSys.unlock(); Full.auto(); this.hide(); },
+  go() { AudioSys.unlock(); Full.auto(); this.hide(); Dare.run(); },
   run() {
     if (this.raf) return;
     if (!this.t0) this.t0 = performance.now();
@@ -6057,6 +6074,152 @@ const Listen = {
   });
 })();
 
+/* ------------------------------------------------------------------ challenge links, Discord */
+const Dare = {
+  want: DARE, lib: null, named: false,
+  // the song on the start screen, over the button (or over the sign-in box)
+  card(state) {
+    const el = $('#start-dare');
+    if (!el || !this.want) return;
+    const { id, keys, diff, piano } = this.want;
+    el.classList.remove('hidden');
+    $('#start-go').textContent = '이 곡 도전하기';
+    if (state === 'login') $('#login-note').textContent = '로그인하면 바로 도전합니다. 처음이면 위의 새로 가입을 누르세요.';
+    if (this.named) return;
+    this.named = true;
+    $('img', el).src = `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
+    $('span', el).textContent = piano ? '건반 모드' : `${keys}K ${DIFF_NAMES[diff]}`;
+    fetch(`https://www.youtube.com/oembed?format=json&url=${encodeURIComponent('https://www.youtube.com/watch?v=' + id)}`, { referrerPolicy: 'no-referrer' })
+      .then((r) => r.json()).then((j) => { $('b', el).textContent = songTitle({ title: String(j.title || '') }) || '도전할 곡'; }, () => { /* the picture says it */ });
+  },
+  find() { return songs.find((s) => s.id === this.want.id || ytIdOf(s) === this.want.id); },
+  // once, when the start screen is gone, the library is here and the song list is showing
+  async run() {
+    if (!this.want || !this.lib || this.busy || Start.shown || !$('#home').classList.contains('active')) return;
+    this.busy = true;
+    const { id, keys, diff, piano } = this.want;
+    try {
+      await this.lib;
+      let song = this.find();
+      if (!song) {   // not in this player's library yet: made by the challenger, so it comes at once
+        toast('도전할 곡을 보관함에 넣는 중');
+        const { job_id: job } = await api.post(API + '/api/analyze', { url: 'https://www.youtube.com/watch?v=' + id });
+        let j = null;
+        for (let i = 0; i < 12 && !(j && j.status !== 'queued' && j.status !== 'running'); i++) {
+          if (i) await new Promise((r) => setTimeout(r, 500));
+          j = await api.get(API + '/api/jobs/' + job).catch(() => null);
+        }
+        if (!j || j.status !== 'done') {   // gone from the server: made again, which takes minutes
+          this.want = null;
+          trackJob(Promise.resolve({ job_id: job }), (j && j.title) || '도전할 곡');
+          if (!j || j.status !== 'error') toast('서버에 없는 곡이라 새로 만드는 중입니다. 끝나면 목록에서 플레이하세요.', 5000);
+          return;
+        }
+        await loadLibrary(j.song_id);
+        song = songs.find((s) => s.id === j.song_id);
+        if (!song) throw new Error('곡을 보관함에서 찾을 수 없습니다');
+      }
+      this.want = null;
+      selectSong(song.id);
+      if (!$('#home').classList.contains('active')) return;   // went somewhere else meanwhile
+      if (piano && window.PianoMode) window.PianoMode.open(song);
+      else game.open(song, keys, diff);
+    } catch (e) {
+      this.want = null;
+      toast('도전할 곡 불러오기 실패: ' + e.message, 5000);
+    } finally { this.busy = false; }
+  },
+};
+
+/* What is being played, on the player's Discord status, with a button that opens the same song and
+   difficulty here. A page can't reach Discord itself: STEMRUSH-Discord.exe (installer/Discord.cs), run
+   on the same PC, passes it on. Off until turned on in the settings; Windows only. */
+const Discord = {
+  APP: '',   // the Application ID from Discord's developer portal (public). Empty: the setting stays hidden
+  HELPER: 'http://127.0.0.1:47615',
+  GAME: 'https://ljaegeon10.github.io/STEMRUSH/',
+  sent: '', idle: true, last: 0, start: 0, found: null, busy: false, reply: null,
+  get able() { return !!this.APP && /Win/.test(navigator.platform || ''); },
+  link(song, keys, diff, piano) {
+    const id = ytIdOf(song);
+    if (!id || !(API === PUBLIC_SERVER || SELF_HOSTED)) return null;   // a song only this computer has
+    return `${this.GAME}?${new URLSearchParams({ song: id, ...(piano ? { mode: 'piano' } : { keys, diff }) })}`;
+  },
+  song(song, state, link, start) {
+    const by = songArtist(song), vid = ytIdOf(song);
+    return { details: by ? `${songTitle(song)} - ${by}` : songTitle(song), state, start: start || undefined,
+      image: vid ? `https://i.ytimg.com/vi/${vid}/mqdefault.jpg` : undefined, url: link || undefined, label: link ? '이 곡 도전하기' : undefined };
+  },
+  // what this page is showing now, in Discord's two lines
+  now() {
+    const P = window.PianoMode, on = (id) => $(id).classList.contains('active');
+    if (P && P.open_ && P.song) {
+      return this.song(P.song, P.playing ? '건반 모드' : '건반 모드, 쉬는 중', this.link(P.song, 0, '', true), P.playing ? Date.now() - P.now() * 1000 : 0);
+    }
+    if (Listen.song) return this.song(Listen.song, '감상 모드', this.link(Listen.song, S.keys, S.diff));
+    if ((on('#game') || on('#result')) && game.song) {
+      // someone else's chart isn't in the other player's library: the link opens ours, at the same level
+      const own = isImport(game.diff) ? S.diff : game.diff, link = this.link(game.song, game.keys, own);
+      const what = `${game.keys}K ${isImport(game.diff) ? 'osu! 채보' : DIFF_NAMES[game.diff] || game.diff}`;
+      if (on('#result')) return this.song(game.song, `${what}, ${$('#res-rank').textContent} ${$('#res-rate').textContent}`, link);
+      if (game.auto && game.running) return this.song(game.song, `${what}, 오토 플레이`, link);
+      if (game.paused) return this.song(game.song, `${what}, 일시정지`, link);
+      return this.song(game.song, what, link, game.running ? Date.now() - game.now * 1000 : 0);
+    }
+    return { details: '곡 고르는 중' };
+  },
+  async say(path, body) {
+    const r = await fetch(this.HELPER + path, { signal: timeout(4000), cache: 'no-store', ...(body === undefined ? {} : { method: 'POST', body }) });
+    const j = await r.json();
+    if (!r.ok || j.app !== 'stemrush-discord') throw new Error('not ours');
+    return j;
+  },
+  async tick() {
+    if (!S.discord || !this.able || this.busy) return;
+    const a = this.now(), t = Date.now();
+    // the clock on the status starts over only when the song really moved (a restart, a pause)
+    if (a.start) { if (Math.abs(a.start - this.start) > 2500) this.start = Math.round(a.start); a.start = this.start; } else this.start = 0;
+    const key = JSON.stringify(a);
+    const idle = !a.state;
+    if (document.hidden && idle && this.idle) return;   // another tab may be the one playing
+    if (t - this.last < (this.found === false ? 15000 : key !== this.sent ? 0 : this.reply.state === 'on' ? 20000 : 5000)) return;
+    this.busy = true; this.last = t;
+    try {
+      this.reply = await this.say('/activity', JSON.stringify({ app: this.APP, ...a }));
+      this.found = true; this.sent = key; this.idle = idle;
+    } catch (_) { this.found = false; this.sent = ''; this.reply = null; } finally { this.busy = false; }
+    this.note();
+  },
+  clear() {
+    if (!this.sent) return;
+    this.sent = ''; this.idle = true;
+    // keepalive: also sent while the page is closing
+    fetch(this.HELPER + '/clear', { method: 'POST', body: '', keepalive: true }).catch(() => { /* gone */ });
+  },
+  fill() {
+    $('#discord-row')?.classList.toggle('hidden', !this.able);
+    this.note();
+  },
+  note() {
+    const row = $('#discord-more');
+    if (!row) return;
+    row.classList.toggle('hidden', !this.able || !S.discord);
+    const st = this.reply && this.reply.state;
+    $('#discord-note').textContent = this.found === null ? '찾는 중'
+      : !this.found ? '찾을 수 없음. 받아서 실행하세요. 브라우저가 로컬 네트워크 접근을 물으면 허용하세요'
+        : st === 'nodiscord' ? '연결됨. 디스코드 PC 앱을 켜면 표시됩니다'
+          : st === 'error' ? `디스코드가 받지 않음: ${this.reply.error}`
+            : '연결됨. 도전 버튼은 다른 사람에게만 보입니다';
+  },
+};
+bindSeg('#set-discord', 'discord');
+$$('#set-discord button').forEach((b) => b.addEventListener('click', () => {
+  if (S.discord) { Discord.last = 0; Discord.found = null; Discord.tick(); } else Discord.clear();
+  Discord.note();
+}));
+setInterval(() => Discord.tick(), 1000);
+addEventListener('pagehide', () => Discord.clear());
+
 /* ------------------------------------------------------------------ boot */
 document.documentElement.classList.toggle('lite', Perf.lite);
 LiquidGlass.init();
@@ -6068,7 +6231,8 @@ findPc().catch(() => false).then(async (ok) => {
   loadEngine();
   if (ON_SERVER && PC_OK) { await Auth.ready(); Local.offer(); }
   if (Start.shown) Start.set('go', ON_SERVER ? Auth.name : '');
-  loadLibrary();
+  Dare.lib = loadLibrary();
+  Dare.run();   // just signed in: the start screen is gone already
   // just switched to 이 컴퓨터 and its program is not there yet: the settings, at the installer
   if (sessionStorage.getItem('stemrush.install')) {
     sessionStorage.removeItem('stemrush.install');

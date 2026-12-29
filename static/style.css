@@ -652,6 +652,13 @@ html.start-up :is(#home, #wall) { visibility: hidden; }
 .start[data-state="wait"] [data-for="wait"], .start[data-state="go"] [data-for="go"] { display: block; }
 .start[data-state="login"] [data-for="login"] { display: flex; }
 .start-wait { margin: 4px 2px; color: var(--label-2); }
+/* a challenge link: the song it is for, over the button */
+.start-dare { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.start-dare.hidden { display: none; }
+.start-dare img { flex: none; width: 112px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-md); }
+.start-dare p { margin: 0; min-width: 0; }
+.start-dare b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--fs-lg); line-height: 1.35; }
+.start-dare span { display: block; margin-top: 4px; color: var(--label-2); font-size: var(--fs-md); }
 .start-go { width: 100%; justify-content: center; padding: 15px; font-size: var(--fs-lg); font-weight: 800; }
 .start-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .start-acts button { justify-content: center; padding: 12px; font-weight: 700; }
