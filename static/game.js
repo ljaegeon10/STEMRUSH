@@ -6135,7 +6135,7 @@ const Dare = {
    difficulty here. A page can't reach Discord itself: STEMRUSH-Discord.exe (installer/Discord.cs), run
    on the same PC, passes it on. Off until turned on in the settings; Windows only. */
 const Discord = {
-  APP: '',   // the Application ID from Discord's developer portal (public). Empty: the setting stays hidden
+  APP: '1587288099841646634',   // the Application ID from Discord's developer portal (public). Empty: the setting stays hidden
   HELPER: 'http://127.0.0.1:47615',
   GAME: 'https://ljaegeon10.github.io/STEMRUSH/',
   sent: '', idle: true, last: 0, start: 0, found: null, busy: false, reply: null,
