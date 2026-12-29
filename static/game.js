@@ -2575,7 +2575,7 @@ const Skins = {
    blurred when what it shows changes (a new combo number, another song's colour) and drawn as it is
    otherwise. Browsers whose canvas has no filter make the same picture once with shadowBlur. */
 const Glow = {
-  pics: new Map(), ids: new Map(), MAX: 32,
+  pics: new Map(), ids: new Map(), MAX: 48,
   svg: typeof CanvasRenderingContext2D !== 'undefined' && 'filter' in CanvasRenderingContext2D.prototype,
   // the filter for a halo of this colour and blur (in pixels of the picture); keep: the shape stays on top
   filter(sd, color, keep) {
@@ -2630,6 +2630,23 @@ class Game {
       x.fillText(text, 0, size);
     });
     Glow.put(g, c, -tw / 2, -size);
+  }
+
+  // the combo: a halo per digit, made once each, and the number written over them. A picture per number
+  // was a new pair of canvases and a blur on every hit
+  glowDigits(g, text, font, size, fill, color, blur) {
+    g.font = font;
+    let x = -g.measureText(text).width / 2;
+    for (const ch of text) {
+      const w = g.measureText(ch).width;
+      Glow.put(g, Glow.make(`n|${font}|${color}|${blur}|${this.dpr}|${ch}`, w, size * 1.3, this.dpr, blur, color, (c) => {
+        c.font = font; c.textBaseline = 'alphabetic'; c.fillStyle = '#fff';
+        c.fillText(ch, 0, size);
+      }, false), x, -size);
+      x += w;
+    }
+    g.fillStyle = fill;
+    g.fillText(text, 0, 0);
   }
 
   // the settings this play ran with, kept with a clear so others can see them on the board
@@ -2978,7 +2995,10 @@ class Game {
       }
       return;
     }
-    if (st === 1) v.rate(err > -0.03 ? 1 : clamp(1 - err * 0.6, 1, 1.5));
+    // behind: one steady faster rate until it is level again. A new rate five times a second, for a few
+    // hundredths behind a blurred picture, made the browser set its video up again and again
+    if (err < -0.12) m.fast = true; else if (err > -0.02) m.fast = false;
+    if (st === 1) v.rate(!m.fast ? 1 : err < -0.6 ? 1.5 : 1.15);
   }
 
   /* ---------------- input */
@@ -4261,7 +4281,7 @@ class Game {
       g.font = `700 ${cs}px ${FF}`;
       g.fillStyle = this.groove.level >= 3 ? this.tc(1) : '#ffffff';
       g.globalAlpha = 0.95;
-      if (S.fx > 0) this.glowText(g, String(this.combo), cs, g.font, g.fillStyle, this.groove.level >= 2 ? this.tc(0.8) : 'rgba(0,0,0,0.35)', 16);
+      if (S.fx > 0) this.glowDigits(g, String(this.combo), g.font, cs, g.fillStyle, this.groove.level >= 2 ? this.tc(0.8) : 'rgba(0,0,0,0.35)', 16);
       else g.fillText(String(this.combo), 0, 0);
       g.font = `700 12px ${FF}`;
       g.fillStyle = 'rgba(255,255,255,0.55)';
@@ -6157,7 +6177,7 @@ const Dare = {
    their account once, in the settings, and from then on this page only tells the server what is on. */
 const Discord = {
   ready: false, linked: false, shown: false, error: '', bye: '',
-  sent: '', idle: true, last: 0, start: 0, busy: false,
+  sent: '', idle: true, last: 0, start: 0, busy: false, wait: 2000,
   // back from Discord's own page: ?discord=<word>, or 'no' when the player said no there
   back: (() => {
     const u = new URL(location.href), w = u.searchParams.get('discord');
@@ -6211,14 +6231,15 @@ const Discord = {
     const start = a.at === undefined ? 0 : t - Math.max(0, a.at) * 1000, moved = Math.abs(start - this.start) > 2500;
     const key = JSON.stringify({ ...a, at: undefined });
     if (key === this.sent && !moved && t - this.last < 45000) return;
-    if (t - this.last < 2000) return;
+    if (t - this.last < this.wait) return;
     if (moved) this.start = start;
     if (a.at !== undefined) a.at = (t - this.start) / 1000;
     this.busy = true; this.last = t;
     try {
       const r = await net(API + '/api/discord/now', { method: 'POST', headers: { ...Auth.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(a), signal: timeout(10000) }, false);
-      if (r.ok) { this.sent = key; this.idle = idle; this.take(await r.json()); }
-    } catch (_) { /* told again in a while */ } finally { this.busy = false; }
+      if (!r.ok) throw new Error(r.status);
+      this.sent = key; this.idle = idle; this.wait = 2000; this.take(await r.json());
+    } catch (_) { this.wait = Math.min(60000, this.wait * 2); /* told again in a while, less and less often */ } finally { this.busy = false; }
   },
   leave() {
     if (this.sent && this.bye) navigator.sendBeacon?.(API + '/api/auth/discord/bye', this.bye);
