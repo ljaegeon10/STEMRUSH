@@ -134,7 +134,7 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 /* ---------------- home */
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: calc(16px + env(safe-area-inset-top)) 32px 16px; }
 .wordmark { display: flex; align-items: center; gap: 10px; font-family: "Anybody Variable", var(--font); font-weight: 900; font-stretch: 150%; font-size: var(--fs-lg); letter-spacing: 0; }
-.wm-disc { width: 26px; height: 26px; border-radius: 50%; background: conic-gradient(from 210deg, rgba(255, 255, 255, .95), rgba(255, 255, 255, .35), rgba(255, 255, 255, .9), rgba(255, 255, 255, .3), rgba(255, 255, 255, .95)); -webkit-mask: radial-gradient(circle, transparent 3.5px, #000 4px); mask: radial-gradient(circle, transparent 3.5px, #000 4px); box-shadow: 0 2px 8px rgba(0, 0, 0, .3); }
+.wm-mark { flex: none; width: 26px; height: 23px; fill: #ff375f; }
 .toolbar { display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: var(--r-pill); }
 .toolbar .badge { padding: 0 12px 0 10px; font-size: var(--fs-sm); color: var(--label-2); white-space: nowrap; }
 .toolbar .badge.ok::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--great); margin-right: 7px; vertical-align: 1px; }
@@ -531,7 +531,7 @@ input[type=range] { accent-color: rgb(var(--tint-rgb)); width: 100%; }
 @media (max-width: 640px) {
   .topbar { padding: calc(12px + env(safe-area-inset-top)) 14px 12px; gap: 8px; }
   .wordmark { font-size: var(--fs-md); gap: 8px; }
-  .wm-disc { width: 22px; height: 22px; }
+  .wm-mark { width: 22px; height: 19px; }
   .toolbar .lbl, #engine-badge { display: none; }
   .tb { padding: 9px 11px; }
   .home-grid { padding: 0 12px 24px; gap: 16px; }
@@ -662,6 +662,10 @@ html.start-up :is(#home, #wall) { visibility: hidden; }
 .start-go { width: 100%; justify-content: center; padding: 15px; font-size: var(--fs-lg); font-weight: 800; }
 .start-acts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .start-acts button { justify-content: center; padding: 12px; font-weight: 700; }
+/* until Discord is connected: offered on every visit, under the way in */
+.start-discord { margin-top: 18px; }
+.start-discord button { width: 100%; justify-content: center; padding: 12px; background: #5865f2; color: #fff; font-weight: 700; }
+.start-discord button:hover { background: #4752c4; }
 .start-hint { margin: 10px 2px 0; color: var(--label-3); font-size: var(--fs-sm); line-height: 1.45; }
 .start-hint b { color: var(--label); }
 .start-hint a { color: rgb(var(--tint-rgb)); font-weight: 700; }

@@ -27,15 +27,25 @@ const SELF_HOSTED = SELF_BASE !== undefined && !/^(127\.0\.0\.1|localhost|\[::1\
    ?song=<YouTube id>&keys=4&diff=hard, and &mode=piano for the piano mode. Its song is on the public
    server, so this visit goes there, whatever this browser chose before (that choice is kept). */
 const DARE = (() => {
-  const u = new URL(location.href), q = u.searchParams, id = q.get('song') || '';
-  if (!q.has('song')) return null;
-  const d = { id, keys: +q.get('keys'), diff: q.get('diff') || '', piano: q.get('mode') === 'piano' };
+  const u = new URL(location.href), q = u.searchParams;
+  if (!q.has('song')) {   // back from connecting Discord: the challenge that was open before
+    const kept = sessionStorage.getItem('stemrush.dare');
+    sessionStorage.removeItem('stemrush.dare');
+    if (!kept) return null;
+    new URLSearchParams(kept).forEach((v, k) => q.set(k, v));
+    return read(q);
+  }
+  const d = read(q);
   ['song', 'keys', 'diff', 'mode'].forEach((k) => q.delete(k));   // a refresh later is an ordinary visit
   history.replaceState(null, '', u.pathname + u.search + u.hash);
-  if (!/^[\w-]{11}$/.test(id)) return null;
-  if (![4, 5, 6, 7].includes(d.keys)) d.keys = 4;
-  if (!['soeasy', 'easy', 'normal', 'hard', 'extreme'].includes(d.diff)) d.diff = 'normal';
   return d;
+  function read(q) {
+    const d = { id: q.get('song') || '', keys: +q.get('keys'), diff: q.get('diff') || '', piano: q.get('mode') === 'piano' };
+    if (!/^[\w-]{11}$/.test(d.id)) return null;
+    if (![4, 5, 6, 7].includes(d.keys)) d.keys = 4;
+    if (!['soeasy', 'easy', 'normal', 'hard', 'extreme'].includes(d.diff)) d.diff = 'normal';
+    return d;
+  }
 })();
 const PLACE = (() => {
   if (SELF_HOSTED) return { where: 'server', server: location.origin + SELF_BASE };
@@ -520,11 +530,18 @@ const Auth = {
       this.admin = !!j.admin;
       Rec.load();
       Full.auto();
-      Start.hide();
       $('#login-pw').value = '';
-      if (kind === 'signup') {   // a new player: sync first, then songs
-        toast(`가입 완료: ${j.name}. 싱크 보정부터 합니다`, 3500);
-        Calib.open('audio');
+      // not on Discord yet: the start screen stays, with the button for it
+      Discord.ready = Discord.linked = false;
+      await Discord.soon(Discord.load());
+      const offer = Discord.offer, fresh = kind === 'signup';
+      if (offer) {
+        if (fresh) sessionStorage.setItem('stemrush.sync', '1');   // kept over the trip to Discord's page
+        Start.set('go', j.name);
+      } else Start.hide();
+      if (fresh) {   // a new player: sync first, then songs
+        toast(offer ? `가입 완료: ${j.name}` : `가입 완료: ${j.name}. 싱크 보정부터 합니다`, 3500);
+        if (!offer) Calib.open('audio');
       } else toast(`${j.name} 로그인`);
       this.waiters.splice(0).forEach((f) => f(true));
     } catch (e) {
@@ -5636,7 +5653,11 @@ const Start = {
     this.raf = 0;
     $('#fx-defs').pauseAnimations?.();   // the title's colour drift
   },
-  go() { AudioSys.unlock(); Full.auto(); this.hide(); Dare.run(); },
+  go() {
+    AudioSys.unlock(); Full.auto(); this.hide();
+    if (sessionStorage.getItem('stemrush.sync')) { sessionStorage.removeItem('stemrush.sync'); Calib.open('audio'); }   // a new player: sync first
+    else Dare.run();
+  },
   run() {
     if (this.raf) return;
     if (!this.t0) this.t0 = performance.now();
@@ -6146,6 +6167,8 @@ const Discord = {
     return w;
   })(),
   get able() { return ON_SERVER && !!Auth.token && (API === PUBLIC_SERVER || SELF_HOSTED); },
+  get offer() { return this.able && this.ready && !this.linked; },   // the start screen shows the button until it is connected
+  soon(p) { return Promise.race([p, new Promise((r) => setTimeout(r, 1200))]); },   // a slow answer never holds the page
   take(j) { this.ready = true; this.linked = !!j.linked; this.shown = !!j.shown; this.error = j.error || ''; this.bye = j.bye || ''; this.fill(); },
   async load() {
     if (!this.able) return;
@@ -6201,7 +6224,17 @@ const Discord = {
     if (this.sent && this.bye) navigator.sendBeacon?.(API + '/api/auth/discord/bye', this.bye);
     this.sent = ''; this.idle = true;
   },
+  async connect(b) {
+    b.disabled = true;
+    try {
+      const { url } = await api.post(API + '/api/discord/link', { back: location.origin + location.pathname });
+      const w = Dare.want;
+      if (w) sessionStorage.setItem('stemrush.dare', new URLSearchParams({ song: w.id, keys: w.keys, diff: w.diff, mode: w.piano ? 'piano' : '' }));
+      location.href = url;
+    } catch (err) { toast('디스코드 연결 실패: ' + err.message, 4000); } finally { b.disabled = false; }
+  },
   fill() {
+    $('#start-discord').classList.toggle('hidden', !this.offer);
     const row = $('#discord-row');
     if (!row) return;
     row.classList.toggle('hidden', !this.able || !this.ready);
@@ -6212,12 +6245,12 @@ const Discord = {
 };
 $('#btn-discord')?.addEventListener('click', async (e) => {
   const b = e.currentTarget;
+  if (!Discord.linked) { Discord.connect(b); return; }
   b.disabled = true;
-  try {
-    if (Discord.linked) { Discord.take(await api.post(API + '/api/discord/unlink', {})); Discord.sent = ''; toast('디스코드 연결을 끊었습니다'); }
-    else location.href = (await api.post(API + '/api/discord/link', { back: location.origin + location.pathname })).url;
-  } catch (err) { toast('디스코드 연결 실패: ' + err.message, 4000); } finally { b.disabled = false; }
+  try { Discord.take(await api.post(API + '/api/discord/unlink', {})); Discord.sent = ''; toast('디스코드 연결을 끊었습니다'); }
+  catch (err) { toast('디스코드 연결 끊기 실패: ' + err.message, 4000); } finally { b.disabled = false; }
 });
+$('#start-discord button').addEventListener('click', (e) => Discord.connect(e.currentTarget));
 setInterval(() => Discord.tick(), 1000);
 addEventListener('pagehide', () => Discord.leave());
 
@@ -6230,9 +6263,11 @@ Start.set('wait');
 findPc().catch(() => false).then(async (ok) => {
   PC_OK = !!ok;
   loadEngine();
-  if (ON_SERVER && PC_OK) { await Auth.ready(); Local.offer(); Discord.load(); }
-  if (Start.shown) Start.set('go', ON_SERVER ? Auth.name : '');
+  let linked = null;
+  if (ON_SERVER && PC_OK) { await Auth.ready(); Local.offer(); linked = Discord.load(); }
   Dare.lib = loadLibrary();
+  if (Start.shown && linked) await Discord.soon(linked);   // the button is there from the start, not pushed in later
+  if (Start.shown) Start.set('go', ON_SERVER ? Auth.name : '');
   Dare.run();   // just signed in: the start screen is gone already
   // just switched to 이 컴퓨터 and its program is not there yet: the settings, at the installer
   if (sessionStorage.getItem('stemrush.install')) {

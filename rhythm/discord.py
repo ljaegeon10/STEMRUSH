@@ -37,6 +37,7 @@ API = os.environ.get("STEMRUSH_DISCORD_API", "https://discord.com/api/v10")
 SIGN_IN = "https://discord.com/oauth2/authorize"
 SCOPE = "openid sdk.social_layer_presence"
 GAME = "https://ljaegeon10.github.io/STEMRUSH/"
+LOGO = GAME + "icons/icon-512.png"
 SERVER = "https://server-desktop.tail6bdedb.ts.net:8443"
 REDIRECT = os.environ.get("STEMRUSH_DISCORD_REDIRECT", SERVER + "/api/auth/discord")
 # where the player may be sent back to after Discord's page: the game's own pages
@@ -97,9 +98,10 @@ def activity(b: dict) -> dict:
     at = b.get("at")
     if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= at < 86400:
         a["timestamps"] = {"start": int((time.time() - at) * 1000)}
+    a["assets"] = {"large_image": LOGO, "large_text": "STEMRUSH"}
     vid = b.get("video")
     if isinstance(vid, str) and re.fullmatch(r"[\w-]{11}", vid, re.A):
-        a["assets"] = {"large_image": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"}
+        a["assets"] = {"large_image": f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg", "small_image": LOGO, "small_text": "STEMRUSH"}
         if "details" in a:
             a["assets"]["large_text"] = a["details"]
         q = None

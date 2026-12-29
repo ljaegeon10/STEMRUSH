@@ -43,7 +43,7 @@
 <!-- ======================== HOME ======================== -->
 <section id="home" class="screen active">
   <header class="topbar">
-    <div class="wordmark"><span class="wm-disc" aria-hidden="true"></span>STEMRUSH</div>
+    <div class="wordmark"><svg class="wm-mark" viewBox="94 114 324 284" aria-hidden="true"><g transform="translate(256 256) skewX(-14) translate(-256 -256)"><rect x="129.8" y="114.2" width="252.3" height="50.5" rx="3.5"/><rect x="129.8" y="172.5" width="100.9" height="50.5" rx="3.5"/><rect x="129.8" y="230.8" width="252.3" height="50.5" rx="3.5"/><rect x="281.2" y="289.1" width="100.9" height="50.5" rx="3.5"/><rect x="129.8" y="347.4" width="252.3" height="50.5" rx="3.5"/></g></svg>STEMRUSH</div>
     <div class="add">
       <h1 class="sr-only">곡 찾기</h1>
       <form id="url-form" class="field glass" autocomplete="off">
@@ -380,6 +380,10 @@
       <div class="start-go-box" data-for="go">
         <button type="button" class="primary start-go" id="start-go">시작</button>
         <p class="start-hint" id="start-who"></p>
+        <div class="start-discord hidden" id="start-discord">
+          <button type="button">디스코드 연결</button>
+          <p class="start-hint">한 번 연결하면 하는 곡과 도전 버튼이 내 디스코드에 표시됩니다.</p>
+        </div>
       </div>
       <form id="login-form" class="login-form" data-for="login" data-mode="login">
         <div class="seg login-tabs" role="tablist" aria-label="로그인 또는 가입">
