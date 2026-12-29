@@ -90,7 +90,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1, calm: 1, discord: 0 };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1, calm: 1 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the music video behind the notes now comes from the server as a plain file (no YouTube player, which
@@ -5736,7 +5736,7 @@ const Reconnect = {
       PC_OK = true; this.misses = 0;
       loadEngine();
       toast(ON_SERVER ? '서버에 다시 연결됨' : '내 PC에 다시 연결됨');
-      if (ON_SERVER) await Auth.ready();   // may wait for the player to log in, like when the page opens
+      if (ON_SERVER) { await Auth.ready(); Discord.load(); }   // may wait for the player to log in, like when the page opens
       if (Start.shown) Start.set('go', ON_SERVER ? Auth.name : '');
       if ($('#home').classList.contains('active')) loadLibrary();
     } finally { this.busy = false; }
@@ -6132,93 +6132,94 @@ const Dare = {
 };
 
 /* What is being played, on the player's Discord status, with a button that opens the same song and
-   difficulty here. A page can't reach Discord itself: STEMRUSH-Discord.exe (installer/Discord.cs), run
-   on the same PC, passes it on. Off until turned on in the settings; Windows only. */
+   difficulty here. The server computer sets it (rhythm/discord.py): the player connects their Discord to
+   their account once, in the settings, and from then on this page only tells the server what is on. */
 const Discord = {
-  APP: '1587288099841646634',   // the Application ID from Discord's developer portal (public). Empty: the setting stays hidden
-  HELPER: 'http://127.0.0.1:47615',
-  GAME: 'https://ljaegeon10.github.io/STEMRUSH/',
-  sent: '', idle: true, last: 0, start: 0, found: null, busy: false, reply: null,
-  get able() { return !!this.APP && /Win/.test(navigator.platform || ''); },
-  link(song, keys, diff, piano) {
-    const id = ytIdOf(song);
-    if (!id || !(API === PUBLIC_SERVER || SELF_HOSTED)) return null;   // a song only this computer has
-    return `${this.GAME}?${new URLSearchParams({ song: id, ...(piano ? { mode: 'piano' } : { keys, diff }) })}`;
+  ready: false, linked: false, shown: false, error: '', bye: '',
+  sent: '', idle: true, last: 0, start: 0, busy: false,
+  // back from Discord's own page: ?discord=<word>, or 'no' when the player said no there
+  back: (() => {
+    const u = new URL(location.href), w = u.searchParams.get('discord');
+    if (w === null) return '';
+    u.searchParams.delete('discord');
+    history.replaceState(null, '', u.pathname + u.search + u.hash);
+    return w;
+  })(),
+  get able() { return ON_SERVER && !!Auth.token && (API === PUBLIC_SERVER || SELF_HOSTED); },
+  take(j) { this.ready = true; this.linked = !!j.linked; this.shown = !!j.shown; this.error = j.error || ''; this.bye = j.bye || ''; this.fill(); },
+  async load() {
+    if (!this.able) return;
+    const w = this.back;
+    this.back = '';
+    try {
+      if (w && w !== 'no') { this.take(await api.post(API + '/api/discord/finish', { state: w })); toast('디스코드 연결 완료. 이제 하는 곡이 디스코드에 표시됩니다', 4000); return; }
+      if (w) toast('디스코드 연결을 취소했습니다');
+    } catch (e) { toast('디스코드 연결 실패: ' + e.message, 5000); }
+    try { this.take(await api.get(API + '/api/discord')); } catch (_) { /* an older server: the setting stays hidden */ }
   },
-  song(song, state, link, start) {
-    const by = songArtist(song), vid = ytIdOf(song);
-    return { details: by ? `${songTitle(song)} - ${by}` : songTitle(song), state, start: start || undefined,
-      image: vid ? `https://i.ytimg.com/vi/${vid}/mqdefault.jpg` : undefined, url: link || undefined, label: link ? '이 곡 도전하기' : undefined };
+  // a song's place in the challenge link is its YouTube id: one made from a file has none, and no button
+  song(song, state, at, keys, diff, piano) {
+    const by = songArtist(song);
+    return { title: by ? `${songTitle(song)} - ${by}` : songTitle(song), state, video: ytIdOf(song) || undefined, at,
+      ...(piano ? { mode: 'piano' } : { keys, diff }) };
   },
-  // what this page is showing now, in Discord's two lines
+  // what this page is showing now; at: seconds since the song began
   now() {
     const P = window.PianoMode, on = (id) => $(id).classList.contains('active');
-    if (P && P.open_ && P.song) {
-      return this.song(P.song, P.playing ? '건반 모드' : '건반 모드, 쉬는 중', this.link(P.song, 0, '', true), P.playing ? Date.now() - P.now() * 1000 : 0);
-    }
-    if (Listen.song) return this.song(Listen.song, '감상 모드', this.link(Listen.song, S.keys, S.diff));
+    if (P && P.open_ && P.song) return this.song(P.song, P.playing ? '건반 모드' : '건반 모드, 쉬는 중', P.playing ? P.now() : undefined, 0, '', true);
+    if (Listen.song) return this.song(Listen.song, '감상 모드', undefined, S.keys, S.diff);
     if ((on('#game') || on('#result')) && game.song) {
       // someone else's chart isn't in the other player's library: the link opens ours, at the same level
-      const own = isImport(game.diff) ? S.diff : game.diff, link = this.link(game.song, game.keys, own);
+      const own = isImport(game.diff) ? S.diff : game.diff;
       const what = `${game.keys}K ${isImport(game.diff) ? 'osu! 채보' : DIFF_NAMES[game.diff] || game.diff}`;
-      if (on('#result')) return this.song(game.song, `${what}, ${$('#res-rank').textContent} ${$('#res-rate').textContent}`, link);
-      if (game.auto && game.running) return this.song(game.song, `${what}, 오토 플레이`, link);
-      if (game.paused) return this.song(game.song, `${what}, 일시정지`, link);
-      return this.song(game.song, what, link, game.running ? Date.now() - game.now * 1000 : 0);
+      const say = (state, at) => this.song(game.song, state, at, game.keys, own);
+      if (on('#result')) return say(`${what}, ${$('#res-rank').textContent} ${$('#res-rate').textContent}`);
+      if (game.auto && game.running) return say(`${what}, 오토 플레이`);
+      if (game.paused) return say(`${what}, 일시정지`);
+      return say(what, game.running ? game.now : undefined);
     }
-    return { details: '곡 고르는 중' };
-  },
-  async say(path, body) {
-    const r = await fetch(this.HELPER + path, { signal: timeout(4000), cache: 'no-store', ...(body === undefined ? {} : { method: 'POST', body }) });
-    const j = await r.json();
-    if (!r.ok || j.app !== 'stemrush-discord') throw new Error('not ours');
-    return j;
+    return { title: '곡 고르는 중' };
   },
   async tick() {
-    if (!S.discord || !this.able || this.busy) return;
-    const a = this.now(), t = Date.now();
-    // the clock on the status starts over only when the song really moved (a restart, a pause)
-    if (a.start) { if (Math.abs(a.start - this.start) > 2500) this.start = Math.round(a.start); a.start = this.start; } else this.start = 0;
-    const key = JSON.stringify(a);
-    const idle = !a.state;
+    if (!this.linked || !this.able || this.busy) return;
+    const a = this.now(), t = Date.now(), idle = !a.state;
     if (document.hidden && idle && this.idle) return;   // another tab may be the one playing
-    if (t - this.last < (this.found === false ? 15000 : key !== this.sent ? 0 : this.reply.state === 'on' ? 20000 : 5000)) return;
+    // the clock on the status starts over only when the song really moved (a restart, a pause)
+    const start = a.at === undefined ? 0 : t - Math.max(0, a.at) * 1000, moved = Math.abs(start - this.start) > 2500;
+    const key = JSON.stringify({ ...a, at: undefined });
+    if (key === this.sent && !moved && t - this.last < 45000) return;
+    if (t - this.last < 2000) return;
+    if (moved) this.start = start;
+    if (a.at !== undefined) a.at = (t - this.start) / 1000;
     this.busy = true; this.last = t;
     try {
-      this.reply = await this.say('/activity', JSON.stringify({ app: this.APP, ...a }));
-      this.found = true; this.sent = key; this.idle = idle;
-    } catch (_) { this.found = false; this.sent = ''; this.reply = null; } finally { this.busy = false; }
-    this.note();
+      const r = await net(API + '/api/discord/now', { method: 'POST', headers: { ...Auth.headers(), 'Content-Type': 'application/json' }, body: JSON.stringify(a), signal: timeout(10000) }, false);
+      if (r.ok) { this.sent = key; this.idle = idle; this.take(await r.json()); }
+    } catch (_) { /* told again in a while */ } finally { this.busy = false; }
   },
-  clear() {
-    if (!this.sent) return;
+  leave() {
+    if (this.sent && this.bye) navigator.sendBeacon?.(API + '/api/auth/discord/bye', this.bye);
     this.sent = ''; this.idle = true;
-    // keepalive: also sent while the page is closing
-    fetch(this.HELPER + '/clear', { method: 'POST', body: '', keepalive: true }).catch(() => { /* gone */ });
   },
   fill() {
-    $('#discord-row')?.classList.toggle('hidden', !this.able);
-    this.note();
-  },
-  note() {
-    const row = $('#discord-more');
+    const row = $('#discord-row');
     if (!row) return;
-    row.classList.toggle('hidden', !this.able || !S.discord);
-    const st = this.reply && this.reply.state;
-    $('#discord-note').textContent = this.found === null ? '찾는 중'
-      : !this.found ? '찾을 수 없음. 받아서 실행하세요. 브라우저가 로컬 네트워크 접근을 물으면 허용하세요'
-        : st === 'nodiscord' ? '연결됨. 디스코드 PC 앱을 켜면 표시됩니다'
-          : st === 'error' ? `디스코드가 받지 않음: ${this.reply.error}`
-            : '연결됨. 도전 버튼은 다른 사람에게만 보입니다';
+    row.classList.toggle('hidden', !this.able || !this.ready);
+    $('#discord-note').textContent = this.linked ? (this.error ? `디스코드가 받지 않음: ${this.error}` : '연결됨. 하는 곡과 도전 버튼을 표시. 도전 버튼은 다른 사람에게만 보임')
+      : this.error === 'relink' ? '디스코드에서 연결이 끊김. 다시 연결하세요' : '한 번 연결하면 STEMRUSH를 할 때마다 하는 곡과 도전 버튼을 표시';
+    $('#btn-discord').textContent = this.linked ? '연결 끊기' : '디스코드 연결';
   },
 };
-bindSeg('#set-discord', 'discord');
-$$('#set-discord button').forEach((b) => b.addEventListener('click', () => {
-  if (S.discord) { Discord.last = 0; Discord.found = null; Discord.tick(); } else Discord.clear();
-  Discord.note();
-}));
+$('#btn-discord')?.addEventListener('click', async (e) => {
+  const b = e.currentTarget;
+  b.disabled = true;
+  try {
+    if (Discord.linked) { Discord.take(await api.post(API + '/api/discord/unlink', {})); Discord.sent = ''; toast('디스코드 연결을 끊었습니다'); }
+    else location.href = (await api.post(API + '/api/discord/link', { back: location.origin + location.pathname })).url;
+  } catch (err) { toast('디스코드 연결 실패: ' + err.message, 4000); } finally { b.disabled = false; }
+});
 setInterval(() => Discord.tick(), 1000);
-addEventListener('pagehide', () => Discord.clear());
+addEventListener('pagehide', () => Discord.leave());
 
 /* ------------------------------------------------------------------ boot */
 document.documentElement.classList.toggle('lite', Perf.lite);
@@ -6229,7 +6230,7 @@ Start.set('wait');
 findPc().catch(() => false).then(async (ok) => {
   PC_OK = !!ok;
   loadEngine();
-  if (ON_SERVER && PC_OK) { await Auth.ready(); Local.offer(); }
+  if (ON_SERVER && PC_OK) { await Auth.ready(); Local.offer(); Discord.load(); }
   if (Start.shown) Start.set('go', ON_SERVER ? Auth.name : '');
   Dare.lib = loadLibrary();
   Dare.run();   // just signed in: the start screen is gone already

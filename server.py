@@ -1155,6 +1155,9 @@ class Accounts:
 
 Accounts.load()
 
+from rhythm import discord  # noqa: E402
+discord.setup(app, user_home, USER)   # what is being played, on the player's Discord status
+
 
 @app.post("/api/auth/signup")
 async def auth_signup(req: Request):
