@@ -114,6 +114,7 @@
         <p class="pause-sub">플레이하면서 맞추기</p>
         <div class="tune-row"><span>플레이 방식</span><div class="seg" id="pause-tap"><button data-v="0">키보드</button><button data-v="1">탭</button></div></div>
         <div class="tune-row"><span>스크롤 속도</span><button class="mini" data-tune="speed" data-d="-0.1" aria-label="느리게">−</button><b id="pause-speed"></b><button class="mini" data-tune="speed" data-d="0.1" aria-label="빠르게">+</button><small class="kbd-hint"><kbd>F3</kbd> <kbd>F4</kbd></small></div>
+        <div class="tune-row"><span>판정선 높이</span><button class="mini" data-tune="line" data-d="-1" aria-label="내리기">−</button><b id="pause-line"></b><button class="mini" data-tune="line" data-d="1" aria-label="올리기">+</button><small class="kbd-hint"><kbd>Shift</kbd>+<kbd>F3</kbd> <kbd>F4</kbd></small></div>
         <div class="tune-row"><span>키 딜레이</span><button class="mini" data-tune="offset" data-d="-5" aria-label="줄이기">−</button><b id="pause-offset"></b><button class="mini" data-tune="offset" data-d="5" aria-label="늘리기">+</button><small class="kbd-hint"><kbd>F7</kbd> <kbd>F8</kbd></small></div>
         <div class="tune-row"><span>화면 싱크</span><button class="mini" data-tune="voffset" data-d="-5" aria-label="줄이기">−</button><b id="pause-voffset"></b><button class="mini" data-tune="voffset" data-d="5" aria-label="늘리기">+</button><small class="kbd-hint"><kbd>Shift</kbd>+<kbd>F7</kbd> <kbd>F8</kbd></small></div>
         <div class="tune-row hidden" id="tune-yt"><span>유튜브 싱크</span><button class="mini" data-tune="yoff" data-d="-5" aria-label="줄이기">−</button><b id="pause-yoffset"></b><button class="mini" data-tune="yoff" data-d="5" aria-label="늘리기">+</button><small class="kbd-hint"><kbd>Ctrl</kbd>+<kbd>F7</kbd> <kbd>F8</kbd></small></div>
@@ -266,7 +267,8 @@
       <div class="set-row"><label></label>
         <div class="skin-acts"><label class="btn-file">스킨 파일 불러오기<input id="skin-file" type="file" accept=".qs,.zip"></label><button id="skin-share" class="hidden">공유 폴더에 올리기</button><button id="skin-del" class="hidden">이 스킨 지우기</button></div></div>
       <div id="skin-info" class="skin-info hidden"></div>
-      <div id="skin-preview" class="skin-preview"><canvas></canvas><div class="gear-keys hidden"></div><small></small></div>
+      <div class="set-row"><label for="set-line">판정선 높이 <small>+ 쪽일수록 위로, 0이 기본. 미리보기의 선을 끌어서도 조정</small></label><input type="range" id="set-line" min="-18" max="25" step="1"><b id="set-line-v"></b></div>
+      <div id="skin-preview" class="skin-preview"><canvas></canvas><i class="line-grip" aria-hidden="true"></i><div class="gear-keys hidden"></div><small></small></div>
     </div>
     <div class="set-group keybind">
       <div class="set-row kb-title"><label>키 설정 <small>키 모드별 레인 키</small></label></div>

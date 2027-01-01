@@ -100,7 +100,7 @@ async function findPc() {
 const fmtTime = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 /* ------------------------------------------------------------------ settings */
-const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1, calm: 1 };
+const DEFAULTS = { speed: 4.0, offset: 0, voffset: 0, line: 0, music: 0.8, hit: 0.3, dim: 0.35, fx: 1, shake: 1, auto: 0, keys: 6, diff: 'normal', vocals: 1, mv: 1, mvblur: 16, ytp: 0, tap: -1, persp: 1, full: 1, glass: 1, gfx: 0, neon: 1, libList: 0, yt: 0, yoff: 0, picks: {}, skin: '', lpmv: 1, preview: 1, calm: 1 };
 const S = Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('stemrush.settings') || '{}'));
 const saveSettings = () => localStorage.setItem('stemrush.settings', JSON.stringify(S));
 // the music video behind the notes now comes from the server as a plain file (no YouTube player, which
@@ -352,6 +352,8 @@ const JUDGES = [
 const MISS = { id: 'miss', name: 'MISS', val: 0, color: '#ff453a' };
 const EARLY_MISS = 0.16;
 const LEAD_IN = 2.6;
+const LINE = { min: -18, max: 25 };   // how far the judgement line may be moved down / up, in hundredths of the screen's height
+const fmtLine = (x) => (x > 0 ? '+' : '') + x;
 const OFFSET_LIMIT = 300; // ms; Bluetooth headphones can need 150-250 ms
 const fmtMs = (x) => `${x > 0 ? '+' : ''}${Math.round(x)}ms`;
 
@@ -1639,6 +1641,7 @@ function typeIn(el, { get, set, min, max, step = 1, label = '' }) {
 /* ------------------------------------------------------------------ settings modal */
 function bindRange(id, key, fmt, typed) {
   const el = $(id), v = $(id + '-v');
+  if (!el) return;   // a page from before this setting (cached): the rest still runs
   el.value = S[key];
   const upd = () => { S[key] = +el.value; v.textContent = fmt(S[key]); saveSettings(); };
   el.addEventListener('input', upd);
@@ -1658,6 +1661,8 @@ function bindSeg(id, key) {
 bindRange('#set-speed', 'speed', (x) => x.toFixed(1), '스크롤 속도');
 bindRange('#set-offset', 'offset', fmtMs, '키 딜레이 (ms)');
 bindRange('#set-voffset', 'voffset', fmtMs, '화면 싱크 (ms)');
+bindRange('#set-line', 'line', fmtLine, '판정선 높이');
+if ($('#set-line')) $('#set-line').addEventListener('input', () => SkinPreview.size());
 bindRange('#set-music', 'music', (x) => Math.round(x * 100) + '%');
 bindRange('#set-hit', 'hit', (x) => Math.round(x * 100) + '%');
 bindRange('#set-dim', 'dim', (x) => Math.round(x * 100) + '%');
@@ -1945,7 +1950,7 @@ document.addEventListener('click', (e) => {
 let vocalsAtOpen = S.vocals;
 $('#btn-settings').addEventListener('click', () => {
   SkinUI.fill();
-  ['speed', 'offset', 'voffset', 'music', 'hit', 'dim', 'mvblur'].forEach((k) => { $('#set-' + k).value = S[k]; $('#set-' + k).dispatchEvent(new Event('input')); });
+  ['speed', 'offset', 'voffset', 'line', 'music', 'hit', 'dim', 'mvblur'].forEach((k) => { if (!$('#set-' + k)) return; $('#set-' + k).value = S[k]; $('#set-' + k).dispatchEvent(new Event('input')); });
   vocalsAtOpen = S.vocals;
   KeyBind.fill();
   Where.fill();
@@ -2698,14 +2703,16 @@ class Game {
     $$('#pause-overlay [data-tune]').forEach((b) => b.addEventListener('click', () => {
       const k = b.dataset.tune, d = +b.dataset.d;
       if (k === 'speed') S.speed = clamp(+(S.speed + d).toFixed(1), 1, 10);
+      else if (k === 'line') { this.moveLine(S.line + d); return; }
       else S[k] = clamp(S[k] + d, -OFFSET_LIMIT, OFFSET_LIMIT);
       saveSettings(); this.tuneInfo();
     }));
     // the numbers between − and + take typing too
     const tuned = { speed: ['#pause-speed', 1, 10, 0.1, '스크롤 속도'], offset: ['#pause-offset', -OFFSET_LIMIT, OFFSET_LIMIT, 1, '키 딜레이 (ms)'],
-      voffset: ['#pause-voffset', -OFFSET_LIMIT, OFFSET_LIMIT, 1, '화면 싱크 (ms)'], yoff: ['#pause-yoffset', -OFFSET_LIMIT, OFFSET_LIMIT, 1, '유튜브 싱크 (ms)'] };
+      voffset: ['#pause-voffset', -OFFSET_LIMIT, OFFSET_LIMIT, 1, '화면 싱크 (ms)'], yoff: ['#pause-yoffset', -OFFSET_LIMIT, OFFSET_LIMIT, 1, '유튜브 싱크 (ms)'], line: ['#pause-line', LINE.min, LINE.max, 1, '판정선 높이'] };
     for (const [k, [sel, min, max, step, label]] of Object.entries(tuned)) {
-      typeIn($(sel), { get: () => S[k], set: (x) => { S[k] = x; saveSettings(); this.tuneInfo(); }, min, max, step, label });
+      if (!$(sel)) continue;
+      typeIn($(sel), { get: () => S[k], set: (x) => { if (k === 'line') { this.moveLine(x); return; } S[k] = x; saveSettings(); this.tuneInfo(); }, min, max, step, label });
     }
   }
 
@@ -3013,6 +3020,7 @@ class Game {
     }
     if (!this.running) return;
     if (e.code === 'Escape') { e.preventDefault(); this.paused && !this.cd ? this.resume() : this.pause(); return; }
+    if (e.shiftKey && (e.code === 'F3' || e.code === 'F4')) { e.preventDefault(); this.moveLine(S.line + (e.code === 'F4' ? 1 : -1)); return; }   // the judgement line down / up
     if (e.code === 'F3' || e.code === 'F4') { e.preventDefault(); S.speed = clamp(+(S.speed + (e.code === 'F4' ? 0.1 : -0.1)).toFixed(1), 1, 10); saveSettings(); this.tuneInfo(); return; }
     if (e.code === 'F7' || e.code === 'F8') {  // F7/F8 키 딜레이, Shift 화면 싱크, Ctrl 유튜브 싱크
       e.preventDefault();
@@ -3235,6 +3243,7 @@ class Game {
     $('#pause-offset').textContent = fmtMs(S.offset);
     $('#pause-voffset').textContent = fmtMs(S.voffset);
     $('#pause-yoffset').textContent = fmtMs(S.yoff);
+    if ($('#pause-line')) $('#pause-line').textContent = fmtLine(S.line);
     $$('#pause-tap button').forEach((b) => b.classList.toggle('on', +b.dataset.v === S.tap));
     $('#tune-yt').classList.toggle('hidden', !this.yt);
     this.tuneT = this.now;
@@ -3245,6 +3254,8 @@ class Game {
     if (a === 'restart') { this.cdStop(); $('#pause-overlay').classList.add('hidden'); AudioSys.ctx.resume(); this.start(); }
     if (a === 'quit') { this.quit(); }
   }
+  // the player's own height for the judgement line; the field is laid out again at once, also behind the pause screen
+  moveLine(x) { S.line = clamp(Math.round(x), LINE.min, LINE.max); saveSettings(); this.resize(); this.tuneInfo(); }
   // settings changed on the pause screen: the look and sound now; chart, vocals, skin and video next song
   applySettings() {
     this.resize();
@@ -3509,6 +3520,12 @@ class Game {
   }
 
   /* ---------------- layout */
+  // where the line goes: y is the layout's own place for it, S.line moves it up (+) or down (-), never past `low`.
+  // The reading time stays the same wherever it is, since the scroll speed is measured against the lane above it
+  lineAt(y, H, low) {
+    this.lineBase = y;
+    return S.line ? Math.round(clamp(y - H * S.line / 100, Math.min(y, H * 0.4), Math.max(y, low))) : y;
+  }
   // a skin sets the lane width, the receptors at the bottom and the hit position above them
   skinLayout(W, H, K) {
     const sk = this.sk, s = H / 768;
@@ -3525,8 +3542,10 @@ class Game {
     // thumbs hid it and the keys were a thin strip); touch pads fill the room under the keys
     const recTop0 = this.recTop;
     if (S.tap) this.recTop = Math.min(this.recTop, Math.round(H * (W > H ? 0.76 : 0.72) - sk.hitPos * s));
+    // down: as far as the receptors stay on the screen
+    if (this.lineAt(this.recTop + sk.hitPos * s, H, H - this.recH + sk.hitPos * s) !== this.lineBase) this.recTop = this.lineAt(this.lineBase, H, H - this.recH + sk.hitPos * s) - sk.hitPos * s;
     // the skin's combo, judgement and rate rise with the line, the room above it squeezed evenly (lowY)
-    this.tapK = (this.recTop + sk.hitPos * s) / (recTop0 + sk.hitPos * s);
+    this.tapK = Math.min(1, (this.recTop + sk.hitPos * s) / (recTop0 + sk.hitPos * s));
     // the hit line, as Quaver places it: a due note's BOTTOM edge sits on it, the hit-position
     // picture sits right above it, bar lines cross it
     this.hitY = Math.round(this.recTop + sk.hitPos * s);
@@ -3565,6 +3584,7 @@ class Game {
       // judgement line well up the screen; under it only the deck with the score
       this.judgeY = Math.round(H * 0.7);
     }
+    this.judgeY = this.lineAt(this.judgeY, H, H * 0.92);
     this.fieldW = this.laneW * K;
     this.fieldX = Math.round((W - this.fieldW) / 2);
     this.topH = this.compact ? 0 : Math.round(clamp(H * 0.082, 74, 100));
@@ -4454,7 +4474,7 @@ class Game {
     }
     if (this.tuneT !== undefined && this.now - this.tuneT < 1.5 && !this.paused) {
       g.textAlign = 'center'; g.font = `700 15px ${FF}`; g.fillStyle = '#ffffff';
-      g.fillText(`속도 ${S.speed.toFixed(1)}    키 딜레이 ${fmtMs(S.offset)}    화면 싱크 ${fmtMs(S.voffset)}`, cx, H * 0.55);
+      g.fillText(`속도 ${S.speed.toFixed(1)}    키 딜레이 ${fmtMs(S.offset)}    화면 싱크 ${fmtMs(S.voffset)}${S.line ? `    판정선 ${fmtLine(S.line)}` : ''}`, cx, H * 0.55);
     }
     if (this.notesDone() && !this.finished && t > this.lastNoteEnd + 1) {
       g.textAlign = 'center'; g.font = `600 15px ${FF}`; g.fillStyle = 'rgba(255,255,255,0.75)';
@@ -5309,6 +5329,27 @@ const SkinPreview = {
     this.box.style.height = H + 'px';
     p.resize(W, H);
     p.cv.style.width = W + 'px'; p.cv.style.height = H + 'px';
+    const grip = this.box.querySelector('.line-grip');
+    if (grip) grip.style.top = this.lineY() + 'px';
+  },
+  lineY() { return this.p.sk ? this.p.hitY : this.p.judgeY; },
+  // the line in the preview can be taken hold of and dragged
+  drag() {
+    const grip = this.box.querySelector('.line-grip'), el = $('#set-line');
+    if (!grip || !el) return;
+    let off = null;
+    grip.addEventListener('pointerdown', (e) => {
+      if (!this.p) return;
+      e.preventDefault(); grip.setPointerCapture(e.pointerId);
+      off = this.lineY() - (e.clientY - this.box.getBoundingClientRect().top);
+    });
+    grip.addEventListener('pointermove', (e) => {
+      if (off == null || !this.p) return;
+      const y = e.clientY - this.box.getBoundingClientRect().top + off;
+      el.value = clamp(Math.round((this.p.lineBase - y) / this.p.H * 100), LINE.min, LINE.max);
+      el.dispatchEvent(new Event('input'));
+    });
+    for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(ev, () => { off = null; });
   },
   go() { if (!this.raf && this.seen && this.p) { this.last = performance.now(); this.raf = requestAnimationFrame((x) => this.frame(x)); } },
   frame(now) {
@@ -5349,6 +5390,7 @@ const SkinPreview = {
     this.raf = requestAnimationFrame((x) => this.frame(x));
   },
 };
+SkinPreview.drag();
 SkinPreview.box.addEventListener('skin', () => SkinPreview.show());
 // draws only while it is on the screen
 // (shown again: rebuilt, the key count or tap mode may have changed meanwhile)
